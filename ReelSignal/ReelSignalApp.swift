@@ -82,14 +82,20 @@ struct ReelSignalMenu: View {
 
             Divider()
             HStack(spacing: 12) {
-                ServiceIndicator(name: "Trakt", status: presence.traktStatus)
-                if presence.hasPlexSession {
-                    ServiceIndicator(name: "Plex", status: presence.plexStatus)
+                if showingSettings {
+                    Text(Self.versionLabel)
+                        .font(.caption)
+                        .monospacedDigit()
+                } else {
+                    ServiceIndicator(name: "Trakt", status: presence.traktStatus)
+                    if presence.hasPlexSession {
+                        ServiceIndicator(name: "Plex", status: presence.plexStatus)
+                    }
+                    if presence.hasJellyfinSession {
+                        ServiceIndicator(name: "Jellyfin", status: presence.jellyfinStatus)
+                    }
+                    ServiceIndicator(name: "Discord", status: presence.discordStatus)
                 }
-                if presence.hasJellyfinSession {
-                    ServiceIndicator(name: "Jellyfin", status: presence.jellyfinStatus)
-                }
-                ServiceIndicator(name: "Discord", status: presence.discordStatus)
                 Spacer()
                 Button { presence.quit { NSApplication.shared.terminate(nil) } } label: {
                     Image(systemName: "power").frame(width: 22, height: 22)
@@ -105,6 +111,13 @@ struct ReelSignalMenu: View {
         }
         .frame(width: 344)
         .background(MenuDismissalObserver { showingSettings = false })
+    }
+
+    private static var versionLabel: String {
+        let bundle = Bundle.main
+        let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
+        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
+        return "Version \(version) (\(build))"
     }
 }
 
