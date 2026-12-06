@@ -120,6 +120,7 @@ struct TraktClient: Sendable {
 
     func watching(using token: Token) async throws -> Playback? {
         var request = URLRequest(url: URL(string: "https://api.trakt.tv/users/me/watching")!, timeoutInterval: 10)
+        request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("Bearer \(token.access_token)", forHTTPHeaderField: "Authorization")
         request.setValue("2", forHTTPHeaderField: "trakt-api-version")
         request.setValue(clientID, forHTTPHeaderField: "trakt-api-key")

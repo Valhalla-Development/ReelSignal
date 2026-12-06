@@ -83,10 +83,51 @@ actor DiscordRPC {
         }
     }
 
+    /// Verify the local client without publishing or replacing an activity.
+    func verifyConnection(defaultID: String) throws {
+        do {
+            if socket < 0 {
+                guard UInt64(defaultID) != nil else { throw Failure.missingApplicationID }
+                try connect(defaultID)
+                return
+            }
+            let challenge = ["nonce": UUID().uuidString]
+            let ping = try JSONEncoder().encode(challenge)
+            try send(opcode: 3, bytes: ping)
+            while true {
+                let (opcode, data) = try readFrame()
+                switch opcode {
+                case 4:
+                    let echoed = try JSONDecoder().decode([String: String].self, from: data)
+                    guard echoed == challenge else {
+                        throw Failure.invalidFrame
+                    }
+                    return
+                case 3: try send(opcode: 4, bytes: data)
+                case 2: throw Failure.disconnected
+                case 1: continue
+                default: throw Failure.invalidFrame
+                }
+            }
+        } catch {
+            disconnect()
+            throw error
+        }
+    }
+
     func clear() throws {
         defer { disconnect() }
-        if socket >= 0, lastActivity != nil {
+        try clearPublishedActivity()
+    }
+
+    func clearPublishedActivity() throws {
+        guard socket >= 0, lastActivity != nil else { return }
+        do {
             try setActivity(nil)
+            lastActivity = nil
+        } catch {
+            disconnect()
+            throw error
         }
     }
 

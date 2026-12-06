@@ -30,28 +30,23 @@ struct ReelSignalApp: App {
             }
             .frame(width: 340, alignment: .leading)
             .padding(14)
+            .task { await presence.monitorDiscord() }
         }
         .menuBarExtraStyle(.window)
     }
 
     private var controls: some View {
         VStack(alignment: .leading, spacing: 8) {
+            Text("Trakt · \(presence.traktStatus.rawValue)     Discord · \(presence.discordStatus.rawValue)")
+                .font(.caption)
             Text(presence.status)
                 .font(.headline)
                 .fixedSize(horizontal: false, vertical: true)
             Divider()
             if presence.isPaused {
                 Button("Resume Sharing") { presence.resume() }
-            } else if presence.isConnected {
+            } else if presence.hasTraktSession {
                 Button("Pause Sharing") { presence.pause() }
-            }
-            Menu("Test Discord") {
-                Button("Movie") { presence.test(.movie) }
-                Button("TV Episode") { presence.test(.episode) }
-            }
-            .fixedSize()
-            if presence.isTesting {
-                Button("End Discord Test") { presence.restart() }
             }
             Button("Settings") { showingSettings = true }
                 .keyboardShortcut(",")

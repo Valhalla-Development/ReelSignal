@@ -20,9 +20,9 @@ struct ReelSignalSettings: View {
                 Text("Trakt").font(.headline)
                 LabeledContent("Client ID") {
                     TextField("Trakt client ID", text: $traktClientID)
-                        .disabled(presence.isConnected || signingIn)
+                        .disabled(presence.hasTraktSession || signingIn)
                 }
-                if presence.isConnected {
+                if presence.hasTraktSession {
                     Button("Disconnect Trakt") { disconnect() }
                 } else {
                     LabeledContent("Development redirect URI") {

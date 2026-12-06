@@ -2,13 +2,23 @@ import Foundation
 import Observation
 import OSLog
 
+enum ServiceStatus: String {
+    case checking = "Checking"
+    case connected = "Connected"
+    case offline = "Unavailable"
+    case signedOut = "Signed out"
+}
+
 @MainActor
 @Observable
 final class PresenceModel {
     private(set) var status = "Connect Trakt in Settings"
-    private(set) var isConnected = false
+    private(set) var hasTraktSession = false
+    private(set) var traktStatus = ServiceStatus.checking
+    private(set) var discordStatus = ServiceStatus.checking
+    private(set) var nowPlaying: Playback?
+    private(set) var metadata: MediaMetadata?
     private(set) var isPaused = false
-    private(set) var isTesting = false
     private(set) var artworkIssue: String?
 
     private let discord = DiscordRPC()
@@ -27,7 +37,9 @@ final class PresenceModel {
     }
 
     func restart() {
-        isTesting = false
+        traktStatus = .checking
+        nowPlaying = nil
+        metadata = nil
         artworkIssue = nil
         replaceTask {
             try? await self.discord.clear()
@@ -47,7 +59,7 @@ final class PresenceModel {
     func disconnect(clientID: String) throws {
         try Keychain.delete(account: traktAccount(clientID))
         credentialGeneration += 1
-        isConnected = false
+        hasTraktSession = false
         restart()
     }
 
@@ -58,46 +70,20 @@ final class PresenceModel {
         }
     }
 
-    func test(_ kind: DiscordActivity.Kind) {
-        isTesting = true
-        replaceTask {
-            let now = Date()
-            let timestamps = DiscordActivity.Timestamps(start: now, end: now.addingTimeInterval(60))
-            let activity: DiscordActivity
-            switch kind {
-            case .movie:
-                activity = .movie(
-                    title: "WALL·E", year: 2008, rating: 8.4, timestamps: timestamps,
-                    assets: .init(large_image: "https://image.tmdb.org/t/p/w500/hbhFnRzzg6ZDmm8YAmxBnQpQIPh.jpg",
-                                  small_image: "play"),
-                    link: URL(string: "https://trakt.tv/movies/wall-e-2008")!
-                )
-            case .episode:
-                activity = .episode(
-                    show: "Severance", year: 2022, season: 1, number: 1, title: "Good News About Hell",
-                    timestamps: timestamps, assets: .init(large_image: "trakt", small_image: "play"),
-                    link: URL(string: "https://trakt.tv/shows/severance/seasons/1/episodes/1")!
-                )
-            }
-
+    func monitorDiscord() async {
+        discordStatus = .checking
+        while !Task.isCancelled {
+            let movieID = UserDefaults.standard.string(forKey: "MovieDiscordApplicationID") ?? DiscordApplication.movieID
             do {
-                try await self.publish(activity)
-                guard !Task.isCancelled else { return }
-                self.status = "Test published: \(activity.details)"
-                try await Task.sleep(for: .seconds(60))
-                try? await self.discord.clear()
-                self.isTesting = false
-                await self.syncTrakt()
-            } catch is CancellationError {
-                return
+                try await discord.verifyConnection(defaultID: movieID)
+                try Task.checkCancellation()
+                discordStatus = .connected
             } catch {
-                self.isTesting = false
-                self.status = error.localizedDescription
-                if self.isConnected && !self.isPaused {
-                    try? await Task.sleep(for: .seconds(5))
-                    if !Task.isCancelled { await self.syncTrakt() }
-                }
+                guard !Task.isCancelled else { return }
+                discordStatus = .offline
             }
+            do { try await Task.sleep(for: .seconds(10)) }
+            catch { return }
         }
     }
 
@@ -121,15 +107,13 @@ final class PresenceModel {
             savedToken = clientID.isEmpty ? nil : try Keychain.load(TraktClient.Token.self, account: account)
         } catch {
             status = error.localizedDescription
-            isConnected = false
+            traktStatus = .offline
+            hasTraktSession = false
             return
         }
-        isConnected = savedToken != nil
-        if isPaused {
-            status = "Sharing paused"
-            return
-        }
+        hasTraktSession = savedToken != nil
         guard var token = savedToken else {
+            traktStatus = .signedOut
             status = "Connect Trakt in Settings"
             return
         }
@@ -162,6 +146,9 @@ final class PresenceModel {
                 }
                 try Task.checkCancellation()
 
+                traktStatus = .connected
+                if nowPlaying?.link != playback?.link { self.metadata = nil }
+                nowPlaying = playback
                 if let playback {
                     let details: MediaMetadata
                     if let cached, cached.link == playback.link, cached.expires > Date.now {
@@ -178,18 +165,26 @@ final class PresenceModel {
                         }
                     }
                     guard playback.endsAt > Date.now else {
+                        nowPlaying = nil
+                        self.metadata = nil
                         try await discord.clear()
                         continue
                     }
                     let activity = playback.discordActivity(rating: details.imdbRating, assets: details.assets)
                     delay = min(15, max(1, playback.endsAt.timeIntervalSinceNow))
-                    try await publish(activity)
-                    if status != activity.details {
-                        logger.notice("Discord accepted live Trakt playback")
+                    self.metadata = details
+                    if !isPaused {
+                        do {
+                            try await publish(activity)
+                            discordStatus = .connected
+                            if status != activity.details { logger.notice("Discord accepted live Trakt playback") }
+                        } catch {
+                            discordStatus = .offline
+                        }
                     }
                     status = activity.details
                 } else {
-                    try await discord.clear()
+                    try? await discord.clearPublishedActivity()
                     artworkIssue = nil
                     status = "Nothing playing on Trakt"
                 }
@@ -197,16 +192,23 @@ final class PresenceModel {
                 return
             } catch let failure as TraktClient.Failure {
                 guard !Task.isCancelled else { return }
+                nowPlaying = nil
+                self.metadata = nil
+                traktStatus = .offline
                 try? await discord.clear()
                 status = failure.localizedDescription
                 if failure.needsSignIn {
                     try? Keychain.delete(account: account)
-                    isConnected = false
+                    hasTraktSession = false
+                    traktStatus = .signedOut
                     return
                 }
                 delay = max(delay, failure.retryAfter ?? 0)
             } catch {
                 guard !Task.isCancelled else { return }
+                nowPlaying = nil
+                self.metadata = nil
+                traktStatus = .offline
                 try? await discord.clear()
                 status = error.localizedDescription
             }
