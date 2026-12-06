@@ -59,7 +59,9 @@ struct DiscordActivity: Encodable, Equatable, Sendable {
         show: String, year: Int?, season: Int, number: Int, title: String,
         timestamps: Timestamps, assets: Assets?, link: URL
     ) -> Self {
-        Self(kind: .episode, details: titleWithYear(show, year), state: "S\(season) E\(number) · \(title)",
+        let episode = "S\(season) E\(number)"
+        let state = title.isEmpty ? episode : "\(episode) · \(title)"
+        return Self(kind: .episode, details: titleWithYear(show, year), state: state,
              timestamps: timestamps, assets: assets, buttons: [Button(label: "View on Trakt", url: link)])
     }
 

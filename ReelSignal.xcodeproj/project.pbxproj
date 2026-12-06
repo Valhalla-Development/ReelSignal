@@ -7,17 +7,28 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		154C6A001D46F24EE31BA8FB /* TraktClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18491E787F6F2F58AA2E5224 /* TraktClient.swift */; };
 		27C04682FA99889D888CA1F4 /* DiscordApplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED89C216110AED2A0AD28F78 /* DiscordApplication.swift */; };
+		4CB94E269989CEC65A4F75CC /* PresenceModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 962396178E8AC0271F6F6563 /* PresenceModel.swift */; };
+		A5F0700C7C328227595D51D9 /* Keychain.swift in Sources */ = {isa = PBXBuildFile; fileRef = 16B4A0EAA54E8FBD2BD374B1 /* Keychain.swift */; };
 		AC8758FFA20B6E4BF163C8E8 /* DiscordRPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02E43C5AB028BB30C779834F /* DiscordRPC.swift */; };
+		B7941C47EA4D49846D000E44 /* Playback.swift in Sources */ = {isa = PBXBuildFile; fileRef = 00D3ED82B2B35D69E0F09BF0 /* Playback.swift */; };
+		BEB00D6C47B1B692D1B29BFA /* ReelSignalSettings.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB93E9E650B7808181A33346 /* ReelSignalSettings.swift */; };
 		D539ACC0E62AAC159E73ACB3 /* DiscordActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = D518DA5BDA287327F3FD174D /* DiscordActivity.swift */; };
 		EEECD98FED84BBB42CF84C25 /* ReelSignalApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B440DC9544220AF733E4417 /* ReelSignalApp.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		00D3ED82B2B35D69E0F09BF0 /* Playback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Playback.swift; sourceTree = "<group>"; };
 		02E43C5AB028BB30C779834F /* DiscordRPC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscordRPC.swift; sourceTree = "<group>"; };
+		16B4A0EAA54E8FBD2BD374B1 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
+		18491E787F6F2F58AA2E5224 /* TraktClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = TraktClient.swift; sourceTree = "<group>"; };
 		1B440DC9544220AF733E4417 /* ReelSignalApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReelSignalApp.swift; sourceTree = "<group>"; };
 		4117391DF95AE6F30E0D240F /* ReelSignal.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ReelSignal.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		962396178E8AC0271F6F6563 /* PresenceModel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PresenceModel.swift; sourceTree = "<group>"; };
+		C6AA93C81C9B9695480F83E2 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist; path = Info.plist; sourceTree = "<group>"; };
 		D518DA5BDA287327F3FD174D /* DiscordActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscordActivity.swift; sourceTree = "<group>"; };
+		EB93E9E650B7808181A33346 /* ReelSignalSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReelSignalSettings.swift; sourceTree = "<group>"; };
 		ED89C216110AED2A0AD28F78 /* DiscordApplication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscordApplication.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
@@ -28,7 +39,13 @@
 				D518DA5BDA287327F3FD174D /* DiscordActivity.swift */,
 				ED89C216110AED2A0AD28F78 /* DiscordApplication.swift */,
 				02E43C5AB028BB30C779834F /* DiscordRPC.swift */,
+				C6AA93C81C9B9695480F83E2 /* Info.plist */,
+				16B4A0EAA54E8FBD2BD374B1 /* Keychain.swift */,
+				00D3ED82B2B35D69E0F09BF0 /* Playback.swift */,
+				962396178E8AC0271F6F6563 /* PresenceModel.swift */,
 				1B440DC9544220AF733E4417 /* ReelSignalApp.swift */,
+				EB93E9E650B7808181A33346 /* ReelSignalSettings.swift */,
+				18491E787F6F2F58AA2E5224 /* TraktClient.swift */,
 			);
 			path = ReelSignal;
 			sourceTree = "<group>";
@@ -107,7 +124,12 @@
 				D539ACC0E62AAC159E73ACB3 /* DiscordActivity.swift in Sources */,
 				27C04682FA99889D888CA1F4 /* DiscordApplication.swift in Sources */,
 				AC8758FFA20B6E4BF163C8E8 /* DiscordRPC.swift in Sources */,
+				A5F0700C7C328227595D51D9 /* Keychain.swift in Sources */,
+				B7941C47EA4D49846D000E44 /* Playback.swift in Sources */,
+				4CB94E269989CEC65A4F75CC /* PresenceModel.swift in Sources */,
 				EEECD98FED84BBB42CF84C25 /* ReelSignalApp.swift in Sources */,
+				BEB00D6C47B1B692D1B29BFA /* ReelSignalSettings.swift in Sources */,
+				154C6A001D46F24EE31BA8FB /* TraktClient.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -240,7 +262,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_FILE = ReelSignal/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
@@ -258,7 +280,7 @@
 				COMBINE_HIDPI_IMAGES = YES;
 				CURRENT_PROJECT_VERSION = 1;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_LSUIElement = YES;
+				INFOPLIST_FILE = ReelSignal/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = (
 					"$(inherited)",
 					"@executable_path/../Frameworks",
