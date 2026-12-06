@@ -10,3 +10,5 @@ swiftc -swift-version 6 "${common[@]}" Tests/MetadataCheck.swift -o "$scratch/me
 "$scratch/metadata"
 swiftc -swift-version 6 ReelSignal/DiscordActivity.swift ReelSignal/DiscordRPC.swift Tests/DiscordCheck.swift -o "$scratch/discord"
 python3 Tests/DiscordFixture.py "$scratch/discord"
+swiftc -swift-version 6 "${common[@]}" ReelSignal/PlexClient.swift Tests/PlexCheck.swift -o "$scratch/plex"
+"$scratch/plex"
