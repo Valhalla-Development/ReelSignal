@@ -98,6 +98,38 @@ struct ReelSignalMenu: View {
             .foregroundStyle(.secondary)
         }
         .frame(width: 344)
+        .background(MenuDismissalObserver { showingSettings = false })
+    }
+}
+
+private struct MenuDismissalObserver: NSViewRepresentable {
+    let onDismiss: () -> Void
+
+    func makeNSView(context: Context) -> WindowObserver {
+        WindowObserver()
+    }
+
+    func updateNSView(_ view: WindowObserver, context: Context) {
+        view.onDismiss = onDismiss
+    }
+
+    final class WindowObserver: NSView {
+        var onDismiss: (() -> Void)?
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            let center = NotificationCenter.default
+            center.removeObserver(self)
+            guard let window else { return }
+
+            // MenuBarExtra keeps its content mounted when it hides the panel.
+            center.addObserver(self, selector: #selector(didResignKey),
+                               name: NSWindow.didResignKeyNotification, object: window)
+        }
+
+        @objc private func didResignKey() {
+            onDismiss?()
+        }
     }
 }
 
