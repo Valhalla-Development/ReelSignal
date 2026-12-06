@@ -34,6 +34,9 @@ final class MetadataProtocol: URLProtocol, @unchecked Sendable {
         case ("api.themoviedb.org", "/3/tv/100/season/1"):
             status = 200
             payload = #"{"poster_path":"/season.jpg","episodes":[{"episode_number":1,"name":"Épisode traduit","still_path":"/still.jpg"}]}"#
+        case ("api.themoviedb.org", "/3/tv/100/season/2"):
+            status = 200
+            payload = #"{"episodes":[{"episode_number":1,"still_path":"/still.jpg"}]}"#
         default:
             status = 500
             payload = "{}"
@@ -66,6 +69,13 @@ struct MetadataCheck {
         precondition(episode.title == "Série traduite" && episode.episodeTitle == "Épisode traduit")
         precondition(episode.assets?.large_image?.hasSuffix("/season.jpg") == true)
         precondition(episode.assets?.small_image?.hasSuffix("/still.jpg") == true)
+        let withoutStill = await movies.lookup(playback(.episode(season: 1, number: 2, title: "Next"), id: 100))
+        precondition(withoutStill.assets?.large_image?.hasSuffix("/season.jpg") == true)
+        precondition(withoutStill.assets?.small_image == "play")
+
+        let withoutPoster = await movies.lookup(playback(.episode(season: 2, number: 1, title: "Return"), id: 100))
+        precondition(withoutPoster.assets?.large_image == "trakt")
+        precondition(withoutPoster.assets?.small_image?.hasSuffix("/still.jpg") == true)
 
         let fallback = await movies.lookup(playback(.movie, id: 999))
         precondition(fallback.imdbRating == 8.4 && fallback.assets == nil && fallback.refreshAfter == 60)

@@ -120,8 +120,8 @@ struct MediaMetadataClient: Sendable {
             let episode = season.episodes.first { $0.episode_number == number }
             let poster = imageURL(season.poster_path)
             let still = imageURL(episode?.still_path)
-            let assets = (poster ?? still).map {
-                DiscordActivity.Assets(large_image: $0, small_image: poster == nil ? "play" : still ?? "play")
+            let assets = (poster ?? still).map { _ in
+                DiscordActivity.Assets(large_image: poster ?? "trakt", small_image: still ?? "play")
             }
             return (assets, await show?.name, episode?.name)
         }
