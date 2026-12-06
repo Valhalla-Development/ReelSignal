@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+scratch="$(mktemp -d)"
+trap 'rm -rf "$scratch"' EXIT
+common=(ReelSignal/Playback.swift ReelSignal/DiscordActivity.swift ReelSignal/MediaMetadata.swift)
+swiftc -swift-version 6 "${common[@]}" ReelSignal/TraktClient.swift Tests/TraktCheck.swift -o "$scratch/trakt"
+swiftc -swift-version 6 "${common[@]}" Tests/MetadataCheck.swift -o "$scratch/metadata"
+"$scratch/trakt"
+"$scratch/metadata"
+swiftc -swift-version 6 ReelSignal/DiscordActivity.swift ReelSignal/DiscordRPC.swift Tests/DiscordCheck.swift -o "$scratch/discord"
+python3 Tests/DiscordFixture.py "$scratch/discord"
