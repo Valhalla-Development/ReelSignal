@@ -10,7 +10,8 @@ struct ReelSignalSettings: View {
     @AppStorage("MovieDiscordApplicationID") private var movieApplicationID = DiscordApplication.movieID
     @AppStorage("SeriesDiscordApplicationID") private var seriesApplicationID = DiscordApplication.seriesID
     @State private var traktClientOverride = ""
-    @State private var showingConnections = false
+    @State var showingConnections = false
+    @State private var showingMetadata = false
     @State private var editingJellyfin = false
     @State private var jellyfinServer = ""
     @State private var editingPlex = false
@@ -30,7 +31,17 @@ struct ReelSignalSettings: View {
     @State private var loginError: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        ViewThatFits(in: .vertical) {
+            settingsContent
+            ScrollView { settingsContent }
+                .frame(maxHeight: 410)
+        }
+        .frame(maxHeight: 410)
+        .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var settingsContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
             connections
 
             if presence.connectedSources.count > 1 {
@@ -49,8 +60,7 @@ struct ReelSignalSettings: View {
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Artwork and Ratings").font(.headline)
+            DisclosureGroup(isExpanded: $showingMetadata) {
                 LabeledContent("OMDb API key") {
                     SecureField("OMDb API key", text: $metadata.omdbKey)
                 }
@@ -65,6 +75,8 @@ struct ReelSignalSettings: View {
                 } else if let artworkIssue = presence.artworkIssue {
                     Text(artworkIssue).foregroundStyle(.secondary)
                 }
+            } label: {
+                Label("Artwork and Ratings", systemImage: "photo.on.rectangle")
             }
 
             Divider()
@@ -85,7 +97,7 @@ struct ReelSignalSettings: View {
 
             Divider()
 
-            DisclosureGroup("Discord application IDs", isExpanded: $editingDiscord) {
+            DisclosureGroup(isExpanded: $editingDiscord) {
                 VStack(spacing: 6) {
                     LabeledContent("Movies") {
                         TextField("Movie application ID", text: $movieApplicationID)
@@ -95,6 +107,8 @@ struct ReelSignalSettings: View {
                     }
                 }
                 .padding(.top, 6)
+            } label: {
+                Label("Discord Application IDs", systemImage: "slider.horizontal.3")
             }
 
             Divider()
@@ -115,7 +129,9 @@ struct ReelSignalSettings: View {
 
             Divider()
 
-            HStack {
+            HStack(spacing: 10) {
+                Text("Credits").foregroundStyle(.secondary)
+                Spacer()
                 Link("Trakt", destination: URL(string: "https://trakt.tv")!)
                     .help("ReelSignal uses Trakt but is not endorsed or certified by Trakt.")
                 Link("OMDb", destination: URL(string: "https://www.omdbapi.com")!)
@@ -126,6 +142,8 @@ struct ReelSignalSettings: View {
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Credits")
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .textFieldStyle(.roundedBorder)
         .onAppear {
             let savedOverride = UserDefaults.standard.string(forKey: TraktClient.clientIDPreference)
@@ -159,7 +177,7 @@ struct ReelSignalSettings: View {
                 }
                 .controlSize(.small)
                 .padding(9)
-                .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
 
                 if !presence.hasTraktSession {
                     DisclosureGroup("Advanced", isExpanded: $editingTrakt) {
@@ -180,7 +198,7 @@ struct ReelSignalSettings: View {
             }
             .padding(.top, 6)
         } label: {
-            Text("Connections").font(.headline)
+            Label("Connections", systemImage: "link")
         }
     }
 
@@ -217,7 +235,7 @@ struct ReelSignalSettings: View {
             }
             .controlSize(.small)
             .padding(9)
-            .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
 
             if editingPlex {
                 Group {
@@ -286,7 +304,7 @@ struct ReelSignalSettings: View {
             }
             .controlSize(.small)
             .padding(9)
-            .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+            .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
 
             if let code = presence.jellyfinCode {
                 VStack(alignment: .leading, spacing: 4) {

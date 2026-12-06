@@ -30,6 +30,7 @@ struct ReelSignalApp: App {
 struct ReelSignalMenu: View {
     let presence: PresenceModel
     let updates: AppUpdates
+    @State private var openConnections = false
     @State private var showingSettings = false
 
     var body: some View {
@@ -44,10 +45,11 @@ struct ReelSignalMenu: View {
                     Text("Settings").font(.headline)
                 } else {
                     Image(systemName: "play.tv.fill")
-                        .foregroundStyle(.tint)
+                        .symbolRenderingMode(.hierarchical)
+                        .foregroundStyle(.secondary)
                     Text("ReelSignal").font(.headline)
                     Spacer()
-                    Button { showingSettings = true } label: {
+                    Button { openConnections = false; showingSettings = true } label: {
                         Image(systemName: "gearshape").frame(width: 24, height: 24)
                     }
                     .keyboardShortcut(",")
@@ -61,8 +63,7 @@ struct ReelSignalMenu: View {
 
             if showingSettings {
                 Divider()
-                ReelSignalSettings(presence: presence, updates: updates)
-                    .padding(16)
+                ReelSignalSettings(presence: presence, updates: updates, showingConnections: openConnections)
             } else {
                 if let release = updates.available {
                     Link(destination: release.url) {
@@ -89,7 +90,9 @@ struct ReelSignalMenu: View {
                     .padding(.horizontal, 17)
                     .frame(height: 45)
                 } else if presence.playbackStatus == .signedOut {
-                    Button("Connect a service…") { showingSettings = true }
+                    Button { showingSettings = true; openConnections = true } label: {
+                        Label("Connect a service…", systemImage: "link.badge.plus")
+                    }
                         .padding(.horizontal, 16)
                         .frame(height: 45)
                 } else {
@@ -126,7 +129,7 @@ struct ReelSignalMenu: View {
             .frame(height: 33)
             .foregroundStyle(.secondary)
         }
-        .frame(width: 344)
+        .frame(width: 360)
         .background(MenuDismissalObserver { showingSettings = false })
     }
 
@@ -205,7 +208,7 @@ private struct PlaybackCard: View {
                         VStack(alignment: .leading, spacing: 5) {
                             Text("Now watching").font(.caption.weight(.medium)).foregroundStyle(.secondary)
                             Text(playback.title)
-                                .font(.system(size: 19, weight: .semibold, design: .rounded))
+                                .font(.title3.weight(.semibold))
                                 .lineLimit(3)
                             Text(subtitle(playback))
                                 .font(.subheadline)
@@ -230,7 +233,7 @@ private struct PlaybackCard: View {
                         EmptyView()
                     }
                     .progressViewStyle(.linear)
-                    .tint(.white.opacity(0.85))
+                    .tint(.accentColor)
                     .accessibilityLabel("Playback progress")
                     HStack(spacing: 1) {
                         Text("−").accessibilityHidden(true)
@@ -245,25 +248,34 @@ private struct PlaybackCard: View {
                 }
             } else {
                 HStack(spacing: 13) {
-                    Image(systemName: "film.stack")
-                        .font(.system(size: 24, weight: .light))
+                    Image(systemName: emptySymbol)
+                        .font(.title2)
+                        .symbolRenderingMode(.hierarchical)
                         .frame(width: 44, height: 48)
                         .foregroundStyle(.secondary)
                     Text(emptyTitle)
-                        .font(.system(size: 16, weight: .medium, design: .rounded))
+                        .font(.headline)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .frame(minHeight: 58)
+                .frame(minHeight: 44)
             }
         }
         .padding(14)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .foregroundStyle(.white, .white.opacity(0.74))
-        .background {
-            RoundedRectangle(cornerRadius: 11)
-                .fill(LinearGradient(colors: [Color(red: 0.21, green: 0.21, blue: 0.26),
-                                              Color(red: 0.10, green: 0.10, blue: 0.13)],
-                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 12))
+        .overlay {
+            RoundedRectangle(cornerRadius: 12)
+                .strokeBorder(.separator.opacity(0.55), lineWidth: 0.5)
+                .allowsHitTesting(false)
+        }
+    }
+
+    private var emptySymbol: String {
+        switch status {
+        case .connected: "play.tv"
+        case .checking: "clock"
+        case .signedOut: "link"
+        case .offline: "wifi.exclamationmark"
         }
     }
 
@@ -283,12 +295,12 @@ private struct PlaybackCard: View {
                 image.resizable().scaledToFill()
             } else {
                 ZStack {
-                    Color.white.opacity(0.07)
+                    Color.secondary.opacity(0.12)
                     Image(systemName: "film").foregroundStyle(.secondary)
                 }
             }
         }
-        .frame(width: 55, height: 81)
+        .frame(width: 64, height: 96)
         .clipShape(RoundedRectangle(cornerRadius: 5))
         .accessibilityHidden(true)
     }
