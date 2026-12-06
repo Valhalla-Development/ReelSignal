@@ -35,6 +35,7 @@ struct DiscordActivity: Encodable, Equatable, Sendable {
     func encode(to encoder: Encoder) throws {
         var container = encoder.container(keyedBy: CodingKeys.self)
         try container.encode(3, forKey: .type)
+        try container.encode(2, forKey: .status_display_type)
         try container.encode(details, forKey: .details)
         try container.encodeIfPresent(state, forKey: .state)
         try container.encode(timestamps, forKey: .timestamps)
@@ -43,7 +44,7 @@ struct DiscordActivity: Encodable, Equatable, Sendable {
     }
 
     private enum CodingKeys: CodingKey {
-        case type, details, state, timestamps, assets, buttons
+        case type, status_display_type, details, state, timestamps, assets, buttons
     }
 
     static func movie(

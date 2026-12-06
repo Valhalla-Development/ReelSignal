@@ -49,6 +49,8 @@ with tempfile.TemporaryDirectory(dir="/tmp") as directory, socket.socket(socket.
                     activity = command["args"].get("activity")
                     if publishing:
                         assert activity["state"] == "⭐ 8.4"
+                        assert activity["status_display_type"] == 2
+                        assert activity["details"] == "Example (2025)"
                     else:
                         assert activity is None
                     send(connection, 1, {"cmd": command["cmd"], "nonce": command["nonce"]})
