@@ -86,19 +86,15 @@ struct ReelSignalSettings: View {
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 6) {
-                Toggle("Launch at Login", isOn: Binding(
-                    get: { loginStatus == .enabled },
-                    set: { setLaunchAtLogin($0) }
-                ))
-                .toggleStyle(.switch)
-                .controlSize(.small)
-                if loginStatus == .requiresApproval {
-                    Button("Allow in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
-                } else if let loginError {
-                    Text(loginError).foregroundStyle(.red)
+            Toggle("Share on Discord", isOn: Binding(
+                get: { !presence.isPaused },
+                set: { share in
+                    if share { presence.resume() } else { presence.pause() }
                 }
-            }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .disabled(!presence.hasPlaybackSource)
 
             Divider()
 
@@ -118,34 +114,36 @@ struct ReelSignalSettings: View {
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 6) {
-                Button(updates.isChecking ? "Checking for Updates…" : "Check for Updates") {
+            HStack(spacing: 8) {
+                Button(updates.isChecking ? "Checking…" : "Check for Updates") {
                     Task { await updates.check() }
                 }
                 .disabled(updates.isChecking)
+                Spacer(minLength: 0)
                 if let release = updates.available {
-                    Link("Download \(release.tag)", destination: release.url)
-                        .font(.caption)
-                }
-                if let message = updates.statusMessage {
-                    Text(message).font(.caption).foregroundStyle(.secondary)
+                    Link("Update available", destination: release.url)
+                        .help("Download \(release.tag)")
+                } else if let message = updates.statusMessage {
+                    Text(message).foregroundStyle(.secondary)
                 }
             }
+            .font(.caption)
 
             Divider()
 
-            HStack(spacing: 10) {
-                Text("Credits").foregroundStyle(.secondary)
-                Spacer()
-                Link("Trakt", destination: URL(string: "https://trakt.tv")!)
-                    .help("ReelSignal uses Trakt but is not endorsed or certified by Trakt.")
-                Link("OMDb", destination: URL(string: "https://www.omdbapi.com")!)
-                Link("TMDB", destination: URL(string: "https://www.themoviedb.org")!)
-                    .help("This product uses the TMDB API but is not endorsed or certified by TMDB.")
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Launch at Login", isOn: Binding(
+                    get: { loginStatus == .enabled },
+                    set: { setLaunchAtLogin($0) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                if loginStatus == .requiresApproval {
+                    Button("Allow in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                } else if let loginError {
+                    Text(loginError).foregroundStyle(.red)
+                }
             }
-            .font(.caption)
-            .accessibilityElement(children: .contain)
-            .accessibilityLabel("Credits")
         }
         .padding(16)
         .frame(maxWidth: .infinity, alignment: .leading)

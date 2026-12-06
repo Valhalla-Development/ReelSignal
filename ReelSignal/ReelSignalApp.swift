@@ -78,18 +78,7 @@ struct ReelSignalMenu: View {
                              status: presence.playbackStatus, message: presence.status)
                     .padding(.horizontal, 12)
 
-                if presence.hasPlaybackSource {
-                    Toggle(isOn: Binding(get: { !presence.isPaused }, set: { share in
-                        if share { presence.resume() } else { presence.pause() }
-                    })) {
-                        Label("Share on Discord", systemImage: "antenna.radiowaves.left.and.right")
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                    }
-                    .toggleStyle(.switch)
-                    .controlSize(.small)
-                    .padding(.horizontal, 17)
-                    .frame(height: 45)
-                } else if presence.playbackStatus == .signedOut {
+                if presence.playbackStatus == .signedOut {
                     Button { showingSettings = true; openConnections = true } label: {
                         Label("Connect a service…", systemImage: "link.badge.plus")
                     }
