@@ -15,11 +15,10 @@ struct MediaMetadataClient: Sendable {
     }
 
     private enum ArtworkFailure: LocalizedError {
-        case missingCredentials, missingID, unavailable, rejectedCredentials, rateLimited, response(Int)
+        case missingID, unavailable, rejectedCredentials, rateLimited, response(Int)
 
         var errorDescription: String? {
             switch self {
-            case .missingCredentials: "Save a TMDB API key or API Read Access Token to show artwork."
             case .missingID: "Trakt did not provide a TMDB ID for this title."
             case .unavailable: "TMDB has no artwork for this title."
             case .rejectedCredentials: "TMDB rejected the saved credential. Check it in Settings."
@@ -62,7 +61,7 @@ struct MediaMetadataClient: Sendable {
         case .success: artworkIssue = nil
         case .failure(let error):
             switch error as? ArtworkFailure {
-            case .missingCredentials, .missingID, .unavailable:
+            case .missingID, .unavailable:
                 break
             default:
                 refreshAfter = 60
@@ -84,8 +83,8 @@ struct MediaMetadataClient: Sendable {
         return movie.imdbRating.flatMap(Double.init)
     }
 
-    private func artwork(for playback: Playback) async throws -> DiscordActivity.Assets {
-        guard !credentials.tmdbKey.isEmpty else { throw ArtworkFailure.missingCredentials }
+    private func artwork(for playback: Playback) async throws -> DiscordActivity.Assets? {
+        guard !credentials.tmdbKey.isEmpty else { return nil }
         guard let id = playback.tmdbID else { throw ArtworkFailure.missingID }
         switch playback.content {
         case .movie:

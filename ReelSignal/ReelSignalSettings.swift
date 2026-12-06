@@ -1,32 +1,7 @@
-import AppKit
 import AuthenticationServices
 import SwiftUI
 
-@MainActor
-final class ReelSignalSettingsWindow {
-    private var window: NSWindow?
-
-    func show(presence: PresenceModel) {
-        let settingsWindow: NSWindow
-        if let window {
-            settingsWindow = window
-        } else {
-            let controller = NSHostingController(rootView: ReelSignalSettings(presence: presence))
-            settingsWindow = NSWindow(contentViewController: controller)
-            settingsWindow.title = "ReelSignal Settings"
-            settingsWindow.styleMask = [.titled, .closable]
-            settingsWindow.isReleasedWhenClosed = false
-            settingsWindow.center()
-            window = settingsWindow
-        }
-
-        // A menu bar app needs to activate before bringing its window in front.
-        NSApplication.shared.activate()
-        settingsWindow.makeKeyAndOrderFront(nil)
-    }
-}
-
-private struct ReelSignalSettings: View {
+struct ReelSignalSettings: View {
     let presence: PresenceModel
 
     @Environment(\.webAuthenticationSession) private var webAuthentication
@@ -40,10 +15,13 @@ private struct ReelSignalSettings: View {
     @State private var metadataError: String?
 
     var body: some View {
-        Form {
-            Section("Trakt") {
-                TextField("Client ID", text: $traktClientID)
-                    .disabled(presence.isConnected || signingIn)
+        VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Trakt").font(.headline)
+                LabeledContent("Client ID") {
+                    TextField("Trakt client ID", text: $traktClientID)
+                        .disabled(presence.isConnected || signingIn)
+                }
                 if presence.isConnected {
                     Button("Disconnect Trakt") { disconnect() }
                 } else {
@@ -57,11 +35,17 @@ private struct ReelSignalSettings: View {
                     Text(errorMessage).foregroundStyle(.red)
                 }
             }
-            Section("Artwork and Ratings") {
-                SecureField("OMDb API key", text: $metadata.omdbKey)
-                SecureField("TMDB API key or Read Access Token", text: $metadata.tmdbKey)
-                Text("OMDb supplies IMDb ratings. TMDB supplies movie posters, season posters, and episode images.")
-                    .foregroundStyle(.secondary)
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Artwork and Ratings").font(.headline)
+                LabeledContent("OMDb API key") {
+                    SecureField("OMDb API key", text: $metadata.omdbKey)
+                }
+                LabeledContent("TMDB API key") {
+                    SecureField("TMDB API key", text: $metadata.tmdbKey)
+                }
                 Button("Save Metadata Keys") { saveMetadata() }
                     .disabled(metadata.omdbKey == savedMetadata.omdbKey && metadata.tmdbKey == savedMetadata.tmdbKey)
                 if let metadataError {
@@ -70,24 +54,33 @@ private struct ReelSignalSettings: View {
                     Text(artworkIssue).foregroundStyle(.secondary)
                 }
             }
-            Section("Discord") {
-                TextField("Movie application ID", text: $movieApplicationID)
-                TextField("TV application ID", text: $seriesApplicationID)
-            }
-            Section("Credits") {
-                Text("ReelSignal uses Trakt but is not endorsed or certified by Trakt.")
-                Link(destination: URL(string: "https://www.themoviedb.org")!) {
-                    Image("TMDBLogo")
-                        .resizable()
-                        .scaledToFit()
-                        .frame(width: 88)
-                        .accessibilityLabel("The Movie Database")
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Discord").font(.headline)
+                LabeledContent("Movie application ID") {
+                    TextField("Movie Discord application ID", text: $movieApplicationID)
                 }
-                Text("This product uses the TMDB API but is not endorsed or certified by TMDB.")
+                LabeledContent("TV application ID") {
+                    TextField("TV Discord application ID", text: $seriesApplicationID)
+                }
             }
+
+            Divider()
+
+            HStack {
+                Link("Trakt", destination: URL(string: "https://trakt.tv")!)
+                    .help("ReelSignal uses Trakt but is not endorsed or certified by Trakt.")
+                Link("OMDb", destination: URL(string: "https://www.omdbapi.com")!)
+                Link("TMDB", destination: URL(string: "https://www.themoviedb.org")!)
+                    .help("This product uses the TMDB API but is not endorsed or certified by TMDB.")
+            }
+            .font(.caption)
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel("Credits")
         }
-        .formStyle(.grouped)
-        .frame(width: 530, height: 600)
+        .textFieldStyle(.roundedBorder)
         .onAppear { loadMetadata() }
     }
 
