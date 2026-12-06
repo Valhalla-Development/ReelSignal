@@ -46,7 +46,11 @@ xcodebuild -scheme ReelSignal -configuration Release \
     'ARCHS=arm64 x86_64' ONLY_ACTIVE_ARCH=NO "${build_settings[@]}" -quiet build
 
 app="$scratch/DerivedData/Build/Products/Release/ReelSignal.app"
-lipo "$app/Contents/MacOS/ReelSignal" -verify_arch arm64 x86_64
+architectures=" $(lipo -archs "$app/Contents/MacOS/ReelSignal") "
+if [[ "$architectures" != *" arm64 "* || "$architectures" != *" x86_64 "* ]]; then
+    echo "::error::Expected a universal app with both arm64 and x86_64."
+    exit 1
+fi
 plist="$app/Contents/Info.plist"
 version="$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist")"
 build="$(/usr/libexec/PlistBuddy -c 'Print CFBundleVersion' "$plist")"
