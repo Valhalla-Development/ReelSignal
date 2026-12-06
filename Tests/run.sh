@@ -16,3 +16,5 @@ swiftc -swift-version 6 "${common[@]}" ReelSignal/JellyfinClient.swift Tests/Jel
 "$scratch/jellyfin"
 swiftc -swift-version 6 ReelSignal/AppUpdates.swift Tests/UpdateCheck.swift -o "$scratch/updates"
 "$scratch/updates"
+swiftc -swift-version 6 ReelSignal/CredentialStore.swift Tests/CredentialCheck.swift -o "$scratch/credentials"
+"$scratch/credentials"
