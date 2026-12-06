@@ -10,6 +10,8 @@ struct ReelSignalSettings: View {
     @AppStorage("SeriesDiscordApplicationID") private var seriesApplicationID = DiscordApplication.seriesID
     @State private var traktClientOverride = ""
     @State private var showingConnections = false
+    @State private var editingJellyfin = false
+    @State private var jellyfinServer = ""
     @State private var editingPlex = false
     @State private var connectingPlex = false
     @State private var plexServer = ""
@@ -143,6 +145,7 @@ struct ReelSignalSettings: View {
                     Text(errorMessage).foregroundStyle(.red)
                 }
                 plexConnection
+                jellyfinConnection
             }
             .padding(.top, 6)
         } label: {
@@ -223,6 +226,56 @@ struct ReelSignalSettings: View {
             }
         } catch {
             plexError = error.localizedDescription
+        }
+    }
+
+    private var jellyfinConnection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image("JellyfinMark").resizable().scaledToFit()
+                    .frame(width: 26, height: 26)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Jellyfin").fontWeight(.semibold)
+                    Text(presence.jellyfinStatus.rawValue)
+                        .font(.caption)
+                        .foregroundStyle(presence.jellyfinStatus == .connected ? Color.green : Color.secondary)
+                }
+                Spacer()
+                if presence.hasJellyfinSession {
+                    Button("Disconnect", role: .destructive) { presence.disconnectJellyfin() }
+                } else if editingJellyfin || presence.connectingJellyfin {
+                    Button("Cancel") {
+                        presence.cancelJellyfinSignIn()
+                        editingJellyfin = false
+                    }
+                } else {
+                    Button("Connect") { editingJellyfin = true }
+                }
+            }
+            .controlSize(.small)
+            .padding(9)
+            .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+
+            if let code = presence.jellyfinCode {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(code).font(.title2.monospaced()).textSelection(.enabled)
+                    Text("Enter this code in Quick Connect in a signed-in Jellyfin app.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            } else if presence.connectingJellyfin {
+                Text("Requesting a Quick Connect code…").font(.caption)
+            } else if editingJellyfin && !presence.hasJellyfinSession {
+                LabeledContent("Server URL") {
+                    TextField("http://jellyfin.local:8096", text: $jellyfinServer)
+                }
+                Button("Get Quick Connect Code") { presence.connectJellyfin(server: jellyfinServer) }
+                    .disabled(jellyfinServer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            }
+            if let error = presence.jellyfinError {
+                Text(error).font(.caption).foregroundStyle(.red)
+            }
         }
     }
 

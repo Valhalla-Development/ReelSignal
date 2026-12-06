@@ -86,6 +86,9 @@ struct ReelSignalMenu: View {
                 if presence.hasPlexSession {
                     ServiceIndicator(name: "Plex", status: presence.plexStatus)
                 }
+                if presence.hasJellyfinSession {
+                    ServiceIndicator(name: "Jellyfin", status: presence.jellyfinStatus)
+                }
                 ServiceIndicator(name: "Discord", status: presence.discordStatus)
                 Spacer()
                 Button { presence.quit { NSApplication.shared.terminate(nil) } } label: {

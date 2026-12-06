@@ -8,7 +8,7 @@
 		<true/>
 	</dict>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>ReelSignal reads active playback from your Plex server.</string>
+	<string>ReelSignal reads active playback from your Plex or Jellyfin server.</string>
 	<key>ReelSignalTMDBKey</key>
 	<string>$(REELSIGNAL_TMDB_KEY)</string>
 	<key>CFBundleDevelopmentRegion</key>

@@ -16,9 +16,14 @@ final class PresenceModel {
     private(set) var hasTraktSession = false
     private(set) var hasPlexSession = false
     private(set) var plexStatus = ServiceStatus.signedOut
-    var hasPlaybackSource: Bool { hasTraktSession || hasPlexSession }
+    private(set) var hasJellyfinSession = false
+    private(set) var jellyfinStatus = ServiceStatus.signedOut
+    private(set) var jellyfinCode: String?
+    private(set) var connectingJellyfin = false
+    private(set) var jellyfinError: String?
+    var hasPlaybackSource: Bool { hasTraktSession || hasPlexSession || hasJellyfinSession }
     var playbackStatus: ServiceStatus {
-        let statuses = [traktStatus, plexStatus]
+        let statuses = [traktStatus, plexStatus, jellyfinStatus]
         return [.connected, .checking, .offline, .signedOut].first { statuses.contains($0) } ?? .signedOut
     }
     private(set) var traktStatus = ServiceStatus.checking
@@ -32,6 +37,7 @@ final class PresenceModel {
     private let logger = Logger(subsystem: "org.valhalladev.ReelSignal", category: "Playback")
     private var task: Task<Void, Never>?
     private var credentialGeneration = 0
+    private var jellyfinSignIn: Task<Void, Never>?
 
     func resume() {
         isPaused = false
@@ -46,6 +52,7 @@ final class PresenceModel {
     func restart() {
         traktStatus = .checking
         if hasPlexSession { plexStatus = .checking }
+        if hasJellyfinSession { jellyfinStatus = .checking }
         nowPlaying = nil
         metadata = nil
         artworkIssue = nil
@@ -88,7 +95,65 @@ final class PresenceModel {
         restart()
     }
 
+    func connectJellyfin(server: String) {
+        guard !connectingJellyfin else { return }
+        connectingJellyfin = true
+        jellyfinError = nil
+        jellyfinSignIn = Task {
+            defer {
+                if !Task.isCancelled {
+                    connectingJellyfin = false
+                    jellyfinCode = nil
+                    jellyfinSignIn = nil
+                }
+            }
+            do {
+                let client = try JellyfinClient(server: server)
+                let challenge = try await client.initiate()
+                try Task.checkCancellation()
+                jellyfinCode = challenge.Code
+                let clock = ContinuousClock()
+                let deadline = clock.now + .seconds(120)
+                while clock.now < deadline {
+                    try await Task.sleep(for: .seconds(3))
+                    guard try await client.check(challenge) else { continue }
+                    let credentials = try await client.authenticate(challenge)
+                    _ = try await JellyfinClient(credentials: credentials).watching()
+                    try Task.checkCancellation()
+                    try Keychain.save(credentials, account: JellyfinClient.Credentials.account)
+                    hasJellyfinSession = true
+                    restart()
+                    return
+                }
+                throw JellyfinClient.Failure.expired
+            } catch {
+                if !Task.isCancelled { jellyfinError = error.localizedDescription }
+            }
+        }
+    }
+
+    func cancelJellyfinSignIn() {
+        jellyfinSignIn?.cancel()
+        jellyfinSignIn = nil
+        jellyfinCode = nil
+        connectingJellyfin = false
+        jellyfinError = nil
+    }
+
+    func disconnectJellyfin() {
+        jellyfinError = nil
+        do {
+            try Keychain.delete(account: JellyfinClient.Credentials.account)
+            hasJellyfinSession = false
+            jellyfinStatus = .signedOut
+            restart()
+        } catch {
+            jellyfinError = error.localizedDescription
+        }
+    }
+
     func quit(_ terminate: @escaping @MainActor () -> Void) {
+        cancelJellyfinSignIn()
         replaceTask {
             try? await self.discord.clear()
             terminate()
@@ -128,8 +193,10 @@ final class PresenceModel {
         let account = traktAccount(clientID)
         var token: TraktClient.Token?
         var plex: PlexClient?
+        var jellyfin: JellyfinClient?
         var traktIssue: String?
         var plexIssue: String?
+        var jellyfinIssue: String?
         do {
             token = try Keychain.load(TraktClient.Token.self, account: account)
             hasTraktSession = token != nil
@@ -150,6 +217,17 @@ final class PresenceModel {
             plexIssue = error.localizedDescription
         }
 
+        do {
+            let credentials = try Keychain.load(JellyfinClient.Credentials.self, account: JellyfinClient.Credentials.account)
+            jellyfin = credentials.map { JellyfinClient(credentials: $0) }
+            hasJellyfinSession = jellyfin != nil
+            jellyfinStatus = hasJellyfinSession ? .checking : .signedOut
+        } catch {
+            hasJellyfinSession = false
+            jellyfinStatus = .offline
+            jellyfinIssue = error.localizedDescription
+        }
+
         let trakt = TraktClient(clientID: clientID)
         let metadataCredentials: MediaMetadataClient.Credentials?
         let metadataStorageIssue: String?
@@ -165,8 +243,9 @@ final class PresenceModel {
         var cache: [String: (metadata: MediaMetadata, expires: Date)] = [:]
         var nextTraktPoll = Date.distantPast
         while !Task.isCancelled {
-            var delay = plex == nil ? 30.0 : 10.0
+            var delay = plex == nil && jellyfin == nil ? 30.0 : 10.0
             var plexPlayback: Playback?
+            var jellyfinPlayback: Playback?
             var traktPlayback: Playback?
             if let plex {
                 do {
@@ -178,6 +257,18 @@ final class PresenceModel {
                     guard !Task.isCancelled else { return }
                     plexStatus = .offline
                     plexIssue = error.localizedDescription
+                }
+            }
+            if let jellyfin {
+                do {
+                    jellyfinPlayback = try await jellyfin.watching()
+                    try Task.checkCancellation()
+                    jellyfinStatus = .connected
+                    jellyfinIssue = nil
+                } catch {
+                    guard !Task.isCancelled else { return }
+                    jellyfinStatus = .offline
+                    jellyfinIssue = error.localizedDescription
                 }
             }
             if var current = token, Date.now >= nextTraktPoll {
@@ -208,12 +299,12 @@ final class PresenceModel {
                         traktStatus = .signedOut
                     }
                     nextTraktPoll = Date.now.addingTimeInterval(max(30, failure?.retryAfter ?? 0))
-                    if plex == nil { delay = max(delay, failure?.retryAfter ?? 0) }
+                    if plex == nil && jellyfin == nil { delay = max(delay, failure?.retryAfter ?? 0) }
                 }
             }
 
             do {
-                let playback = plexPlayback ?? traktPlayback
+                let playback = plexPlayback ?? jellyfinPlayback ?? traktPlayback
                 if nowPlaying?.metadataKey != playback?.metadataKey {
                     self.metadata = nil
                     nowPlaying = playback
@@ -261,7 +352,7 @@ final class PresenceModel {
                 } else {
                     try? await discord.clearPublishedActivity()
                     artworkIssue = nil
-                    status = plexIssue ?? traktIssue ?? "Nothing playing"
+                    status = plexIssue ?? jellyfinIssue ?? traktIssue ?? "Nothing playing"
                 }
             } catch {
                 guard !Task.isCancelled else { return }

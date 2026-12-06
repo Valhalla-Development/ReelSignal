@@ -15,7 +15,7 @@ actor JellyfinClient {
     }
 
     enum Failure: LocalizedError {
-        case invalidServer, expired, unauthorized, quickConnectUnavailable, response
+        case invalidServer, expired, unauthorized, quickConnectUnavailable, initiationMethodUnsupported, response
 
         var errorDescription: String? {
             switch self {
@@ -23,6 +23,7 @@ actor JellyfinClient {
             case .expired: "The Quick Connect code expired. Request a new one."
             case .unauthorized: "Jellyfin did not authorize this request."
             case .quickConnectUnavailable: "Quick Connect is unavailable. Check that it’s enabled on the server."
+            case .initiationMethodUnsupported: "Jellyfin did not accept the Quick Connect initiation method."
             case .response: "Jellyfin did not return a valid response."
             }
         }
@@ -95,7 +96,13 @@ actor JellyfinClient {
     }
 
     func initiate() async throws -> QuickConnect {
-        let challenge = try await fetch(QuickConnect.self, path: "QuickConnect/Initiate", post: [:])
+        let challenge: QuickConnect
+        do {
+            challenge = try await fetch(QuickConnect.self, path: "QuickConnect/Initiate", post: [:])
+        } catch Failure.initiationMethodUnsupported {
+            // Older Jellyfin versions expose initiation as GET.
+            challenge = try await fetch(QuickConnect.self, path: "QuickConnect/Initiate")
+        }
         guard !challenge.Code.isEmpty, !challenge.Secret.isEmpty else { throw Failure.response }
         return challenge
     }
@@ -145,7 +152,7 @@ actor JellyfinClient {
             let ids = await externalIDs(item: providerItem, inline: inlineIDs)
             try Task.checkCancellation()
             var link = URLComponents(url: server.appending(path: "web/index.html"), resolvingAgainstBaseURL: false)!
-            if let itemID = item.Id, UUID(uuidString: itemID) != nil || itemID.utf8.allSatisfy({
+            if let itemID = item.Id, !itemID.isEmpty, UUID(uuidString: itemID) != nil || itemID.utf8.allSatisfy({
                 (48...57).contains($0) || (65...70).contains($0) || (97...102).contains($0)
             }) {
                 link.fragment = "/details?id=" + itemID
@@ -189,8 +196,9 @@ actor JellyfinClient {
         let (data, response) = try await session.data(for: request, delegate: redirectPolicy)
         guard let http = response as? HTTPURLResponse else { throw Failure.response }
         if path == "QuickConnect/Connect", [404, 410].contains(http.statusCode) { throw Failure.expired }
-        if path == "QuickConnect/Initiate", [400, 403, 404].contains(http.statusCode) {
-            throw Failure.quickConnectUnavailable
+        if path == "QuickConnect/Initiate" {
+            if http.statusCode == 405, post != nil { throw Failure.initiationMethodUnsupported }
+            if [400, 401, 403, 404].contains(http.statusCode) { throw Failure.quickConnectUnavailable }
         }
         if [401, 403].contains(http.statusCode) { throw Failure.unauthorized }
         guard http.statusCode == 200 else { throw Failure.response }
