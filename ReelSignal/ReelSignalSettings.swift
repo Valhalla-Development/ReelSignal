@@ -1,4 +1,5 @@
 import AuthenticationServices
+import ServiceManagement
 import SwiftUI
 
 struct ReelSignalSettings: View {
@@ -15,6 +16,8 @@ struct ReelSignalSettings: View {
     @State private var savedMetadata = MediaMetadataClient.Credentials()
     @State private var metadataError: String?
     @State private var editingDiscord = false
+    @State private var loginStatus = SMAppService.Status.notRegistered
+    @State private var loginError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -61,6 +64,22 @@ struct ReelSignalSettings: View {
 
             Divider()
 
+            VStack(alignment: .leading, spacing: 6) {
+                Toggle("Launch at Login", isOn: Binding(
+                    get: { loginStatus == .enabled },
+                    set: { setLaunchAtLogin($0) }
+                ))
+                .toggleStyle(.switch)
+                .controlSize(.small)
+                if loginStatus == .requiresApproval {
+                    Button("Allow in Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+                } else if let loginError {
+                    Text(loginError).foregroundStyle(.red)
+                }
+            }
+
+            Divider()
+
             DisclosureGroup("Discord application IDs", isExpanded: $editingDiscord) {
                 VStack(spacing: 6) {
                     LabeledContent("Movies") {
@@ -91,7 +110,23 @@ struct ReelSignalSettings: View {
             let savedOverride = UserDefaults.standard.string(forKey: TraktClient.clientIDPreference)
             traktClientOverride = savedOverride == TraktClient.defaultClientID ? "" : savedOverride ?? ""
             loadMetadata()
+            loginStatus = SMAppService.mainApp.status
         }
+    }
+
+    private func setLaunchAtLogin(_ enabled: Bool) {
+        let service = SMAppService.mainApp
+        loginError = nil
+        if enabled && service.status == .requiresApproval {
+            SMAppService.openSystemSettingsLoginItems()
+        } else {
+            do {
+                if enabled { try service.register() } else { try service.unregister() }
+            } catch {
+                loginError = error.localizedDescription
+            }
+        }
+        loginStatus = service.status
     }
 
     private func signIn() {
