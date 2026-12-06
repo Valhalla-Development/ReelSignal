@@ -9,6 +9,7 @@ final class PresenceModel {
     private(set) var isConnected = false
     private(set) var isPaused = false
     private(set) var isTesting = false
+    private(set) var artworkIssue: String?
 
     private let discord = DiscordRPC()
     private let logger = Logger(subsystem: "org.valhalladev.ReelSignal", category: "Playback")
@@ -27,6 +28,7 @@ final class PresenceModel {
 
     func restart() {
         isTesting = false
+        artworkIssue = nil
         replaceTask {
             try? await self.discord.clear()
             guard !Task.isCancelled else { return }
@@ -133,9 +135,17 @@ final class PresenceModel {
         }
 
         let trakt = TraktClient(clientID: clientID)
-        let credentials = try? Keychain.load(MediaMetadataClient.Credentials.self,
-                                             account: MediaMetadataClient.Credentials.account)
-        let metadata = MediaMetadataClient(credentials: credentials ?? .init())
+        let metadataCredentials: MediaMetadataClient.Credentials?
+        let metadataStorageIssue: String?
+        do {
+            metadataCredentials = try Keychain.load(MediaMetadataClient.Credentials.self,
+                                                     account: MediaMetadataClient.Credentials.account)
+            metadataStorageIssue = nil
+        } catch {
+            metadataCredentials = nil
+            metadataStorageIssue = "Could not read the saved artwork credential from Keychain."
+        }
+        let metadata = MediaMetadataClient(credentials: metadataCredentials ?? .init())
         var cached: (link: URL, metadata: MediaMetadata, expires: Date)?
         while !Task.isCancelled {
             var delay = 30.0
@@ -160,6 +170,12 @@ final class PresenceModel {
                         details = await metadata.lookup(playback)
                         try Task.checkCancellation()
                         cached = (playback.link, details, Date.now.addingTimeInterval(details.refreshAfter))
+                        artworkIssue = metadataStorageIssue ?? details.artworkIssue
+                        if let artworkIssue {
+                            logger.notice("Artwork: \(artworkIssue, privacy: .public)")
+                        } else if details.assets != nil {
+                            logger.notice("TMDB returned artwork for live playback")
+                        }
                     }
                     guard playback.endsAt > Date.now else {
                         try await discord.clear()
@@ -174,6 +190,7 @@ final class PresenceModel {
                     status = activity.details
                 } else {
                     try await discord.clear()
+                    artworkIssue = nil
                     status = "Nothing playing on Trakt"
                 }
             } catch is CancellationError {

@@ -4,6 +4,7 @@ struct MediaMetadata: Sendable {
     let imdbRating: Double?
     let assets: DiscordActivity.Assets?
     let refreshAfter: TimeInterval
+    let artworkIssue: String?
 }
 
 struct MediaMetadataClient: Sendable {
@@ -11,6 +12,21 @@ struct MediaMetadataClient: Sendable {
         static let account = "Media metadata"
         var omdbKey = ""
         var tmdbKey = ""
+    }
+
+    private enum ArtworkFailure: LocalizedError {
+        case missingCredentials, missingID, unavailable, rejectedCredentials, rateLimited, response(Int)
+
+        var errorDescription: String? {
+            switch self {
+            case .missingCredentials: "Save a TMDB API key or API Read Access Token to show artwork."
+            case .missingID: "Trakt did not provide a TMDB ID for this title."
+            case .unavailable: "TMDB has no artwork for this title."
+            case .rejectedCredentials: "TMDB rejected the saved credential. Check it in Settings."
+            case .rateLimited: "TMDB is temporarily rate limiting artwork requests."
+            case .response(let status): "TMDB artwork request failed (HTTP \(status))."
+            }
+        }
     }
 
     private struct OMDbMovie: Decodable {
@@ -41,9 +57,20 @@ struct MediaMetadataClient: Sendable {
         let (ratingResult, assetResult) = await (rating, assets)
         var refreshAfter = 6.0 * 60 * 60
         if case .failure = ratingResult { refreshAfter = 60 }
-        if case .failure = assetResult { refreshAfter = 60 }
+        let artworkIssue: String?
+        switch assetResult {
+        case .success: artworkIssue = nil
+        case .failure(let error):
+            switch error as? ArtworkFailure {
+            case .missingCredentials, .missingID, .unavailable:
+                break
+            default:
+                refreshAfter = 60
+            }
+            artworkIssue = (error as? ArtworkFailure)?.errorDescription ?? "Could not load artwork from TMDB."
+        }
         return MediaMetadata(imdbRating: try? ratingResult.get(), assets: try? assetResult.get(),
-                             refreshAfter: refreshAfter)
+                             refreshAfter: refreshAfter, artworkIssue: artworkIssue)
     }
 
     private func imdbRating(for playback: Playback) async throws -> Double? {
@@ -52,29 +79,42 @@ struct MediaMetadataClient: Sendable {
         }
         var url = URLComponents(string: "https://www.omdbapi.com/")!
         url.queryItems = [.init(name: "apikey", value: credentials.omdbKey), .init(name: "i", value: imdbID)]
-        let movie = try await fetch(OMDbMovie.self, from: url.url!)
+        let movie = try await fetch(OMDbMovie.self, request: URLRequest(url: url.url!, timeoutInterval: 5))
         guard movie.Response == "True" else { throw URLError(.cannotParseResponse) }
         return movie.imdbRating.flatMap(Double.init)
     }
 
-    private func artwork(for playback: Playback) async throws -> DiscordActivity.Assets? {
-        guard let id = playback.tmdbID, !credentials.tmdbKey.isEmpty else { return nil }
+    private func artwork(for playback: Playback) async throws -> DiscordActivity.Assets {
+        guard !credentials.tmdbKey.isEmpty else { throw ArtworkFailure.missingCredentials }
+        guard let id = playback.tmdbID else { throw ArtworkFailure.missingID }
         switch playback.content {
         case .movie:
-            let movie = try await fetch(TMDBMovie.self, from: tmdbURL("movie/\(id)"))
-            return .init(large_image: imageURL(movie.poster_path) ?? "trakt", small_image: "play")
+            let movie = try await fetch(TMDBMovie.self, request: tmdbRequest("movie/\(id)"))
+            guard let poster = imageURL(movie.poster_path) else { throw ArtworkFailure.unavailable }
+            return .init(large_image: poster, small_image: "play")
         case let .episode(season, number, _):
-            let season = try await fetch(TMDBSeason.self, from: tmdbURL("tv/\(id)/season/\(season)"))
+            let season = try await fetch(TMDBSeason.self, request: tmdbRequest("tv/\(id)/season/\(season)"))
             let episode = season.episodes.first { $0.episode_number == number }
-            return .init(large_image: imageURL(season.poster_path) ?? "trakt",
-                         small_image: imageURL(episode?.still_path) ?? "play")
+            let poster = imageURL(season.poster_path)
+            let still = imageURL(episode?.still_path)
+            guard poster != nil || still != nil else { throw ArtworkFailure.unavailable }
+            return .init(large_image: poster ?? still, small_image: poster == nil ? "play" : still ?? "play")
         }
     }
 
-    private func tmdbURL(_ path: String) -> URL {
+    private func tmdbRequest(_ path: String) -> URLRequest {
         var url = URLComponents(string: "https://api.themoviedb.org/3/\(path)")!
-        url.queryItems = [.init(name: "api_key", value: credentials.tmdbKey)]
-        return url.url!
+        let credential = credentials.tmdbKey
+        let hasBearerPrefix = credential.lowercased().hasPrefix("bearer ")
+        if hasBearerPrefix || credential.split(separator: ".").count == 3 {
+            let token = hasBearerPrefix ? String(credential.dropFirst(7)).trimmingCharacters(in: .whitespaces) : credential
+            var request = URLRequest(url: url.url!, timeoutInterval: 5)
+            request.setValue("Bearer " + token, forHTTPHeaderField: "Authorization")
+            return request
+        }
+
+        url.queryItems = [.init(name: "api_key", value: credential)]
+        return URLRequest(url: url.url!, timeoutInterval: 5)
     }
 
     private func imageURL(_ path: String?) -> String? {
@@ -82,11 +122,17 @@ struct MediaMetadataClient: Sendable {
         return "https://image.tmdb.org/t/p/w500" + path
     }
 
-    private func fetch<Value: Decodable>(_ type: Value.Type, from url: URL) async throws -> Value {
-        let request = URLRequest(url: url, timeoutInterval: 5)
+    private func fetch<Value: Decodable>(_ type: Value.Type, request: URLRequest) async throws -> Value {
         let (data, response) = try await session.data(for: request)
-        guard let response = response as? HTTPURLResponse, response.statusCode == 200 else {
-            throw URLError(.badServerResponse)
+        guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
+        if response.statusCode != 200 {
+            guard request.url?.host == "api.themoviedb.org" else { throw URLError(.badServerResponse) }
+            switch response.statusCode {
+            case 401, 403: throw ArtworkFailure.rejectedCredentials
+            case 404: throw ArtworkFailure.unavailable
+            case 429: throw ArtworkFailure.rateLimited
+            default: throw ArtworkFailure.response(response.statusCode)
+            }
         }
         return try JSONDecoder().decode(type, from: data)
     }

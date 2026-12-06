@@ -1,5 +1,6 @@
 import Darwin
 import Foundation
+import OSLog
 
 actor DiscordRPC {
     enum Failure: LocalizedError {
@@ -41,11 +42,22 @@ actor DiscordRPC {
     }
 
     private struct Reply: Decodable {
+        struct Activity: Decodable {
+            struct Assets: Decodable {
+                let large_image: String?
+                let small_image: String?
+            }
+
+            let assets: Assets?
+        }
+
         let cmd: String?
         let evt: String?
         let nonce: String?
+        let data: Activity?
     }
 
+    private let logger = Logger(subsystem: "org.valhalladev.ReelSignal", category: "Playback")
     private var socket: Int32 = -1
     private var applicationID: String?
     private var lastActivity: DiscordActivity?
@@ -151,6 +163,13 @@ actor DiscordRPC {
             let reply = try readReply()
             guard reply.nonce == command.nonce else { continue }
             guard reply.cmd == command.cmd, reply.evt != "ERROR" else { throw Failure.rejected }
+            if activity?.assets?.large_image?.hasPrefix("https://") == true {
+                if reply.data?.assets?.large_image?.isEmpty == false {
+                    logger.notice("Discord returned the primary artwork in its activity response")
+                } else {
+                    logger.notice("Discord did not return primary artwork in its activity response")
+                }
+            }
             return
         }
     }

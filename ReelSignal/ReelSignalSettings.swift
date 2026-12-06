@@ -59,13 +59,15 @@ private struct ReelSignalSettings: View {
             }
             Section("Artwork and Ratings") {
                 SecureField("OMDb API key", text: $metadata.omdbKey)
-                SecureField("TMDB API key", text: $metadata.tmdbKey)
+                SecureField("TMDB API key or Read Access Token", text: $metadata.tmdbKey)
                 Text("OMDb supplies IMDb ratings. TMDB supplies movie posters, season posters, and episode images.")
                     .foregroundStyle(.secondary)
                 Button("Save Metadata Keys") { saveMetadata() }
                     .disabled(metadata.omdbKey == savedMetadata.omdbKey && metadata.tmdbKey == savedMetadata.tmdbKey)
                 if let metadataError {
                     Text(metadataError).foregroundStyle(.red)
+                } else if let artworkIssue = presence.artworkIssue {
+                    Text(artworkIssue).foregroundStyle(.secondary)
                 }
             }
             Section("Discord") {
