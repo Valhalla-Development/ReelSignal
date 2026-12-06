@@ -1,0 +1,13 @@
+files = [defines["app"]]
+symlinks = {"Applications": "/Applications"}
+background = defines["background"]
+icon_locations = {"ReelSignal.app": (152, 190), "Applications": (448, 190)}
+window_rect = ((160, 140), (600, 340))
+icon_size = 108
+text_size = 13
+default_view = "icon-view"
+show_status_bar = False
+show_tab_view = False
+show_toolbar = False
+show_sidebar = False
+format = "UDZO"
