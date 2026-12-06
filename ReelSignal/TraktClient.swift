@@ -2,6 +2,15 @@ import CryptoKit
 import Foundation
 
 struct TraktClient: Sendable {
+    // This public OAuth client uses PKCE and does not require an embedded client secret.
+    static let defaultClientID = "bA5xVz5LdeMpZRpf01CNsjrXVyhMb-g8XaccMss2Zqw"
+    static let clientIDPreference = "TraktClientID"
+
+    static func resolvedClientID(_ override: String?) -> String {
+        let value = override?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return value.isEmpty ? defaultClientID : value
+    }
+
     struct Failure: LocalizedError {
         let status: Int
         var retryAfter: TimeInterval?

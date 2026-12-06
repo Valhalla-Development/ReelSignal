@@ -52,12 +52,14 @@ final class PresenceModel {
         let token = try await TraktClient(clientID: clientID).signIn(code: code, verifier: verifier)
         try Task.checkCancellation()
         try Keychain.save(token, account: traktAccount(clientID))
+        let override = clientID == TraktClient.defaultClientID ? nil : clientID
+        UserDefaults.standard.set(override, forKey: TraktClient.clientIDPreference)
         logger.notice("Connected to Trakt")
         resume()
     }
 
-    func disconnect(clientID: String) throws {
-        try Keychain.delete(account: traktAccount(clientID))
+    func disconnect() throws {
+        try Keychain.delete(account: traktAccount(configuredTraktClientID))
         credentialGeneration += 1
         hasTraktSession = false
         restart()
@@ -99,12 +101,11 @@ final class PresenceModel {
     }
 
     private func syncTrakt() async {
-        let clientID = UserDefaults.standard.string(forKey: "TraktClientID")?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let clientID = configuredTraktClientID
         let account = traktAccount(clientID)
         let savedToken: TraktClient.Token?
         do {
-            savedToken = clientID.isEmpty ? nil : try Keychain.load(TraktClient.Token.self, account: account)
+            savedToken = try Keychain.load(TraktClient.Token.self, account: account)
         } catch {
             status = error.localizedDescription
             traktStatus = .offline
@@ -238,6 +239,10 @@ final class PresenceModel {
         let series = defaults.string(forKey: "SeriesDiscordApplicationID") ?? DiscordApplication.seriesID
         let applicationID = DiscordApplication.id(for: activity.kind, movie: movie, series: series)
         try await discord.publish(activity, applicationID: applicationID)
+    }
+
+    private var configuredTraktClientID: String {
+        TraktClient.resolvedClientID(UserDefaults.standard.string(forKey: TraktClient.clientIDPreference))
     }
 
     private func traktAccount(_ clientID: String) -> String { "Trakt OAuth: " + clientID }

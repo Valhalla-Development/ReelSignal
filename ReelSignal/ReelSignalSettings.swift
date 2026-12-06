@@ -5,9 +5,10 @@ struct ReelSignalSettings: View {
     let presence: PresenceModel
 
     @Environment(\.webAuthenticationSession) private var webAuthentication
-    @AppStorage("TraktClientID") private var traktClientID = ""
     @AppStorage("MovieDiscordApplicationID") private var movieApplicationID = DiscordApplication.movieID
     @AppStorage("SeriesDiscordApplicationID") private var seriesApplicationID = DiscordApplication.seriesID
+    @State private var traktClientOverride = ""
+    @State private var editingTrakt = false
     @State private var signingIn = false
     @State private var errorMessage: String?
     @State private var metadata = MediaMetadataClient.Credentials()
@@ -22,15 +23,17 @@ struct ReelSignalSettings: View {
                 if presence.hasTraktSession {
                     Button("Disconnect Trakt") { disconnect() }
                 } else {
-                    LabeledContent("Client ID") {
-                        TextField("Trakt client ID", text: $traktClientID)
-                            .disabled(signingIn)
-                    }
-                    LabeledContent("Development redirect URI") {
-                        Text(TraktClient.SignIn.redirect).textSelection(.enabled)
-                    }
                     Button(signingIn ? "Connecting…" : "Connect Trakt") { signIn() }
-                        .disabled(signingIn || clientID.isEmpty)
+                        .disabled(signingIn)
+                    DisclosureGroup("Advanced", isExpanded: $editingTrakt) {
+                        LabeledContent("Client ID") {
+                            TextField("Use ReelSignal’s default", text: $traktClientOverride)
+                        }
+                        LabeledContent("Redirect URI") {
+                            Text(TraktClient.SignIn.redirect).textSelection(.enabled)
+                        }
+                    }
+                    .disabled(signingIn)
                 }
                 if let errorMessage {
                     Text(errorMessage).foregroundStyle(.red)
@@ -84,13 +87,15 @@ struct ReelSignalSettings: View {
             .accessibilityLabel("Credits")
         }
         .textFieldStyle(.roundedBorder)
-        .onAppear { loadMetadata() }
+        .onAppear {
+            let savedOverride = UserDefaults.standard.string(forKey: TraktClient.clientIDPreference)
+            traktClientOverride = savedOverride == TraktClient.defaultClientID ? "" : savedOverride ?? ""
+            loadMetadata()
+        }
     }
 
-    private var clientID: String { traktClientID.trimmingCharacters(in: .whitespacesAndNewlines) }
-
     private func signIn() {
-        let clientID = clientID
+        let clientID = TraktClient.resolvedClientID(traktClientOverride)
         let flow = TraktClient.SignIn()
         signingIn = true
         errorMessage = nil
@@ -143,7 +148,7 @@ struct ReelSignalSettings: View {
 
     private func disconnect() {
         do {
-            try presence.disconnect(clientID: clientID)
+            try presence.disconnect()
             errorMessage = nil
         } catch {
             errorMessage = error.localizedDescription
