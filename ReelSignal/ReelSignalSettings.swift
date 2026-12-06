@@ -347,7 +347,7 @@ struct ReelSignalSettings: View {
 
     private func loadMetadata() {
         do {
-            let credentials = try Keychain.load(MediaMetadataClient.Credentials.self,
+            let credentials = try CredentialStore.standard.load(MediaMetadataClient.Credentials.self,
                                                 account: MediaMetadataClient.Credentials.account) ?? .init()
             metadata = credentials
             savedMetadata = credentials
@@ -364,9 +364,9 @@ struct ReelSignalSettings: View {
         )
         do {
             if credentials.omdbKey.isEmpty && credentials.tmdbKey.isEmpty {
-                try Keychain.delete(account: MediaMetadataClient.Credentials.account)
+                try CredentialStore.standard.delete(account: MediaMetadataClient.Credentials.account)
             } else {
-                try Keychain.save(credentials, account: MediaMetadataClient.Credentials.account)
+                try CredentialStore.standard.save(credentials, account: MediaMetadataClient.Credentials.account)
             }
             metadata = credentials
             savedMetadata = credentials

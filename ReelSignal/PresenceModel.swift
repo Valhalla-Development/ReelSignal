@@ -94,7 +94,7 @@ final class PresenceModel {
     func connect(clientID: String, code: String, verifier: String) async throws {
         let token = try await TraktClient(clientID: clientID).signIn(code: code, verifier: verifier)
         try Task.checkCancellation()
-        try Keychain.save(token, account: traktAccount(clientID))
+        try CredentialStore.standard.save(token, account: traktAccount(clientID))
         let override = clientID == TraktClient.defaultClientID ? nil : clientID
         UserDefaults.standard.set(override, forKey: TraktClient.clientIDPreference)
         logger.notice("Connected to Trakt")
@@ -102,7 +102,7 @@ final class PresenceModel {
     }
 
     func disconnect() throws {
-        try Keychain.delete(account: traktAccount(configuredTraktClientID))
+        try CredentialStore.standard.delete(account: traktAccount(configuredTraktClientID))
         credentialGeneration += 1
         hasTraktSession = false
         restart()
@@ -111,13 +111,13 @@ final class PresenceModel {
     func connectPlex(_ credentials: PlexClient.Credentials) async throws {
         _ = try await PlexClient(credentials: credentials).watching()
         try Task.checkCancellation()
-        try Keychain.save(credentials, account: PlexClient.Credentials.account)
+        try CredentialStore.standard.save(credentials, account: PlexClient.Credentials.account)
         hasPlexSession = true
         restart()
     }
 
     func disconnectPlex() throws {
-        try Keychain.delete(account: PlexClient.Credentials.account)
+        try CredentialStore.standard.delete(account: PlexClient.Credentials.account)
         hasPlexSession = false
         plexStatus = .signedOut
         restart()
@@ -148,7 +148,7 @@ final class PresenceModel {
                     let credentials = try await client.authenticate(challenge)
                     _ = try await JellyfinClient(credentials: credentials).watching()
                     try Task.checkCancellation()
-                    try Keychain.save(credentials, account: JellyfinClient.Credentials.account)
+                    try CredentialStore.standard.save(credentials, account: JellyfinClient.Credentials.account)
                     hasJellyfinSession = true
                     restart()
                     return
@@ -171,7 +171,7 @@ final class PresenceModel {
     func disconnectJellyfin() {
         jellyfinError = nil
         do {
-            try Keychain.delete(account: JellyfinClient.Credentials.account)
+            try CredentialStore.standard.delete(account: JellyfinClient.Credentials.account)
             hasJellyfinSession = false
             jellyfinStatus = .signedOut
             restart()
@@ -226,7 +226,7 @@ final class PresenceModel {
         var plexIssue: String?
         var jellyfinIssue: String?
         do {
-            token = try Keychain.load(TraktClient.Token.self, account: account)
+            token = try CredentialStore.standard.load(TraktClient.Token.self, account: account)
             hasTraktSession = token != nil
             traktStatus = hasTraktSession ? .checking : .signedOut
         } catch {
@@ -235,7 +235,7 @@ final class PresenceModel {
             traktIssue = error.localizedDescription
         }
         do {
-            let credentials = try Keychain.load(PlexClient.Credentials.self, account: PlexClient.Credentials.account)
+            let credentials = try CredentialStore.standard.load(PlexClient.Credentials.self, account: PlexClient.Credentials.account)
             plex = credentials.map { PlexClient(credentials: $0) }
             hasPlexSession = plex != nil
             plexStatus = hasPlexSession ? .checking : .signedOut
@@ -246,7 +246,7 @@ final class PresenceModel {
         }
 
         do {
-            let credentials = try Keychain.load(JellyfinClient.Credentials.self, account: JellyfinClient.Credentials.account)
+            let credentials = try CredentialStore.standard.load(JellyfinClient.Credentials.self, account: JellyfinClient.Credentials.account)
             jellyfin = credentials.map { JellyfinClient(credentials: $0) }
             hasJellyfinSession = jellyfin != nil
             jellyfinStatus = hasJellyfinSession ? .checking : .signedOut
@@ -260,12 +260,12 @@ final class PresenceModel {
         let metadataCredentials: MediaMetadataClient.Credentials?
         let metadataStorageIssue: String?
         do {
-            metadataCredentials = try Keychain.load(MediaMetadataClient.Credentials.self,
+            metadataCredentials = try CredentialStore.standard.load(MediaMetadataClient.Credentials.self,
                                                      account: MediaMetadataClient.Credentials.account)
             metadataStorageIssue = nil
         } catch {
             metadataCredentials = nil
-            metadataStorageIssue = "Could not read the saved artwork credential from Keychain."
+            metadataStorageIssue = "Could not read the saved artwork credential."
         }
         let metadata = MediaMetadataClient(credentials: metadataCredentials ?? .init())
         var cache: [String: (metadata: MediaMetadata, expires: Date)] = [:]
@@ -321,7 +321,7 @@ final class PresenceModel {
                     traktIssue = error.localizedDescription
                     let failure = error as? TraktClient.Failure
                     if failure?.needsSignIn == true {
-                        try? Keychain.delete(account: account)
+                        try? CredentialStore.standard.delete(account: account)
                         token = nil
                         hasTraktSession = false
                         traktStatus = .signedOut
@@ -412,7 +412,7 @@ final class PresenceModel {
         let request = Task { try await client.refresh(token) }
         let refreshed = try await request.value
         guard generation == credentialGeneration else { throw CancellationError() }
-        try Keychain.save(refreshed, account: account)
+        try CredentialStore.standard.save(refreshed, account: account)
         try Task.checkCancellation()
         return refreshed
     }
