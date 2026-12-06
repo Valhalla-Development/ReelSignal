@@ -57,10 +57,10 @@ struct ReelSignalMenu: View {
                     .padding(16)
             } else {
                 PlaybackCard(playback: presence.nowPlaying, metadata: presence.metadata,
-                             status: presence.traktStatus, message: presence.status)
+                             status: presence.playbackStatus, message: presence.status)
                     .padding(.horizontal, 12)
 
-                if presence.hasTraktSession {
+                if presence.hasPlaybackSource {
                     Toggle(isOn: Binding(get: { !presence.isPaused }, set: { share in
                         if share { presence.resume() } else { presence.pause() }
                     })) {
@@ -71,8 +71,8 @@ struct ReelSignalMenu: View {
                     .controlSize(.small)
                     .padding(.horizontal, 17)
                     .frame(height: 45)
-                } else if presence.traktStatus == .signedOut {
-                    Button("Connect Trakt…") { showingSettings = true }
+                } else if presence.playbackStatus == .signedOut {
+                    Button("Connect a service…") { showingSettings = true }
                         .padding(.horizontal, 16)
                         .frame(height: 45)
                 } else {
@@ -83,6 +83,9 @@ struct ReelSignalMenu: View {
             Divider()
             HStack(spacing: 12) {
                 ServiceIndicator(name: "Trakt", status: presence.traktStatus)
+                if presence.hasPlexSession {
+                    ServiceIndicator(name: "Plex", status: presence.plexStatus)
+                }
                 ServiceIndicator(name: "Discord", status: presence.discordStatus)
                 Spacer()
                 Button { presence.quit { NSApplication.shared.terminate(nil) } } label: {
@@ -185,8 +188,8 @@ private struct PlaybackCard: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .help("Open on Trakt")
-                .accessibilityLabel("Open \(playback.title) on Trakt")
+                .help("Open \(playback.linkService)")
+                .accessibilityLabel("Open \(playback.title) on \(playback.linkService)")
                 HStack(spacing: 10) {
                     ProgressView(timerInterval: playback.startedAt...playback.endsAt, countsDown: false) {
                         EmptyView()
@@ -235,7 +238,7 @@ private struct PlaybackCard: View {
         switch status {
         case .connected: "Nothing playing"
         case .checking: "Checking playback…"
-        case .signedOut: "Trakt is signed out"
+        case .signedOut: "No playback service connected"
         case .offline: message
         }
     }

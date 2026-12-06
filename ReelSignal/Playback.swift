@@ -18,7 +18,7 @@ struct Playback: Equatable, Sendable {
     var sourceItemID: String?
 
     var metadataKey: String {
-        link.absoluteString + "#" + (sourceItemID ?? "")
+        link.absoluteString + "#" + (sourceItemID ?? (linkService == "Trakt" ? "" : "\(title)|\(content)"))
     }
 
     func localized(using metadata: MediaMetadata) -> Playback {

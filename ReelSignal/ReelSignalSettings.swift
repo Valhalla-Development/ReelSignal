@@ -10,6 +10,12 @@ struct ReelSignalSettings: View {
     @AppStorage("SeriesDiscordApplicationID") private var seriesApplicationID = DiscordApplication.seriesID
     @State private var traktClientOverride = ""
     @State private var showingConnections = false
+    @State private var editingPlex = false
+    @State private var connectingPlex = false
+    @State private var plexServer = ""
+    @State private var plexUsername = ""
+    @State private var plexToken = ""
+    @State private var plexError: String?
     @State private var editingTrakt = false
     @State private var signingIn = false
     @State private var errorMessage: String?
@@ -136,10 +142,87 @@ struct ReelSignalSettings: View {
                 if let errorMessage {
                     Text(errorMessage).foregroundStyle(.red)
                 }
+                plexConnection
             }
             .padding(.top, 6)
         } label: {
             Text("Connections").font(.headline)
+        }
+    }
+
+    private var plexConnection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                Image("PlexMark").resizable().scaledToFit()
+                    .frame(width: 26, height: 26)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Plex").fontWeight(.semibold)
+                    Text(presence.plexStatus.rawValue)
+                        .font(.caption)
+                        .foregroundStyle(presence.plexStatus == .connected ? Color.green : Color.secondary)
+                }
+                Spacer()
+                if presence.hasPlexSession {
+                    Button("Disconnect", role: .destructive) {
+                        do {
+                            try presence.disconnectPlex()
+                            plexError = nil
+                        } catch {
+                            plexError = error.localizedDescription
+                        }
+                    }
+                } else {
+                    Button(editingPlex ? "Cancel" : "Connect") {
+                        editingPlex.toggle()
+                        plexError = nil
+                        if !editingPlex { plexToken = "" }
+                    }
+                    .disabled(connectingPlex)
+                }
+            }
+            .controlSize(.small)
+            .padding(9)
+            .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+
+            if editingPlex {
+                Group {
+                    LabeledContent("Server URL") {
+                        TextField("http://plex.local:32400", text: $plexServer)
+                    }
+                    LabeledContent("Plex username") {
+                        TextField("Username", text: $plexUsername)
+                    }
+                    LabeledContent("Plex token") {
+                        SecureField("X-Plex-Token", text: $plexToken)
+                    }
+                    Button(connectingPlex ? "Connecting…" : "Save Plex Connection") { connectPlex() }
+                }
+                .disabled(connectingPlex)
+            }
+            if let plexError {
+                Text(plexError).font(.caption).foregroundStyle(.red)
+            }
+        }
+    }
+
+    private func connectPlex() {
+        do {
+            let credentials = try PlexClient.Credentials(server: plexServer, token: plexToken, username: plexUsername)
+            connectingPlex = true
+            plexError = nil
+            Task {
+                defer { connectingPlex = false }
+                do {
+                    try await presence.connectPlex(credentials)
+                    plexToken = ""
+                    editingPlex = false
+                } catch {
+                    plexError = error.localizedDescription
+                }
+            }
+        } catch {
+            plexError = error.localizedDescription
         }
     }
 
