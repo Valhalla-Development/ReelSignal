@@ -4,17 +4,24 @@ import SwiftUI
 @main
 struct ReelSignalApp: App {
     @State private var presence: PresenceModel
+    @State private var updates: AppUpdates
 
     init() {
         let model = PresenceModel()
         _presence = State(initialValue: model)
         model.restart()
+        let updater = AppUpdates()
+        _updates = State(initialValue: updater)
+        updater.monitor()
     }
 
     var body: some Scene {
-        MenuBarExtra("ReelSignal", systemImage: "play.tv") {
-            ReelSignalMenu(presence: presence)
+        MenuBarExtra {
+            ReelSignalMenu(presence: presence, updates: updates)
                 .task { await presence.monitorDiscord() }
+        } label: {
+            Label(updates.available == nil ? "ReelSignal" : "ReelSignal update available",
+                  systemImage: updates.available == nil ? "play.tv" : "arrow.down.circle")
         }
         .menuBarExtraStyle(.window)
     }
@@ -22,6 +29,7 @@ struct ReelSignalApp: App {
 
 struct ReelSignalMenu: View {
     let presence: PresenceModel
+    let updates: AppUpdates
     @State private var showingSettings = false
 
     var body: some View {
@@ -53,9 +61,18 @@ struct ReelSignalMenu: View {
 
             if showingSettings {
                 Divider()
-                ReelSignalSettings(presence: presence)
+                ReelSignalSettings(presence: presence, updates: updates)
                     .padding(16)
             } else {
+                if let release = updates.available {
+                    Link(destination: release.url) {
+                        Label("Update available: \(release.tag)", systemImage: "arrow.down.circle")
+                    }
+                    .font(.subheadline.weight(.medium))
+                    .padding(.horizontal, 16)
+                    .padding(.bottom, 10)
+                    .help("Open the release on GitHub")
+                }
                 PlaybackCard(playback: presence.nowPlaying, metadata: presence.metadata,
                              status: presence.playbackStatus, message: presence.status)
                     .padding(.horizontal, 12)

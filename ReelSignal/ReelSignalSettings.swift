@@ -4,6 +4,7 @@ import SwiftUI
 
 struct ReelSignalSettings: View {
     let presence: PresenceModel
+    let updates: AppUpdates
 
     @Environment(\.webAuthenticationSession) private var webAuthentication
     @AppStorage("MovieDiscordApplicationID") private var movieApplicationID = DiscordApplication.movieID
@@ -94,6 +95,22 @@ struct ReelSignalSettings: View {
                     }
                 }
                 .padding(.top, 6)
+            }
+
+            Divider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Button(updates.isChecking ? "Checking for Updates…" : "Check for Updates") {
+                    Task { await updates.check() }
+                }
+                .disabled(updates.isChecking)
+                if let release = updates.available {
+                    Link("Download \(release.tag)", destination: release.url)
+                        .font(.caption)
+                }
+                if let message = updates.statusMessage {
+                    Text(message).font(.caption).foregroundStyle(.secondary)
+                }
             }
 
             Divider()

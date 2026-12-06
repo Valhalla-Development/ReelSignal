@@ -14,3 +14,5 @@ swiftc -swift-version 6 "${common[@]}" ReelSignal/PlexClient.swift Tests/PlexChe
 "$scratch/plex"
 swiftc -swift-version 6 "${common[@]}" ReelSignal/JellyfinClient.swift Tests/JellyfinCheck.swift -o "$scratch/jellyfin"
 "$scratch/jellyfin"
+swiftc -swift-version 6 ReelSignal/AppUpdates.swift Tests/UpdateCheck.swift -o "$scratch/updates"
+"$scratch/updates"
