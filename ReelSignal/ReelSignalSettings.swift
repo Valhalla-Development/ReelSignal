@@ -9,6 +9,7 @@ struct ReelSignalSettings: View {
     @AppStorage("MovieDiscordApplicationID") private var movieApplicationID = DiscordApplication.movieID
     @AppStorage("SeriesDiscordApplicationID") private var seriesApplicationID = DiscordApplication.seriesID
     @State private var traktClientOverride = ""
+    @State private var showingConnections = false
     @State private var editingTrakt = false
     @State private var signingIn = false
     @State private var errorMessage: String?
@@ -95,42 +96,49 @@ struct ReelSignalSettings: View {
     }
 
     private var connections: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Connections").font(.headline)
-                Spacer()
-                Menu {
-                    Section("Trakt · " + presence.traktStatus.rawValue) {
-                        if presence.hasTraktSession {
-                            Button("Disconnect Trakt", role: .destructive) { disconnect() }
-                        } else {
-                            Button(signingIn ? "Connecting…" : "Connect Trakt") { signIn() }
-                                .disabled(signingIn)
-                            Button("Custom Trakt client…") { editingTrakt.toggle() }
-                                .disabled(signingIn)
+        DisclosureGroup(isExpanded: $showingConnections) {
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    Image("TraktMark")
+                        .resizable().scaledToFit()
+                        .frame(width: 26, height: 26)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("Trakt").fontWeight(.semibold)
+                        Text(presence.traktStatus.rawValue)
+                            .font(.caption)
+                            .foregroundStyle(presence.traktStatus == .connected ? Color.green : Color.secondary)
+                    }
+                    Spacer()
+                    if presence.hasTraktSession {
+                        Button("Disconnect", role: .destructive) { disconnect() }
+                    } else {
+                        Button(signingIn ? "Connecting…" : "Connect") { signIn() }
+                            .disabled(signingIn)
+                    }
+                }
+                .controlSize(.small)
+                .padding(9)
+                .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 8))
+
+                if !presence.hasTraktSession {
+                    DisclosureGroup("Advanced", isExpanded: $editingTrakt) {
+                        LabeledContent("Client ID") {
+                            TextField("Use ReelSignal’s default", text: $traktClientOverride)
+                        }
+                        LabeledContent("Redirect URI") {
+                            Text(TraktClient.SignIn.redirect).textSelection(.enabled)
                         }
                     }
-                } label: {
-                    HStack(spacing: 5) {
-                        Image("TraktMark").accessibilityHidden(true)
-                        Text("Trakt")
-                    }
+                    .disabled(signingIn)
                 }
-                .fixedSize()
-                .accessibilityLabel("Manage connections")
-            }
-            if editingTrakt && !presence.hasTraktSession {
-                LabeledContent("Client ID") {
-                    TextField("Use ReelSignal’s default", text: $traktClientOverride)
+                if let errorMessage {
+                    Text(errorMessage).foregroundStyle(.red)
                 }
-                LabeledContent("Redirect URI") {
-                    Text(TraktClient.SignIn.redirect).textSelection(.enabled)
-                }
-                Button("Connect Trakt") { signIn() }.disabled(signingIn)
             }
-            if let errorMessage {
-                Text(errorMessage).foregroundStyle(.red)
-            }
+            .padding(.top, 6)
+        } label: {
+            Text("Connections").font(.headline)
         }
     }
 
