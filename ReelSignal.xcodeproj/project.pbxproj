@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		AA0000000000000000000001 = {isa = PBXBuildFile; fileRef = AA0000000000000000000002; };
 		0735507AA1FA4B554365752A /* MediaMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC7888463948CFEEADAC828D /* MediaMetadata.swift */; };
 		154C6A001D46F24EE31BA8FB /* TraktClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = 18491E787F6F2F58AA2E5224 /* TraktClient.swift */; };
 		27C04682FA99889D888CA1F4 /* DiscordApplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED89C216110AED2A0AD28F78 /* DiscordApplication.swift */; };
@@ -20,6 +21,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		AA0000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		00D3ED82B2B35D69E0F09BF0 /* Playback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Playback.swift; sourceTree = "<group>"; };
 		02E43C5AB028BB30C779834F /* DiscordRPC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscordRPC.swift; sourceTree = "<group>"; };
 		16B4A0EAA54E8FBD2BD374B1 /* Keychain.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Keychain.swift; sourceTree = "<group>"; };
@@ -38,6 +40,7 @@
 		3F1E13A35A0F163416140CE8 /* ReelSignal */ = {
 			isa = PBXGroup;
 			children = (
+				AA0000000000000000000002 /* Assets.xcassets */,
 				D518DA5BDA287327F3FD174D /* DiscordActivity.swift */,
 				ED89C216110AED2A0AD28F78 /* DiscordApplication.swift */,
 				02E43C5AB028BB30C779834F /* DiscordRPC.swift */,
@@ -71,11 +74,16 @@
 		};
 /* End PBXGroup section */
 
+/* Begin PBXResourcesBuildPhase section */
+        AA0000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (AA0000000000000000000001,); runOnlyForDeploymentPostprocessing = 0; };
+/* End PBXResourcesBuildPhase section */
+
 /* Begin PBXNativeTarget section */
 		9708BFA2DB3FF5B834263D89 /* ReelSignal */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 995F642E2E7D1E51C2F78230 /* Build configuration list for PBXNativeTarget "ReelSignal" */;
 			buildPhases = (
+				AA0000000000000000000003 /* Resources */,
 				392623A9D258D96C32B83FD0 /* Sources */,
 			);
 			buildRules = (
