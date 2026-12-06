@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a problem with ReelSignal
+title: "[BUG] "
+labels: [bug]
+body:
+  - type: input
+    id: versions
+    attributes:
+      label: ReelSignal and macOS versions
+      placeholder: "Example: build 123, macOS 15.2 on Apple Silicon"
+    validations:
+      required: true
+  - type: dropdown
+    id: source
+    attributes:
+      label: Playback source
+      options:
+        - Trakt
+        - Plex
+        - Jellyfin
+        - Multiple sources
+        - None or unsure
+    validations:
+      required: true
+  - type: textarea
+    id: current
+    attributes:
+      label: Current behavior
+      description: Describe what happened and where you saw it, such as the menu bar or Discord.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: reproduction
+    attributes:
+      label: Steps to reproduce
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Screenshots and additional information
+      description: Remove API keys, tokens, and private server addresses from screenshots and logs.
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and this report covers one bug.
+          required: true

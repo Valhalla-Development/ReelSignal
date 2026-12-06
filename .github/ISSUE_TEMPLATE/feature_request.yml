@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest an improvement to ReelSignal
+title: "[Feature] "
+labels: [enhancement]
+body:
+  - type: textarea
+    id: feature
+    attributes:
+      label: What would you like ReelSignal to do?
+    validations:
+      required: true
+  - type: textarea
+    id: use-case
+    attributes:
+      label: When would you use it?
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Screenshots and additional information
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Checklist
+      options:
+        - label: I searched existing issues and this request covers one feature.
+          required: true
