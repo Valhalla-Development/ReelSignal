@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BA0000000000000000000009 /* Sparkle in Frameworks */ = {isa = PBXBuildFile; productRef = BA0000000000000000000010 /* Sparkle */; };
 		BA0000000000000000000007 /* CredentialStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000008 /* CredentialStore.swift */; };
 		BA0000000000000000000005 /* AppUpdates.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000006 /* AppUpdates.swift */; };
 		BA0000000000000000000003 /* JellyfinClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000004 /* JellyfinClient.swift */; };
@@ -87,11 +88,21 @@
         AA0000000000000000000003 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (AA0000000000000000000001,); runOnlyForDeploymentPostprocessing = 0; };
 /* End PBXResourcesBuildPhase section */
 
+/* Begin PBXFrameworksBuildPhase section */
+		BA0000000000000000000011 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (BA0000000000000000000009 /* Sparkle in Frameworks */,);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
 /* Begin PBXNativeTarget section */
 		9708BFA2DB3FF5B834263D89 /* ReelSignal */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 995F642E2E7D1E51C2F78230 /* Build configuration list for PBXNativeTarget "ReelSignal" */;
 			buildPhases = (
+				BA0000000000000000000011 /* Frameworks */,
 				AA0000000000000000000003 /* Resources */,
 				392623A9D258D96C32B83FD0 /* Sources */,
 			);
@@ -101,6 +112,7 @@
 			);
 			name = ReelSignal;
 			packageProductDependencies = (
+				BA0000000000000000000010 /* Sparkle */,
 			);
 			productName = ReelSignal;
 			productReference = 4117391DF95AE6F30E0D240F /* ReelSignal.app */;
@@ -126,6 +138,7 @@
 			);
 			mainGroup = 735177A51E53D47E60EC6350;
 			minimizedProjectReferenceProxies = 1;
+			packageReferences = (BA0000000000000000000012 /* Sparkle */,);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 95C642D0A78C53F61EFBC0D3 /* Products */;
 			projectDirPath = "";
@@ -337,6 +350,22 @@
 			defaultConfigurationName = Debug;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		BA0000000000000000000012 /* Sparkle */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/sparkle-project/Sparkle";
+			requirement = {kind = exactVersion; version = 2.10.1; };
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		BA0000000000000000000010 /* Sparkle */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = BA0000000000000000000012 /* Sparkle */;
+			productName = Sparkle;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 773FDD88EF6F66C4E4355B12 /* Project object */;
 }

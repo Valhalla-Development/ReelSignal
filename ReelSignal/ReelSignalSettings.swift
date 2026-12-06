@@ -121,8 +121,13 @@ struct ReelSignalSettings: View {
                 .disabled(updates.isChecking)
                 Spacer(minLength: 0)
                 if let release = updates.available {
-                    Link("Update available", destination: release.url)
-                        .help("Download \(release.tag)")
+                    if updates.canInstallUpdates {
+                        Button("Update available") { updates.installUpdate() }
+                            .help("Install \(release.tag)")
+                    } else {
+                        Link("Update available", destination: release.url)
+                            .help("Download \(release.tag)")
+                    }
                 } else if let message = updates.statusMessage {
                     Text(message).foregroundStyle(.secondary)
                 }

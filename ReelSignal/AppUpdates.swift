@@ -1,5 +1,8 @@
 import Foundation
 import Observation
+#if canImport(Sparkle)
+import Sparkle
+#endif
 
 struct ReleaseClient: Sendable {
     struct Release: Equatable, Sendable {
@@ -58,6 +61,31 @@ final class AppUpdates {
     private(set) var available: ReleaseClient.Release?
     private(set) var isChecking = false
     private(set) var statusMessage: String?
+
+    #if canImport(Sparkle)
+    private let sparkle: SPUStandardUpdaterController? = {
+        guard let feed = Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String,
+              URL(string: feed)?.scheme == "https",
+              let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String,
+              Data(base64Encoded: key)?.count == 32 else { return nil }
+
+        return SPUStandardUpdaterController(updaterDelegate: nil, userDriverDelegate: nil)
+    }()
+    #endif
+
+    var canInstallUpdates: Bool {
+        #if canImport(Sparkle)
+        return sparkle != nil
+        #else
+        return false
+        #endif
+    }
+
+    func installUpdate() {
+        #if canImport(Sparkle)
+        sparkle?.checkForUpdates(nil)
+        #endif
+    }
 
     func monitor() {
         Task { [weak self] in
