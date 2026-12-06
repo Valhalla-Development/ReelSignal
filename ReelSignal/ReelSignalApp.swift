@@ -148,11 +148,23 @@ private struct MenuDismissalObserver: NSViewRepresentable {
             super.viewDidMoveToWindow()
             let center = NotificationCenter.default
             center.removeObserver(self)
+            let workspace = NSWorkspace.shared.notificationCenter
+            workspace.removeObserver(self)
             guard let window else { return }
 
             // MenuBarExtra keeps its content mounted when it hides the panel.
             center.addObserver(self, selector: #selector(didResignKey),
                                name: NSWindow.didResignKeyNotification, object: window)
+            workspace.addObserver(self, selector: #selector(didActivateApplication(_:)),
+                                  name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        }
+
+        @objc private func didActivateApplication(_ notification: Notification) {
+            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+                  app != NSRunningApplication.current,
+                  let window, window.isVisible else { return }
+            onDismiss?()
+            window.close()
         }
 
         @objc private func didResignKey() {
