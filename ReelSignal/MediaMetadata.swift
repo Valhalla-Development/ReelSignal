@@ -55,7 +55,17 @@ struct MediaMetadataClient: Sendable {
         let episodes: [Episode]
     }
 
+    static var bundledTMDBKey: String {
+        let value = Bundle.main.object(forInfoDictionaryKey: "ReelSignalTMDBKey") as? String ?? ""
+        return value.hasPrefix("$(") ? "" : value.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
     let credentials: Credentials
+    var defaultTMDBKey = Self.bundledTMDBKey
+
+    private var tmdbKey: String {
+        credentials.tmdbKey.isEmpty ? defaultTMDBKey : credentials.tmdbKey
+    }
     var session: URLSession = .shared
     var language = Locale.preferredLanguages.first ?? "en-US"
 
@@ -97,7 +107,7 @@ struct MediaMetadataClient: Sendable {
 
     private func tmdbMetadata(for playback: Playback) async throws
         -> (assets: DiscordActivity.Assets?, title: String?, episodeTitle: String?)? {
-        guard !credentials.tmdbKey.isEmpty else { return nil }
+        guard !tmdbKey.isEmpty else { return nil }
         guard let id = playback.tmdbID else { throw ArtworkFailure.missingID }
         switch playback.content {
         case .movie:
@@ -120,7 +130,7 @@ struct MediaMetadataClient: Sendable {
     private func tmdbRequest(_ path: String) -> URLRequest {
         var url = URLComponents(string: "https://api.themoviedb.org/3/\(path)")!
         url.queryItems = [.init(name: "language", value: language)]
-        let credential = credentials.tmdbKey
+        let credential = tmdbKey
         let hasBearerPrefix = credential.lowercased().hasPrefix("bearer ")
         if hasBearerPrefix || credential.split(separator: ".").count == 3 {
             let token = hasBearerPrefix ? String(credential.dropFirst(7)).trimmingCharacters(in: .whitespaces) : credential

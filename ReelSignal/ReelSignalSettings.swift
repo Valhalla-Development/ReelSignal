@@ -32,7 +32,8 @@ struct ReelSignalSettings: View {
                     SecureField("OMDb API key", text: $metadata.omdbKey)
                 }
                 LabeledContent("TMDB API key") {
-                    SecureField("TMDB API key", text: $metadata.tmdbKey)
+                    SecureField(MediaMetadataClient.bundledTMDBKey.isEmpty ? "TMDB API key" : "Using ReelSignal’s default",
+                                text: $metadata.tmdbKey)
                 }
                 Button("Save Metadata Keys") { saveMetadata() }
                     .disabled(metadata.omdbKey == savedMetadata.omdbKey && metadata.tmdbKey == savedMetadata.tmdbKey)

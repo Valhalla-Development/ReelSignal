@@ -80,7 +80,12 @@ struct MetadataCheck {
             precondition(tokenMetadata.assets?.large_image?.hasSuffix("/movie.jpg") == true)
             precondition(tokenMetadata.artworkIssue == nil)
         }
-        let invalid = MediaMetadataClient(credentials: .init(tmdbKey: "invalid-key"),
+        let bundled = MediaMetadataClient(credentials: .init(), defaultTMDBKey: "fixture-artwork",
+                                          session: URLSession(configuration: config), language: "fr-FR")
+        let bundledMetadata = await bundled.lookup(movie)
+        precondition(bundledMetadata.assets != nil && bundledMetadata.imdbRating == nil)
+
+        let invalid = MediaMetadataClient(credentials: .init(tmdbKey: "invalid-key"), defaultTMDBKey: "fixture-artwork",
                                           session: URLSession(configuration: config), language: "fr-FR")
         let denied = await invalid.lookup(movie)
         precondition(denied.assets == nil && denied.artworkIssue?.contains("rejected") == true)
