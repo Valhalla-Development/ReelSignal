@@ -1,0 +1,31 @@
+name: Checks
+
+'on':
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos:
+    name: macOS build and tests
+    runs-on: xcode-27
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build ReelSignal
+        run: |
+          xcodebuild -version
+          xcodebuild -scheme ReelSignal -configuration Debug \
+            -destination 'platform=macOS,arch=arm64' \
+            -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO -quiet build
+      - name: Run fixture tests
+        run: Tests/run.sh
