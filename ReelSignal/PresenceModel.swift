@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import OSLog
 
 @MainActor
 @Observable
@@ -10,6 +11,7 @@ final class PresenceModel {
     private(set) var isTesting = false
 
     private let discord = DiscordRPC()
+    private let logger = Logger(subsystem: "org.valhalladev.ReelSignal", category: "Playback")
     private var task: Task<Void, Never>?
     private var credentialGeneration = 0
 
@@ -36,6 +38,7 @@ final class PresenceModel {
         let token = try await TraktClient(clientID: clientID).signIn(code: code, verifier: verifier)
         try Task.checkCancellation()
         try Keychain.save(token, account: traktAccount(clientID))
+        logger.notice("Connected to Trakt")
         resume()
     }
 
@@ -130,6 +133,10 @@ final class PresenceModel {
         }
 
         let trakt = TraktClient(clientID: clientID)
+        let credentials = try? Keychain.load(MediaMetadataClient.Credentials.self,
+                                             account: MediaMetadataClient.Credentials.account)
+        let metadata = MediaMetadataClient(credentials: credentials ?? .init())
+        var cached: (link: URL, metadata: MediaMetadata, expires: Date)?
         while !Task.isCancelled {
             var delay = 30.0
             do {
@@ -146,9 +153,24 @@ final class PresenceModel {
                 try Task.checkCancellation()
 
                 if let playback {
-                    let activity = playback.discordActivity()
+                    let details: MediaMetadata
+                    if let cached, cached.link == playback.link, cached.expires > Date.now {
+                        details = cached.metadata
+                    } else {
+                        details = await metadata.lookup(playback)
+                        try Task.checkCancellation()
+                        cached = (playback.link, details, Date.now.addingTimeInterval(details.refreshAfter))
+                    }
+                    guard playback.endsAt > Date.now else {
+                        try await discord.clear()
+                        continue
+                    }
+                    let activity = playback.discordActivity(rating: details.imdbRating, assets: details.assets)
                     delay = min(15, max(1, playback.endsAt.timeIntervalSinceNow))
                     try await publish(activity)
+                    if status != activity.details {
+                        logger.notice("Discord accepted live Trakt playback")
+                    }
                     status = activity.details
                 } else {
                     try await discord.clear()

@@ -10,6 +10,9 @@ struct ReelSignalSettings: View {
     @AppStorage("SeriesDiscordApplicationID") private var seriesApplicationID = DiscordApplication.seriesID
     @State private var signingIn = false
     @State private var errorMessage: String?
+    @State private var metadata = MediaMetadataClient.Credentials()
+    @State private var savedMetadata = MediaMetadataClient.Credentials()
+    @State private var metadataError: String?
 
     var body: some View {
         Form {
@@ -29,13 +32,36 @@ struct ReelSignalSettings: View {
                     Text(errorMessage).foregroundStyle(.red)
                 }
             }
+            Section("Artwork and Ratings") {
+                SecureField("OMDb API key", text: $metadata.omdbKey)
+                SecureField("TMDB API key", text: $metadata.tmdbKey)
+                Text("OMDb supplies IMDb ratings. TMDB supplies movie posters, season posters, and episode images.")
+                    .foregroundStyle(.secondary)
+                Button("Save Metadata Keys") { saveMetadata() }
+                    .disabled(metadata.omdbKey == savedMetadata.omdbKey && metadata.tmdbKey == savedMetadata.tmdbKey)
+                if let metadataError {
+                    Text(metadataError).foregroundStyle(.red)
+                }
+            }
             Section("Discord") {
                 TextField("Movie application ID", text: $movieApplicationID)
                 TextField("TV application ID", text: $seriesApplicationID)
             }
+            Section("Credits") {
+                Text("ReelSignal uses Trakt but is not endorsed or certified by Trakt.")
+                Link(destination: URL(string: "https://www.themoviedb.org")!) {
+                    Image("TMDBLogo")
+                        .resizable()
+                        .scaledToFit()
+                        .frame(width: 88)
+                        .accessibilityLabel("The Movie Database")
+                }
+                Text("This product uses the TMDB API but is not endorsed or certified by TMDB.")
+            }
         }
         .formStyle(.grouped)
-        .frame(width: 490)
+        .frame(width: 530, height: 600)
+        .onAppear { loadMetadata() }
     }
 
     private var clientID: String { traktClientID.trimmingCharacters(in: .whitespacesAndNewlines) }
@@ -57,6 +83,38 @@ struct ReelSignalSettings: View {
             } catch {
                 errorMessage = error.localizedDescription
             }
+        }
+    }
+
+    private func loadMetadata() {
+        do {
+            let credentials = try Keychain.load(MediaMetadataClient.Credentials.self,
+                                                account: MediaMetadataClient.Credentials.account) ?? .init()
+            metadata = credentials
+            savedMetadata = credentials
+            metadataError = nil
+        } catch {
+            metadataError = error.localizedDescription
+        }
+    }
+
+    private func saveMetadata() {
+        let credentials = MediaMetadataClient.Credentials(
+            omdbKey: metadata.omdbKey.trimmingCharacters(in: .whitespacesAndNewlines),
+            tmdbKey: metadata.tmdbKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        do {
+            if credentials.omdbKey.isEmpty && credentials.tmdbKey.isEmpty {
+                try Keychain.delete(account: MediaMetadataClient.Credentials.account)
+            } else {
+                try Keychain.save(credentials, account: MediaMetadataClient.Credentials.account)
+            }
+            metadata = credentials
+            savedMetadata = credentials
+            metadataError = nil
+            presence.restart()
+        } catch {
+            metadataError = error.localizedDescription
         }
     }
 
