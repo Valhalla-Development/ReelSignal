@@ -1,7 +1,32 @@
+import AppKit
 import AuthenticationServices
 import SwiftUI
 
-struct ReelSignalSettings: View {
+@MainActor
+final class ReelSignalSettingsWindow {
+    private var window: NSWindow?
+
+    func show(presence: PresenceModel) {
+        let settingsWindow: NSWindow
+        if let window {
+            settingsWindow = window
+        } else {
+            let controller = NSHostingController(rootView: ReelSignalSettings(presence: presence))
+            settingsWindow = NSWindow(contentViewController: controller)
+            settingsWindow.title = "ReelSignal Settings"
+            settingsWindow.styleMask = [.titled, .closable]
+            settingsWindow.isReleasedWhenClosed = false
+            settingsWindow.center()
+            window = settingsWindow
+        }
+
+        // A menu bar app needs to activate before bringing its window in front.
+        NSApplication.shared.activate()
+        settingsWindow.makeKeyAndOrderFront(nil)
+    }
+}
+
+private struct ReelSignalSettings: View {
     let presence: PresenceModel
 
     @Environment(\.webAuthenticationSession) private var webAuthentication

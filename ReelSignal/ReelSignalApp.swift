@@ -4,6 +4,7 @@ import SwiftUI
 @main
 struct ReelSignalApp: App {
     @State private var presence: PresenceModel
+    @State private var settingsWindow = ReelSignalSettingsWindow()
 
     init() {
         let model = PresenceModel()
@@ -27,15 +28,12 @@ struct ReelSignalApp: App {
             if presence.isTesting {
                 Button("End Discord Test") { presence.restart() }
             }
-            SettingsLink()
+            Button("Settings…") { settingsWindow.show(presence: presence) }
+                .keyboardShortcut(",")
             Divider()
             Button("Quit ReelSignal") { presence.quit { NSApplication.shared.terminate(nil) } }
                 .keyboardShortcut("q")
         }
         .menuBarExtraStyle(.menu)
-
-        Settings {
-            ReelSignalSettings(presence: presence)
-        }
     }
 }
