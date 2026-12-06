@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		BA0000000000000000000003 /* JellyfinClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000004 /* JellyfinClient.swift */; };
 		BA0000000000000000000001 /* PlexClient.swift in Sources */ = {isa = PBXBuildFile; fileRef = BA0000000000000000000002 /* PlexClient.swift */; };
 		AA0000000000000000000001 = {isa = PBXBuildFile; fileRef = AA0000000000000000000002; };
 		0735507AA1FA4B554365752A /* MediaMetadata.swift in Sources */ = {isa = PBXBuildFile; fileRef = AC7888463948CFEEADAC828D /* MediaMetadata.swift */; };
@@ -22,6 +23,7 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		BA0000000000000000000004 /* JellyfinClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = JellyfinClient.swift; sourceTree = "<group>"; };
 		BA0000000000000000000002 /* PlexClient.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PlexClient.swift; sourceTree = "<group>"; };
 		AA0000000000000000000002 = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 		00D3ED82B2B35D69E0F09BF0 /* Playback.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Playback.swift; sourceTree = "<group>"; };
@@ -55,6 +57,7 @@
 				EB93E9E650B7808181A33346 /* ReelSignalSettings.swift */,
 				18491E787F6F2F58AA2E5224 /* TraktClient.swift */,
 				BA0000000000000000000002 /* PlexClient.swift */,
+				BA0000000000000000000004 /* JellyfinClient.swift */,
 			);
 			path = ReelSignal;
 			sourceTree = "<group>";
@@ -146,6 +149,7 @@
 				BEB00D6C47B1B692D1B29BFA /* ReelSignalSettings.swift in Sources */,
 				154C6A001D46F24EE31BA8FB /* TraktClient.swift in Sources */,
 				BA0000000000000000000001 /* PlexClient.swift in Sources */,
+				BA0000000000000000000003 /* JellyfinClient.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
