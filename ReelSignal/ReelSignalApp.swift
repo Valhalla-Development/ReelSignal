@@ -163,20 +163,30 @@ private struct PlaybackCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 13) {
             if let playback {
-                HStack(alignment: .center, spacing: 13) {
-                    poster
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("Now watching").font(.caption.weight(.medium)).foregroundStyle(.secondary)
-                        Text(playback.title)
-                            .font(.system(size: 19, weight: .semibold, design: .rounded))
-                            .lineLimit(3)
-                        Text(subtitle(playback))
-                            .font(.subheadline)
+                Link(destination: playback.link) {
+                    HStack(alignment: .center, spacing: 13) {
+                        poster
+                        VStack(alignment: .leading, spacing: 5) {
+                            Text("Now watching").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                            Text(playback.title)
+                                .font(.system(size: 19, weight: .semibold, design: .rounded))
+                                .lineLimit(3)
+                            Text(subtitle(playback))
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
+                        }
+                        Spacer(minLength: 0)
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption)
                             .foregroundStyle(.secondary)
-                            .lineLimit(2)
+                            .accessibilityHidden(true)
                     }
-                    Spacer(minLength: 0)
+                    .contentShape(Rectangle())
                 }
+                .buttonStyle(.plain)
+                .help("Open on Trakt")
+                .accessibilityLabel("Open \(playback.title) on Trakt")
                 HStack(spacing: 10) {
                     ProgressView(timerInterval: playback.startedAt...playback.endsAt, countsDown: false) {
                         EmptyView()
