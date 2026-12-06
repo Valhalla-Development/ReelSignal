@@ -4,7 +4,6 @@ import SwiftUI
 @main
 struct ReelSignalApp: App {
     @State private var presence: PresenceModel
-    @State private var showingSettings = false
 
     init() {
         let model = PresenceModel()
@@ -14,45 +13,218 @@ struct ReelSignalApp: App {
 
     var body: some Scene {
         MenuBarExtra("ReelSignal", systemImage: "play.tv") {
-            VStack(alignment: .leading, spacing: 12) {
-                if showingSettings {
-                    Button {
-                        showingSettings = false
-                    } label: {
-                        Label("Back", systemImage: "chevron.left")
-                    }
-                    .keyboardShortcut(.escape, modifiers: [])
-                    Divider()
-                    ReelSignalSettings(presence: presence)
-                } else {
-                    controls
-                }
-            }
-            .frame(width: 340, alignment: .leading)
-            .padding(14)
-            .task { await presence.monitorDiscord() }
+            ReelSignalMenu(presence: presence)
+                .task { await presence.monitorDiscord() }
         }
         .menuBarExtraStyle(.window)
     }
+}
 
-    private var controls: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("Trakt · \(presence.traktStatus.rawValue)     Discord · \(presence.discordStatus.rawValue)")
-                .font(.caption)
-            Text(presence.status)
-                .font(.headline)
-                .fixedSize(horizontal: false, vertical: true)
-            Divider()
-            if presence.isPaused {
-                Button("Resume Sharing") { presence.resume() }
-            } else if presence.hasTraktSession {
-                Button("Pause Sharing") { presence.pause() }
+struct ReelSignalMenu: View {
+    let presence: PresenceModel
+    @State private var showingSettings = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            HStack(spacing: 8) {
+                if showingSettings {
+                    Button { showingSettings = false } label: {
+                        Image(systemName: "chevron.left")
+                    }
+                    .keyboardShortcut(.escape, modifiers: [])
+                    .accessibilityLabel("Back")
+                    Text("Settings").font(.headline)
+                } else {
+                    Image(systemName: "play.tv.fill")
+                        .foregroundStyle(.tint)
+                    Text("ReelSignal").font(.headline)
+                    Spacer()
+                    Button { showingSettings = true } label: {
+                        Image(systemName: "gearshape").frame(width: 24, height: 24)
+                    }
+                    .keyboardShortcut(",")
+                    .accessibilityLabel("Settings")
+                    .help("Settings")
+                }
             }
-            Button("Settings") { showingSettings = true }
-                .keyboardShortcut(",")
+            .buttonStyle(.borderless)
+            .padding(.horizontal, 16)
+            .frame(height: 44)
+
+            if showingSettings {
+                Divider()
+                ReelSignalSettings(presence: presence)
+                    .padding(16)
+            } else {
+                PlaybackCard(playback: presence.nowPlaying, metadata: presence.metadata,
+                             status: presence.traktStatus, message: presence.status)
+                    .padding(.horizontal, 12)
+
+                if presence.hasTraktSession {
+                    Toggle(isOn: Binding(get: { !presence.isPaused }, set: { share in
+                        if share { presence.resume() } else { presence.pause() }
+                    })) {
+                        Label("Share on Discord", systemImage: "antenna.radiowaves.left.and.right")
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                    }
+                    .toggleStyle(.switch)
+                    .controlSize(.small)
+                    .padding(.horizontal, 17)
+                    .frame(height: 45)
+                } else if presence.traktStatus == .signedOut {
+                    Button("Connect Trakt…") { showingSettings = true }
+                        .padding(.horizontal, 16)
+                        .frame(height: 45)
+                } else {
+                    Color.clear.frame(height: 10)
+                }
+            }
+
             Divider()
-            Button("Quit ReelSignal") { presence.quit { NSApplication.shared.terminate(nil) } }
+            HStack(spacing: 12) {
+                ServiceIndicator(name: "Trakt", status: presence.traktStatus)
+                ServiceIndicator(name: "Discord", status: presence.discordStatus)
+                Spacer()
+                Button { presence.quit { NSApplication.shared.terminate(nil) } } label: {
+                    Image(systemName: "power").frame(width: 22, height: 22)
+                }
+                .buttonStyle(.borderless)
                 .keyboardShortcut("q")
+                .help("Quit ReelSignal")
+                .accessibilityLabel("Quit ReelSignal")
+            }
+            .padding(.horizontal, 16)
+            .frame(height: 33)
+            .foregroundStyle(.secondary)
+        }
+        .frame(width: 344)
+    }
+}
+
+private struct ServiceIndicator: View {
+    let name: String
+    let status: ServiceStatus
+
+    var body: some View {
+        HStack(spacing: 4) {
+            switch status {
+            case .connected: Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
+            case .offline: Image(systemName: "exclamationmark.circle.fill").foregroundStyle(.orange)
+            case .signedOut: Image(systemName: "minus.circle")
+            case .checking: Image(systemName: "ellipsis.circle")
+            }
+            Text(name)
+        }
+        .font(.caption)
+        .help("\(name) · \(status.rawValue)")
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(name), \(status.rawValue)")
+    }
+}
+
+private struct PlaybackCard: View {
+    let playback: Playback?
+    let metadata: MediaMetadata?
+    let status: ServiceStatus
+    let message: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 13) {
+            if let playback {
+                HStack(alignment: .center, spacing: 13) {
+                    poster
+                    VStack(alignment: .leading, spacing: 5) {
+                        Text("Now watching").font(.caption.weight(.medium)).foregroundStyle(.secondary)
+                        Text(playback.title)
+                            .font(.system(size: 19, weight: .semibold, design: .rounded))
+                            .lineLimit(3)
+                        Text(subtitle(playback))
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(2)
+                    }
+                    Spacer(minLength: 0)
+                }
+                HStack(spacing: 10) {
+                    ProgressView(timerInterval: playback.startedAt...playback.endsAt, countsDown: false) {
+                        EmptyView()
+                    } currentValueLabel: {
+                        EmptyView()
+                    }
+                    .progressViewStyle(.linear)
+                    .tint(.white.opacity(0.85))
+                    .accessibilityLabel("Playback progress")
+                    HStack(spacing: 1) {
+                        Text("−").accessibilityHidden(true)
+                        Text(timerInterval: playback.startedAt...playback.endsAt, countsDown: true)
+                    }
+                    .monospacedDigit()
+                    .font(.caption2)
+                    .foregroundStyle(.secondary)
+                    .fixedSize()
+                    .accessibilityElement(children: .combine)
+                    .accessibilityHint("Time remaining")
+                }
+            } else {
+                HStack(spacing: 13) {
+                    Image(systemName: "film.stack")
+                        .font(.system(size: 24, weight: .light))
+                        .frame(width: 44, height: 48)
+                        .foregroundStyle(.secondary)
+                    Text(emptyTitle)
+                        .font(.system(size: 16, weight: .medium, design: .rounded))
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                .frame(minHeight: 58)
+            }
+        }
+        .padding(14)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .foregroundStyle(.white, .white.opacity(0.74))
+        .background {
+            RoundedRectangle(cornerRadius: 11)
+                .fill(LinearGradient(colors: [Color(red: 0.21, green: 0.21, blue: 0.26),
+                                              Color(red: 0.10, green: 0.10, blue: 0.13)],
+                                     startPoint: .topLeading, endPoint: .bottomTrailing))
+        }
+    }
+
+    private var emptyTitle: String {
+        switch status {
+        case .connected: "Nothing playing"
+        case .checking: "Checking playback…"
+        case .signedOut: "Trakt is signed out"
+        case .offline: message
+        }
+    }
+
+    private var poster: some View {
+        let url = metadata?.assets?.large_image.flatMap(URL.init(string:))
+        return AsyncImage(url: url?.scheme == "https" ? url : nil) { phase in
+            if let image = phase.image {
+                image.resizable().scaledToFill()
+            } else {
+                ZStack {
+                    Color.white.opacity(0.07)
+                    Image(systemName: "film").foregroundStyle(.secondary)
+                }
+            }
+        }
+        .frame(width: 55, height: 81)
+        .clipShape(RoundedRectangle(cornerRadius: 5))
+        .accessibilityHidden(true)
+    }
+
+    private func subtitle(_ item: Playback) -> String {
+        switch item.content {
+        case .movie:
+            var parts = [item.year.map(String.init) ?? "Movie"]
+            if let rating = metadata?.imdbRating {
+                parts.append("★ " + rating.formatted(.number.precision(.fractionLength(1))))
+            }
+            return parts.joined(separator: "   ·   ")
+        case let .episode(season, number, title):
+            return ["S\(season) E\(number)", title].compactMap { $0 }.joined(separator: " · ")
         }
     }
 }

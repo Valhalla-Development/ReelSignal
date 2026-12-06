@@ -13,18 +13,19 @@ struct ReelSignalSettings: View {
     @State private var metadata = MediaMetadataClient.Credentials()
     @State private var savedMetadata = MediaMetadataClient.Credentials()
     @State private var metadataError: String?
+    @State private var editingDiscord = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 6) {
                 Text("Trakt").font(.headline)
-                LabeledContent("Client ID") {
-                    TextField("Trakt client ID", text: $traktClientID)
-                        .disabled(presence.hasTraktSession || signingIn)
-                }
                 if presence.hasTraktSession {
                     Button("Disconnect Trakt") { disconnect() }
                 } else {
+                    LabeledContent("Client ID") {
+                        TextField("Trakt client ID", text: $traktClientID)
+                            .disabled(signingIn)
+                    }
                     LabeledContent("Development redirect URI") {
                         Text(TraktClient.SignIn.redirect).textSelection(.enabled)
                     }
@@ -57,14 +58,16 @@ struct ReelSignalSettings: View {
 
             Divider()
 
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Discord").font(.headline)
-                LabeledContent("Movie application ID") {
-                    TextField("Movie Discord application ID", text: $movieApplicationID)
+            DisclosureGroup("Discord application IDs", isExpanded: $editingDiscord) {
+                VStack(spacing: 6) {
+                    LabeledContent("Movies") {
+                        TextField("Movie application ID", text: $movieApplicationID)
+                    }
+                    LabeledContent("TV shows") {
+                        TextField("TV application ID", text: $seriesApplicationID)
+                    }
                 }
-                LabeledContent("TV application ID") {
-                    TextField("TV Discord application ID", text: $seriesApplicationID)
-                }
+                .padding(.top, 6)
             }
 
             Divider()
