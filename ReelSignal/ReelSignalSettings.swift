@@ -11,6 +11,7 @@ struct ReelSignalSettings: View {
     @AppStorage("SeriesDiscordApplicationID") private var seriesApplicationID = DiscordApplication.seriesID
     @State private var traktClientOverride = ""
     @State var showingConnections = false
+    @State private var contentHeight: CGFloat = 410
     @State private var showingMetadata = false
     @State private var editingJellyfin = false
     @State private var jellyfinServer = ""
@@ -31,13 +32,17 @@ struct ReelSignalSettings: View {
     @State private var loginError: String?
 
     var body: some View {
-        ViewThatFits(in: .vertical) {
+        // Keep one scroll view mounted as disclosure rows change the content height.
+        ScrollView {
             settingsContent
-            ScrollView { settingsContent }
-                .frame(maxHeight: 410)
+                .onGeometryChange(for: CGFloat.self) { proxy in
+                    proxy.size.height
+                } action: { height in
+                    contentHeight = height
+                }
         }
-        .frame(maxHeight: 410)
-        .fixedSize(horizontal: false, vertical: true)
+        .defaultScrollAnchor(.top)
+        .frame(height: min(contentHeight, 410))
     }
 
     private var settingsContent: some View {
