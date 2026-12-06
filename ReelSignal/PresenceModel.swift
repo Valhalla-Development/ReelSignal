@@ -131,7 +131,7 @@ final class PresenceModel {
             metadataStorageIssue = "Could not read the saved artwork credential from Keychain."
         }
         let metadata = MediaMetadataClient(credentials: metadataCredentials ?? .init())
-        var cached: (link: URL, metadata: MediaMetadata, expires: Date)?
+        var cache: [URL: (metadata: MediaMetadata, expires: Date)] = [:]
         while !Task.isCancelled {
             var delay = 30.0
             do {
@@ -148,16 +148,21 @@ final class PresenceModel {
                 try Task.checkCancellation()
 
                 traktStatus = .connected
-                if nowPlaying?.link != playback?.link { self.metadata = nil }
-                nowPlaying = playback
+                if nowPlaying?.link != playback?.link {
+                    self.metadata = nil
+                    nowPlaying = playback
+                }
                 if let playback {
                     let details: MediaMetadata
-                    if let cached, cached.link == playback.link, cached.expires > Date.now {
+                    if let cached = cache[playback.link], cached.expires > Date.now {
                         details = cached.metadata
                     } else {
                         details = await metadata.lookup(playback)
                         try Task.checkCancellation()
-                        cached = (playback.link, details, Date.now.addingTimeInterval(details.refreshAfter))
+                        cache[playback.link] = (details, Date.now.addingTimeInterval(details.refreshAfter))
+                        if cache.count > 32, let earliest = cache.min(by: { $0.value.expires < $1.value.expires }) {
+                            cache.removeValue(forKey: earliest.key)
+                        }
                         artworkIssue = metadataStorageIssue ?? details.artworkIssue
                         if let artworkIssue {
                             logger.notice("Artwork: \(artworkIssue, privacy: .public)")
@@ -171,7 +176,10 @@ final class PresenceModel {
                         try await discord.clear()
                         continue
                     }
-                    let activity = playback.discordActivity(rating: details.imdbRating, assets: details.assets)
+                    let localized = playback.localized(using: details)
+                    nowPlaying = localized
+                    artworkIssue = metadataStorageIssue ?? details.artworkIssue
+                    let activity = localized.discordActivity(rating: details.imdbRating, assets: details.assets)
                     delay = min(15, max(1, playback.endsAt.timeIntervalSinceNow))
                     self.metadata = details
                     if !isPaused {

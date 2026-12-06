@@ -15,6 +15,21 @@ struct Playback: Equatable, Sendable {
     let startedAt: Date
     let endsAt: Date
 
+    func localized(using metadata: MediaMetadata) -> Playback {
+        let localizedContent: Content = switch content {
+        case .movie: .movie
+        case let .episode(season, number, title):
+            .episode(season: season, number: number, title: translated(metadata.episodeTitle) ?? title)
+        }
+        return Playback(title: translated(metadata.title) ?? title, year: year, imdbID: imdbID, tmdbID: tmdbID,
+                        content: localizedContent, link: link, startedAt: startedAt, endsAt: endsAt)
+    }
+
+    private func translated(_ value: String?) -> String? {
+        guard let value, !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        return value
+    }
+
     func discordActivity(rating: Double? = nil, assets: DiscordActivity.Assets? = nil) -> DiscordActivity {
         let timestamps = DiscordActivity.Timestamps(start: startedAt, end: endsAt)
         let artwork = assets ?? DiscordActivity.Assets(large_image: "trakt", small_image: "play")

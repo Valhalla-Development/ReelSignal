@@ -2,6 +2,8 @@ import Foundation
 
 struct MediaMetadata: Sendable {
     let imdbRating: Double?
+    let title: String?
+    let episodeTitle: String?
     let assets: DiscordActivity.Assets?
     let refreshAfter: TimeInterval
     let artworkIssue: String?
@@ -33,12 +35,18 @@ struct MediaMetadataClient: Sendable {
         let Response: String
     }
 
+    private struct TMDBShow: Decodable {
+        let name: String?
+    }
+
     private struct TMDBMovie: Decodable {
+        let title: String?
         let poster_path: String?
     }
 
     private struct TMDBSeason: Decodable {
         struct Episode: Decodable {
+            let name: String?
             let episode_number: Int
             let still_path: String?
         }
@@ -49,16 +57,18 @@ struct MediaMetadataClient: Sendable {
 
     let credentials: Credentials
     var session: URLSession = .shared
+    var language = Locale.preferredLanguages.first ?? "en-US"
 
     func lookup(_ playback: Playback) async -> MediaMetadata {
         async let rating = Result { try await imdbRating(for: playback) }
-        async let assets = Result { try await artwork(for: playback) }
+        async let assets = Result { try await tmdbMetadata(for: playback) }
         let (ratingResult, assetResult) = await (rating, assets)
         var refreshAfter = 6.0 * 60 * 60
         if case .failure = ratingResult { refreshAfter = 60 }
         let artworkIssue: String?
         switch assetResult {
-        case .success: artworkIssue = nil
+        case .success(let metadata): artworkIssue = metadata?.assets == nil && metadata != nil
+            ? ArtworkFailure.unavailable.errorDescription : nil
         case .failure(let error):
             switch error as? ArtworkFailure {
             case .missingID, .unavailable:
@@ -68,7 +78,9 @@ struct MediaMetadataClient: Sendable {
             }
             artworkIssue = (error as? ArtworkFailure)?.errorDescription ?? "Could not load artwork from TMDB."
         }
-        return MediaMetadata(imdbRating: try? ratingResult.get(), assets: try? assetResult.get(),
+        let tmdb = try? assetResult.get()
+        return MediaMetadata(imdbRating: try? ratingResult.get(), title: tmdb?.title,
+                             episodeTitle: tmdb?.episodeTitle, assets: tmdb?.assets,
                              refreshAfter: refreshAfter, artworkIssue: artworkIssue)
     }
 
@@ -83,26 +95,31 @@ struct MediaMetadataClient: Sendable {
         return movie.imdbRating.flatMap(Double.init)
     }
 
-    private func artwork(for playback: Playback) async throws -> DiscordActivity.Assets? {
+    private func tmdbMetadata(for playback: Playback) async throws
+        -> (assets: DiscordActivity.Assets?, title: String?, episodeTitle: String?)? {
         guard !credentials.tmdbKey.isEmpty else { return nil }
         guard let id = playback.tmdbID else { throw ArtworkFailure.missingID }
         switch playback.content {
         case .movie:
             let movie = try await fetch(TMDBMovie.self, request: tmdbRequest("movie/\(id)"))
-            guard let poster = imageURL(movie.poster_path) else { throw ArtworkFailure.unavailable }
-            return .init(large_image: poster, small_image: "play")
+            let assets = imageURL(movie.poster_path).map { DiscordActivity.Assets(large_image: $0, small_image: "play") }
+            return (assets, movie.title, nil)
         case let .episode(season, number, _):
+            async let show = try? fetch(TMDBShow.self, request: tmdbRequest("tv/\(id)"))
             let season = try await fetch(TMDBSeason.self, request: tmdbRequest("tv/\(id)/season/\(season)"))
             let episode = season.episodes.first { $0.episode_number == number }
             let poster = imageURL(season.poster_path)
             let still = imageURL(episode?.still_path)
-            guard poster != nil || still != nil else { throw ArtworkFailure.unavailable }
-            return .init(large_image: poster ?? still, small_image: poster == nil ? "play" : still ?? "play")
+            let assets = (poster ?? still).map {
+                DiscordActivity.Assets(large_image: $0, small_image: poster == nil ? "play" : still ?? "play")
+            }
+            return (assets, await show?.name, episode?.name)
         }
     }
 
     private func tmdbRequest(_ path: String) -> URLRequest {
         var url = URLComponents(string: "https://api.themoviedb.org/3/\(path)")!
+        url.queryItems = [.init(name: "language", value: language)]
         let credential = credentials.tmdbKey
         let hasBearerPrefix = credential.lowercased().hasPrefix("bearer ")
         if hasBearerPrefix || credential.split(separator: ".").count == 3 {
@@ -112,7 +129,7 @@ struct MediaMetadataClient: Sendable {
             return request
         }
 
-        url.queryItems = [.init(name: "api_key", value: credential)]
+        url.queryItems?.append(.init(name: "api_key", value: credential))
         return URLRequest(url: url.url!, timeoutInterval: 5)
     }
 
