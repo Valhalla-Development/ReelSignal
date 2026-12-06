@@ -14,6 +14,12 @@ struct Playback: Equatable, Sendable {
     let link: URL
     let startedAt: Date
     let endsAt: Date
+    var linkService = "Trakt"
+    var sourceItemID: String?
+
+    var metadataKey: String {
+        link.absoluteString + "#" + (sourceItemID ?? "")
+    }
 
     func localized(using metadata: MediaMetadata) -> Playback {
         let localizedContent: Content = switch content {
@@ -22,7 +28,7 @@ struct Playback: Equatable, Sendable {
             .episode(season: season, number: number, title: translated(metadata.episodeTitle) ?? title)
         }
         return Playback(title: translated(metadata.title) ?? title, year: year, imdbID: imdbID, tmdbID: tmdbID,
-                        content: localizedContent, link: link, startedAt: startedAt, endsAt: endsAt)
+                        content: localizedContent, link: link, startedAt: startedAt, endsAt: endsAt, linkService: linkService, sourceItemID: sourceItemID)
     }
 
     private func translated(_ value: String?) -> String? {
@@ -35,10 +41,10 @@ struct Playback: Equatable, Sendable {
         let artwork = assets ?? DiscordActivity.Assets(large_image: "trakt", small_image: "play")
         switch content {
         case .movie:
-            return .movie(title: title, year: year, rating: rating, timestamps: timestamps, assets: artwork, link: link)
+            return .movie(title: title, year: year, rating: rating, timestamps: timestamps, assets: artwork, link: link, linkService: linkService)
         case let .episode(season, number, episodeTitle):
             return .episode(show: title, year: year, season: season, number: number, title: episodeTitle ?? "",
-                            timestamps: timestamps, assets: artwork, link: link)
+                            timestamps: timestamps, assets: artwork, link: link, linkService: linkService)
         }
     }
 }

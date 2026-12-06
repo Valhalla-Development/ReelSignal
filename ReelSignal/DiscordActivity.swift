@@ -48,22 +48,22 @@ struct DiscordActivity: Encodable, Equatable, Sendable {
     }
 
     static func movie(
-        title: String, year: Int?, rating: Double?, timestamps: Timestamps, assets: Assets?, link: URL
+        title: String, year: Int?, rating: Double?, timestamps: Timestamps, assets: Assets?, link: URL, linkService: String = "Trakt"
     ) -> Self {
         let state = rating.flatMap { (0...10).contains($0) ? $0 : nil }
             .map { "⭐ " + String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), $0) }
         return Self(kind: .movie, details: titleWithYear(title, year), state: state, timestamps: timestamps,
-                    assets: assets, buttons: [Button(label: "View on Trakt", url: link)])
+                    assets: assets, buttons: [Button(label: "View on \(linkService)", url: link)])
     }
 
     static func episode(
         show: String, year: Int?, season: Int, number: Int, title: String,
-        timestamps: Timestamps, assets: Assets?, link: URL
+        timestamps: Timestamps, assets: Assets?, link: URL, linkService: String = "Trakt"
     ) -> Self {
         let episode = "S\(season) E\(number)"
         let state = title.isEmpty ? episode : "\(episode) · \(title)"
         return Self(kind: .episode, details: titleWithYear(show, year), state: state,
-             timestamps: timestamps, assets: assets, buttons: [Button(label: "View on Trakt", url: link)])
+             timestamps: timestamps, assets: assets, buttons: [Button(label: "View on \(linkService)", url: link)])
     }
 
     private static func titleWithYear(_ title: String, _ year: Int?) -> String {
