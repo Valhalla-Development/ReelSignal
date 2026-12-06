@@ -7,18 +7,27 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		27C04682FA99889D888CA1F4 /* DiscordApplication.swift in Sources */ = {isa = PBXBuildFile; fileRef = ED89C216110AED2A0AD28F78 /* DiscordApplication.swift */; };
+		AC8758FFA20B6E4BF163C8E8 /* DiscordRPC.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02E43C5AB028BB30C779834F /* DiscordRPC.swift */; };
+		D539ACC0E62AAC159E73ACB3 /* DiscordActivity.swift in Sources */ = {isa = PBXBuildFile; fileRef = D518DA5BDA287327F3FD174D /* DiscordActivity.swift */; };
 		EEECD98FED84BBB42CF84C25 /* ReelSignalApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1B440DC9544220AF733E4417 /* ReelSignalApp.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
+		02E43C5AB028BB30C779834F /* DiscordRPC.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscordRPC.swift; sourceTree = "<group>"; };
 		1B440DC9544220AF733E4417 /* ReelSignalApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReelSignalApp.swift; sourceTree = "<group>"; };
 		4117391DF95AE6F30E0D240F /* ReelSignal.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = ReelSignal.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		D518DA5BDA287327F3FD174D /* DiscordActivity.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscordActivity.swift; sourceTree = "<group>"; };
+		ED89C216110AED2A0AD28F78 /* DiscordApplication.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscordApplication.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXGroup section */
 		3F1E13A35A0F163416140CE8 /* ReelSignal */ = {
 			isa = PBXGroup;
 			children = (
+				D518DA5BDA287327F3FD174D /* DiscordActivity.swift */,
+				ED89C216110AED2A0AD28F78 /* DiscordApplication.swift */,
+				02E43C5AB028BB30C779834F /* DiscordRPC.swift */,
 				1B440DC9544220AF733E4417 /* ReelSignalApp.swift */,
 			);
 			path = ReelSignal;
@@ -95,6 +104,9 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D539ACC0E62AAC159E73ACB3 /* DiscordActivity.swift in Sources */,
+				27C04682FA99889D888CA1F4 /* DiscordApplication.swift in Sources */,
+				AC8758FFA20B6E4BF163C8E8 /* DiscordRPC.swift in Sources */,
 				EEECD98FED84BBB42CF84C25 /* ReelSignalApp.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
