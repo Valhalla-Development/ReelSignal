@@ -67,6 +67,8 @@ jobs:
           MODE: ${{ inputs.mode }}
           RELEASE_TAG: ${{ inputs.tag }}
           TMDB_KEY: ${{ secrets.REELSIGNAL_TMDB_KEY }}
+          SPARKLE_APPCAST_URL: ${{ vars.REELSIGNAL_APPCAST_URL }}
+          SPARKLE_PUBLIC_KEY: ${{ vars.REELSIGNAL_UPDATE_PUBLIC_KEY }}
         run: |
           scripts/macos/build-release.sh
 

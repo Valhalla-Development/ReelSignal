@@ -23,13 +23,26 @@ if [[ "$mode" == publish && -z "${TMDB_KEY:-}" ]]; then
     echo "::error::Configure the bundled TMDB credential before publishing." >&2
     exit 1
 fi
-if [[ -n "${TMDB_KEY:-}" ]]; then
-    if [[ ! "$TMDB_KEY" =~ ^[A-Za-z0-9._-]+$ ]]; then
-        echo "::error::The TMDB credential has an unsupported format."
+if [[ -n "${TMDB_KEY:-}" && ! "$TMDB_KEY" =~ ^[A-Za-z0-9._-]+$ ]]; then
+    echo "::error::The TMDB credential has an unsupported format." >&2
+    exit 1
+fi
+if [[ -n "${SPARKLE_APPCAST_URL:-}${SPARKLE_PUBLIC_KEY:-}" ]]; then
+    if [[ ! "${SPARKLE_APPCAST_URL:-}" =~ ^https://[A-Za-z0-9._/-]+$ ||
+          ! "${SPARKLE_PUBLIC_KEY:-}" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then
+        echo "::error::Configure both the HTTPS appcast URL and the EdDSA public key." >&2
         exit 1
     fi
-    printf 'REELSIGNAL_TMDB_KEY = %s\n' "$TMDB_KEY" > "$scratch/release.xcconfig"
-    chmod 600 "$scratch/release.xcconfig"
+fi
+if [[ -n "${TMDB_KEY:-}${SPARKLE_APPCAST_URL:-}" ]]; then
+    appcast_url="${SPARKLE_APPCAST_URL:-}"
+    (
+        umask 077
+        printf 'REELSIGNAL_TMDB_KEY = %s\n' "${TMDB_KEY:-}"
+        # Build-setting expansion keeps the URL's double slash out of xcconfig comment syntax.
+        printf 'REELSIGNAL_APPCAST_URL = %s\n' "${appcast_url/https:\/\//https:\/\$()\/}"
+        printf 'REELSIGNAL_UPDATE_PUBLIC_KEY = %s\n' "${SPARKLE_PUBLIC_KEY:-}"
+    ) > "$scratch/release.xcconfig"
     build_settings+=(-xcconfig "$scratch/release.xcconfig")
 fi
 
