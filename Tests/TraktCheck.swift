@@ -9,6 +9,7 @@ final class FixtureProtocol: URLProtocol, @unchecked Sendable {
 
     override func startLoading() {
         let url = request.url!
+        if url.path == "/users/me/watching" { precondition(url.query == "extended=full") }
         let token = request.value(forHTTPHeaderField: "Authorization")
         let future = Date.now.addingTimeInterval(120).formatted(Date.ISO8601FormatStyle(includingFractionalSeconds: true))
         let past = Date.now.addingTimeInterval(-120).ISO8601Format()
@@ -23,10 +24,10 @@ final class FixtureProtocol: URLProtocol, @unchecked Sendable {
         case ("/users/me/watching", "Bearer movie"):
             precondition(request.value(forHTTPHeaderField: "trakt-api-key") == "fixture")
             status = 200
-            payload = "{" + common + #""movie":{"title":"WALL·E","year":2008,"ids":{"trakt":475,"slug":"wall-e-2008","imdb":"tt0910970","tmdb":10681}}}"#
+            payload = "{" + common + #""movie":{"title":"WALL·E","year":2008,"runtime":98,"ids":{"trakt":475,"slug":"wall-e-2008","imdb":"tt0910970","tmdb":10681}}}"#
         case ("/users/me/watching", "Bearer tv"):
             status = 200
-            payload = "{" + common + #""show":{"title":"Severance","year":2022,"ids":{"slug":"severance"}},"episode":{"title":"Good News About Hell","season":1,"number":1}}"#
+            payload = "{" + common + #""show":{"title":"Severance","year":2022,"runtime":50,"ids":{"slug":"severance"}},"episode":{"title":"Good News About Hell","season":1,"number":1,"runtime":32}}"#
         case ("/users/me/watching", "Bearer transient"):
             status = Self.attempts.withLock { attempts in
                 attempts += 1
@@ -73,9 +74,11 @@ struct TraktCheck {
         let movie = try await trakt.watching(using: token)!
         precondition(movie.discordActivity(rating: 8.4).details == "WALL·E (2008)")
         precondition(movie.discordActivity(rating: 8.4).state == "⭐ 8.4")
+        precondition(movie.endsAt.timeIntervalSince(movie.startedAt) == 98 * 60)
         precondition(movie.imdbID == "tt0910970")
         let episode = try await trakt.watching(using: makeToken("tv"))!
         precondition(episode.discordActivity().state == "S1 E1 · Good News About Hell")
+        precondition(episode.endsAt.timeIntervalSince(episode.startedAt) == 32 * 60)
         precondition(episode.link.path == "/shows/severance/seasons/1/episodes/1")
         let idle = try await trakt.watching(using: makeToken("idle"))
         precondition(idle == nil)

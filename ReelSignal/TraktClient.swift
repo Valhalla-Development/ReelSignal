@@ -91,6 +91,7 @@ struct TraktClient: Sendable {
 
             let title: String
             let year: Int?
+            let runtime: Int?
             let ids: IDs
         }
 
@@ -98,6 +99,7 @@ struct TraktClient: Sendable {
             let title: String?
             let season: Int
             let number: Int
+            let runtime: Int?
         }
 
         let started_at: String
@@ -128,7 +130,7 @@ struct TraktClient: Sendable {
     }
 
     func watching(using token: Token) async throws -> Playback? {
-        var request = URLRequest(url: URL(string: "https://api.trakt.tv/users/me/watching")!, timeoutInterval: 10)
+        var request = URLRequest(url: URL(string: "https://api.trakt.tv/users/me/watching?extended=full")!, timeoutInterval: 10)
         request.cachePolicy = .reloadIgnoringLocalCacheData
         request.setValue("Bearer \(token.access_token)", forHTTPHeaderField: "Authorization")
         request.setValue("2", forHTTPHeaderField: "trakt-api-version")
@@ -144,7 +146,7 @@ struct TraktClient: Sendable {
 
         if let movie = item.movie {
             return Playback(title: movie.title, year: movie.year, imdbID: movie.ids.imdb, tmdbID: movie.ids.tmdb,
-                            content: .movie, link: link("movies", movie), startedAt: start, endsAt: end)
+                            content: .movie, link: link("movies", movie), startedAt: progressStart(runtime: movie.runtime, fallback: start, end: end), endsAt: end)
         }
         if let show = item.show, let episode = item.episode {
             let episodeLink = link("shows", show)
@@ -152,9 +154,15 @@ struct TraktClient: Sendable {
                 .appendingPathComponent("episodes").appendingPathComponent(String(episode.number))
             return Playback(title: show.title, year: show.year, imdbID: show.ids.imdb, tmdbID: show.ids.tmdb,
                             content: .episode(season: episode.season, number: episode.number, title: episode.title),
-                            link: episodeLink, startedAt: start, endsAt: end)
+                            link: episodeLink, startedAt: progressStart(runtime: [episode.runtime, show.runtime].compactMap { $0 }.first { $0 > 0 },
+                                                     fallback: start, end: end), endsAt: end)
         }
         return nil
+    }
+
+    private func progressStart(runtime: Int?, fallback: Date, end: Date) -> Date {
+        guard let runtime, runtime > 0 else { return fallback }
+        return end.addingTimeInterval(-Double(runtime) * 60)
     }
 
     private func token(parameters: [String: String]) async throws -> Token {
