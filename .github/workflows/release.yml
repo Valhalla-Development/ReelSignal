@@ -4,9 +4,9 @@ name: macOS Release
   workflow_dispatch:
     inputs:
       mode:
-        description: Build a test DMG, prepare a signed DMG, or publish an existing version tag.
+        description: Verify the release DMG or publish an existing version tag.
         type: choice
-        options: [test, signed, publish]
+        options: [test, publish]
         default: test
       tag:
         description: Existing v-prefixed version tag for publish mode.
@@ -66,12 +66,7 @@ jobs:
         env:
           MODE: ${{ inputs.mode }}
           RELEASE_TAG: ${{ inputs.tag }}
-          TMDB_KEY: ${{ inputs.mode != 'test' && secrets.REELSIGNAL_TMDB_KEY || '' }}
-          CERTIFICATE: ${{ inputs.mode != 'test' && secrets.APPLE_DEVELOPER_ID_P12 || '' }}
-          CERTIFICATE_PASSWORD: ${{ inputs.mode != 'test' && secrets.APPLE_DEVELOPER_ID_P12_PASSWORD || '' }}
-          NOTARY_APPLE_ID: ${{ inputs.mode != 'test' && secrets.APPLE_NOTARY_ID || '' }}
-          NOTARY_PASSWORD: ${{ inputs.mode != 'test' && secrets.APPLE_NOTARY_PASSWORD || '' }}
-          NOTARY_TEAM: ${{ inputs.mode != 'test' && secrets.APPLE_NOTARY_TEAM_ID || '' }}
+          TMDB_KEY: ${{ secrets.REELSIGNAL_TMDB_KEY }}
         run: |
           scripts/macos/build-release.sh
 
