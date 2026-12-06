@@ -9,6 +9,7 @@ struct ReelSignalSettings: View {
     @AppStorage("MovieDiscordApplicationID") private var movieApplicationID = DiscordApplication.movieID
     @AppStorage("SeriesDiscordApplicationID") private var seriesApplicationID = DiscordApplication.seriesID
     @State private var traktClientOverride = ""
+    @State private var showingTrakt = false
     @State private var editingTrakt = false
     @State private var signingIn = false
     @State private var errorMessage: String?
@@ -21,27 +22,7 @@ struct ReelSignalSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Trakt").font(.headline)
-                if presence.hasTraktSession {
-                    Button("Disconnect Trakt") { disconnect() }
-                } else {
-                    Button(signingIn ? "Connecting…" : "Connect Trakt") { signIn() }
-                        .disabled(signingIn)
-                    DisclosureGroup("Advanced", isExpanded: $editingTrakt) {
-                        LabeledContent("Client ID") {
-                            TextField("Use ReelSignal’s default", text: $traktClientOverride)
-                        }
-                        LabeledContent("Redirect URI") {
-                            Text(TraktClient.SignIn.redirect).textSelection(.enabled)
-                        }
-                    }
-                    .disabled(signingIn)
-                }
-                if let errorMessage {
-                    Text(errorMessage).foregroundStyle(.red)
-                }
-            }
+            connections
 
             Divider()
 
@@ -107,10 +88,57 @@ struct ReelSignalSettings: View {
         }
         .textFieldStyle(.roundedBorder)
         .onAppear {
+            showingTrakt = presence.traktStatus == .signedOut
             let savedOverride = UserDefaults.standard.string(forKey: TraktClient.clientIDPreference)
             traktClientOverride = savedOverride == TraktClient.defaultClientID ? "" : savedOverride ?? ""
             loadMetadata()
             loginStatus = SMAppService.mainApp.status
+        }
+    }
+
+    private var connections: some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text("Connections").font(.headline)
+            DisclosureGroup(isExpanded: $showingTrakt) {
+                VStack(alignment: .leading, spacing: 8) {
+                    Divider()
+                    if presence.hasTraktSession {
+                        Button("Disconnect Trakt", role: .destructive) { disconnect() }
+                    } else {
+                        Button(signingIn ? "Connecting…" : "Connect Trakt") { signIn() }
+                            .disabled(signingIn)
+                        DisclosureGroup("Advanced", isExpanded: $editingTrakt) {
+                            LabeledContent("Client ID") {
+                                TextField("Use ReelSignal’s default", text: $traktClientOverride)
+                            }
+                            LabeledContent("Redirect URI") {
+                                Text(TraktClient.SignIn.redirect).textSelection(.enabled)
+                            }
+                        }
+                        .disabled(signingIn)
+                    }
+                    if let errorMessage {
+                        Text(errorMessage).foregroundStyle(.red)
+                    }
+                }
+                .padding(.top, 8)
+            } label: {
+                HStack(spacing: 9) {
+                    Image(systemName: "play.rectangle.fill")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(.white)
+                        .frame(width: 26, height: 26)
+                        .background(.red.gradient, in: RoundedRectangle(cornerRadius: 7))
+                        .accessibilityHidden(true)
+                    Text("Trakt").fontWeight(.medium)
+                    Spacer(minLength: 8)
+                    Text(presence.traktStatus.rawValue)
+                        .font(.caption)
+                        .foregroundStyle(presence.traktStatus == .connected ? Color.green : Color.secondary)
+                }
+            }
+            .padding(10)
+            .background(.quaternary.opacity(0.55), in: RoundedRectangle(cornerRadius: 9))
         }
     }
 
