@@ -1,5 +1,16 @@
 import Foundation
 
+enum PlaybackSource: String, CaseIterable {
+    case plex = "Plex"
+    case jellyfin = "Jellyfin"
+    case trakt = "Trakt"
+
+    static func preferredPlayback(from playback: [Self: Playback], selected: Self?) -> Playback? {
+        if let selected { return playback[selected] }
+        return allCases.lazy.compactMap { playback[$0] }.first
+    }
+}
+
 struct Playback: Equatable, Sendable {
     enum Content: Equatable, Sendable {
         case movie

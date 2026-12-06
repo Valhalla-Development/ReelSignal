@@ -80,6 +80,10 @@ struct TraktCheck {
         precondition(episode.discordActivity().state == "S1 E1 · Good News About Hell")
         precondition(episode.endsAt.timeIntervalSince(episode.startedAt) == 32 * 60)
         precondition(episode.link.path == "/shows/severance/seasons/1/episodes/1")
+        let sources: [PlaybackSource: Playback] = [.plex: movie, .trakt: episode]
+        precondition(PlaybackSource.preferredPlayback(from: sources, selected: nil) == movie)
+        precondition(PlaybackSource.preferredPlayback(from: sources, selected: .trakt) == episode)
+        precondition(PlaybackSource.preferredPlayback(from: sources, selected: .jellyfin) == nil)
         let idle = try await trakt.watching(using: makeToken("idle"))
         precondition(idle == nil)
         do {

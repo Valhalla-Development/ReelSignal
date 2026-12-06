@@ -21,8 +21,29 @@ final class PresenceModel {
     private(set) var jellyfinCode: String?
     private(set) var connectingJellyfin = false
     private(set) var jellyfinError: String?
-    var hasPlaybackSource: Bool { hasTraktSession || hasPlexSession || hasJellyfinSession }
+    private static let sourcePreferenceKey = "PreferredPlaybackSource"
+    private(set) var preferredSource = UserDefaults.standard.string(forKey: sourcePreferenceKey)
+        .flatMap(PlaybackSource.init(rawValue:))
+    var connectedSources: [PlaybackSource] {
+        PlaybackSource.allCases.filter {
+            switch $0 {
+            case .plex: hasPlexSession
+            case .jellyfin: hasJellyfinSession
+            case .trakt: hasTraktSession
+            }
+        }
+    }
+    var hasPlaybackSource: Bool { !connectedSources.isEmpty }
+    var selectedSource: PlaybackSource? {
+        preferredSource.flatMap { connectedSources.contains($0) ? $0 : nil }
+    }
     var playbackStatus: ServiceStatus {
+        switch selectedSource {
+        case .plex: return plexStatus
+        case .jellyfin: return jellyfinStatus
+        case .trakt: return traktStatus
+        case nil: break
+        }
         let statuses = [traktStatus, plexStatus, jellyfinStatus]
         return [.connected, .checking, .offline, .signedOut].first { statuses.contains($0) } ?? .signedOut
     }
@@ -38,6 +59,13 @@ final class PresenceModel {
     private var task: Task<Void, Never>?
     private var credentialGeneration = 0
     private var jellyfinSignIn: Task<Void, Never>?
+
+    func selectSource(_ source: PlaybackSource?) {
+        guard preferredSource != source else { return }
+        preferredSource = source
+        UserDefaults.standard.set(source?.rawValue, forKey: Self.sourcePreferenceKey)
+        restart()
+    }
 
     func resume() {
         isPaused = false
@@ -304,7 +332,11 @@ final class PresenceModel {
             }
 
             do {
-                let playback = plexPlayback ?? jellyfinPlayback ?? traktPlayback
+                var reports: [PlaybackSource: Playback] = [:]
+                reports[.plex] = plexPlayback
+                reports[.jellyfin] = jellyfinPlayback
+                reports[.trakt] = traktPlayback
+                let playback = PlaybackSource.preferredPlayback(from: reports, selected: selectedSource)
                 if nowPlaying?.metadataKey != playback?.metadataKey {
                     self.metadata = nil
                     nowPlaying = playback
@@ -352,7 +384,13 @@ final class PresenceModel {
                 } else {
                     try? await discord.clearPublishedActivity()
                     artworkIssue = nil
-                    status = plexIssue ?? jellyfinIssue ?? traktIssue ?? "Nothing playing"
+                    let issue = switch selectedSource {
+                    case .plex: plexIssue
+                    case .jellyfin: jellyfinIssue
+                    case .trakt: traktIssue
+                    case nil: plexIssue ?? jellyfinIssue ?? traktIssue
+                    }
+                    status = issue ?? "Nothing playing"
                 }
             } catch {
                 guard !Task.isCancelled else { return }

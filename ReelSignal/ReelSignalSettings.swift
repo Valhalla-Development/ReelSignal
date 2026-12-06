@@ -32,6 +32,20 @@ struct ReelSignalSettings: View {
         VStack(alignment: .leading, spacing: 12) {
             connections
 
+            if presence.connectedSources.count > 1 {
+                Picker("Presence Source", selection: Binding(
+                    get: { presence.selectedSource },
+                    set: { presence.selectSource($0) }
+                )) {
+                    Text("Automatic").tag(nil as PlaybackSource?)
+                    ForEach(presence.connectedSources, id: \.self) { source in
+                        Text(source.rawValue).tag(Optional(source))
+                    }
+                }
+                .pickerStyle(.menu)
+                .help("Automatic shares the first active source. Select a service to share only its playback.")
+            }
+
             Divider()
 
             VStack(alignment: .leading, spacing: 6) {
