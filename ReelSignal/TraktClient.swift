@@ -133,7 +133,7 @@ struct TraktClient: Sendable {
         request.setValue("Bearer \(token.access_token)", forHTTPHeaderField: "Authorization")
         request.setValue("2", forHTTPHeaderField: "trakt-api-version")
         request.setValue(clientID, forHTTPHeaderField: "trakt-api-key")
-        let (data, response) = try await send(request)
+        let (data, response) = try await sendPlayback(request)
         guard response.statusCode != 204 else { return nil }
 
         let item = try JSONDecoder().decode(WatchingResponse.self, from: data)
@@ -170,6 +170,21 @@ struct TraktClient: Sendable {
             throw SignInError.invalidToken
         }
         return token
+    }
+
+    private func sendPlayback(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
+        for delay in [0.25, 0.5] {
+            do {
+                return try await send(request)
+            } catch let failure as Failure where failure.retryAfter == nil &&
+                (failure.status == 408 || (500...599).contains(failure.status)) {
+                try await Task.sleep(for: .seconds(delay * Double.random(in: 0.8...1.2)))
+            } catch let error as URLError where [.timedOut, .networkConnectionLost, .cannotConnectToHost,
+                                                  .notConnectedToInternet].contains(error.code) {
+                try await Task.sleep(for: .seconds(delay * Double.random(in: 0.8...1.2)))
+            }
+        }
+        return try await send(request)
     }
 
     private func send(_ request: URLRequest) async throws -> (Data, HTTPURLResponse) {
