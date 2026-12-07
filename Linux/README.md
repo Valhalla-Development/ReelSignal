@@ -24,4 +24,4 @@ Build with Swift 6.1 or later on Linux.
 swift build -c release --static-swift-stdlib
 ```
 
-Copy `.build/release/reelsignal-engine`, `Linux/reelsignal.py`, `Linux/reelsignal.svg`, and `Linux/install.sh` to the same directory before running the installer.
+Copy `.build/release/reelsignal-engine`, `Linux/reelsignal.py`, `Linux/reelsignal.svg`, and `Linux/install.sh` and the three service SVGs from the macOS asset catalog to the same directory before running the installer.

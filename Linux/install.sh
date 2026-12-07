@@ -16,7 +16,7 @@ fi
 
 mkdir -p "$app_dir" "$desktop_dir"
 install -m 755 "$source_dir/reelsignal-engine" "$source_dir/reelsignal.py" "$app_dir/"
-install -m 644 "$source_dir/reelsignal.svg" "$app_dir/"
+install -m 644 "$source_dir/"*.svg "$app_dir/"
 /usr/bin/python3 - "$app_dir" "$desktop_dir" <<'PY'
 from pathlib import Path
 import sys
