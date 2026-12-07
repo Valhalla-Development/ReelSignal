@@ -76,9 +76,8 @@ class ReelSignal(Gtk.Application):
         self.panel.connect("button-press-event", self.outside_click)
         css = Gtk.CssProvider()
         css.load_from_data(b"""
-            #reelsignal { background: @theme_bg_color; border: 1px solid alpha(@theme_fg_color,.23); }
             #reelsignal button { border-radius: 7px; }
-            #reelsignal .card { background: alpha(@theme_fg_color,.055); border-radius: 9px; }
+            #reelsignal .view { border-radius: 9px; }
             #reelsignal .heading { font-weight: bold; font-size: 115%; }
             #reelsignal .muted { opacity: .7; font-size: 90%; }
         """)
@@ -190,7 +189,7 @@ class ReelSignal(Gtk.Application):
             self.build_settings()
         else:
             card = Gtk.Box(spacing=12)
-            card.get_style_context().add_class("card")
+            card.get_style_context().add_class(Gtk.STYLE_CLASS_VIEW)
             self.page.add(card)
             self.poster = Gtk.Image(margin=8)
             self.poster.set_size_request(60, 90)
