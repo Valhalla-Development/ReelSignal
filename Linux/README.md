@@ -14,7 +14,7 @@ Extract the preview archive and run `./install.sh` inside it. Open **ReelSignal*
 
 Click the ReelSignal icon in your desktop panel to see playback and Discord status. Open **Settings → Connections** in that menu to connect a service. Your desktop needs a system tray or AppIndicator panel extension.
 
-The preview accepts your own TMDB and OMDb keys under **Artwork and Ratings**. It uses the same Discord activity and service handling as the Mac app. Linux updates are installed manually for this preview.
+The preview accepts your own TMDB and OMDb keys under **Artwork and Ratings**. It uses the same Discord activity and service handling as the Mac app. Use **Check for Updates** in Settings to look for a Linux download. Install the downloaded update manually.
 
 ## Build from source
 

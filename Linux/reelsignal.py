@@ -1,6 +1,8 @@
 #!/usr/bin/python3
 import json
 import os
+import platform
+import re
 import urllib.request
 import subprocess
 import sys
@@ -20,6 +22,8 @@ except (ImportError, ValueError):
     AyatanaAppIndicator3 = None
 
 APP_ID = "org.valhalladev.ReelSignal"
+VERSION = (0, 1, 2)
+RELEASES = "https://api.github.com/repos/Valhalla-Development/ReelSignal/releases"
 DIRECTORY = Path(__file__).resolve().parent
 
 
@@ -30,6 +34,9 @@ class ReelSignal(Gtk.Application):
         self.process = None
         self.indicator = None
         self.switching = False
+        self.update_status = ""
+        self.update_url = None
+        self.checking_updates = False
 
     def do_command_line(self, command_line):
         self.activate()
@@ -195,6 +202,8 @@ class ReelSignal(Gtk.Application):
         self.button(foot, "Quit ReelSignal", self.quit_engine, "system-shutdown-symbolic", True)
         self.page.show_all()
         self.paint()
+        if settings:
+            self.paint_update_status()
         self.position_panel()
 
     def build_settings(self):
@@ -225,11 +234,66 @@ class ReelSignal(Gtk.Application):
         self.sharing = Gtk.CheckButton(label="Share on Discord")
         self.sharing.connect("toggled", self.sharing_changed)
         self.page.add(self.sharing)
+        updates = Gtk.Box(spacing=8)
+        self.page.add(updates)
+        self.update_button = self.button(updates, "Check for Updates", self.check_updates)
+        self.update_label = self.label(updates, "", "muted")
+        self.download_button = self.button(updates, "Download Update", self.open_update, end=True)
+        self.paint_update_status()
         login = Gtk.CheckButton(label="Launch at login")
         login.set_active(self.autostart.is_file())
         login.connect("toggled", self.login_changed)
         self.page.add(login)
         self.connections.connect_after("notify::expanded", lambda *_: GLib.idle_add(self.position_panel))
+
+    def paint_update_status(self):
+        self.update_button.set_sensitive(not self.checking_updates)
+        self.update_label.set_text(self.update_status)
+        self.update_label.set_tooltip_text(self.update_status)
+        self.download_button.set_visible(bool(self.update_url))
+
+    def check_updates(self, *_):
+        self.checking_updates = True
+        self.update_status = "Checking…"
+        self.update_url = None
+        self.paint_update_status()
+        threading.Thread(target=self.find_update, daemon=True).start()
+
+    def find_update(self):
+        architecture = {"aarch64": "arm64", "x86_64": "x64"}.get(platform.machine())
+        try:
+            request = urllib.request.Request(RELEASES, headers={"Accept": "application/vnd.github+json"})
+            with urllib.request.urlopen(request, timeout=10) as response:
+                releases = json.load(response)
+            downloads = []
+            for release in releases:
+                version = re.fullmatch(r"v(\d+)\.(\d+)\.(\d+)", release["tag_name"])
+                if not version or release["draft"] or release["prerelease"]:
+                    continue
+                for asset in release["assets"]:
+                    if re.fullmatch(rf"ReelSignal(?:-[0-9.]+)?-linux-{architecture}\.tar\.gz",
+                                    asset["name"], re.IGNORECASE):
+                        downloads.append((tuple(map(int, version.groups())), asset["browser_download_url"]))
+            latest, url = max(downloads, default=(VERSION, None))
+            if latest > VERSION:
+                GLib.idle_add(self.finish_update_check, "Update available", url)
+            else:
+                status = "Up to date" if downloads else "No Linux release yet"
+                GLib.idle_add(self.finish_update_check, status)
+        except (OSError, ValueError, KeyError, TypeError):
+            GLib.idle_add(self.finish_update_check, "Check failed")
+
+    def finish_update_check(self, status, url=None):
+        self.checking_updates = False
+        self.update_status = status
+        self.update_url = url
+        if self.settings and self.panel.get_visible():
+            self.paint_update_status()
+
+    def open_update(self, *_):
+        if self.update_url:
+            self.close_panel()
+            self.handle_event({"url": self.update_url})
 
     def login_changed(self, button):
         try:
@@ -306,7 +370,7 @@ class ReelSignal(Gtk.Application):
         state = self.state
         sources = state.get("sources", [])
         if self.settings:
-            self.status_label.set_text("Linux preview")
+            self.status_label.set_text("v" + ".".join(map(str, VERSION)) + " · Linux preview")
             self.switching = True
             if self.sources != sources:
                 self.sources = list(sources)
