@@ -35,6 +35,7 @@ class ReelSignal(Gtk.Application):
         self.process = None
         self.indicator = None
         self.switching = False
+        self.quitting = False
         self.update_status = ""
         self.update_url = None
         self.checking_updates = False
@@ -329,6 +330,8 @@ class ReelSignal(Gtk.Application):
             self.process.stdin.write(json.dumps({"action": action, "values": values}) + "\n")
             self.process.stdin.flush()
         except (BrokenPipeError, OSError):
+            if self.quitting:
+                return
             self.show_error("The playback engine stopped.")
 
     def read_events(self):
@@ -341,19 +344,32 @@ class ReelSignal(Gtk.Application):
         GLib.idle_add(self.engine_exited)
 
     def engine_exited(self):
-        if getattr(self, "quitting", False):
-            self.quit()
-        else:
+        if not self.quitting:
             self.show_error("The playback engine stopped.")
 
     def quit_engine(self, *_):
+        if self.quitting:
+            return
         self.quitting = True
+        self.close_panel()
         if self.process is None or self.process.poll() is not None:
             self.quit()
-        else:
-            self.send("quit")
+            return
+        self.send("quit")
+        threading.Thread(target=self.wait_for_shutdown, args=(self.process,), daemon=True).start()
+
+    def wait_for_shutdown(self, process):
+        # Give Discord a chance to clear presence before stopping an unresponsive engine.
+        try:
+            process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait()
+        GLib.idle_add(self.quit)
 
     def handle_event(self, event):
+        if self.quitting:
+            return
         if "error" in event:
             self.show_error(event["error"])
         elif "url" in event:
