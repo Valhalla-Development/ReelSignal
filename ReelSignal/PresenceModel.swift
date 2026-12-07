@@ -1,6 +1,8 @@
 import Foundation
 import Observation
+#if canImport(OSLog)
 import OSLog
+#endif
 
 enum ServiceStatus: String {
     case checking = "Checking"
@@ -354,7 +356,11 @@ final class PresenceModel {
                         }
                         artworkIssue = metadataStorageIssue ?? details.artworkIssue
                         if let artworkIssue {
+                            #if os(Linux)
+                            logger.notice("Artwork: \(artworkIssue)")
+                            #else
                             logger.notice("Artwork: \(artworkIssue, privacy: .public)")
+                            #endif
                         } else if details.assets != nil {
                             logger.notice("TMDB returned artwork for live playback")
                         }

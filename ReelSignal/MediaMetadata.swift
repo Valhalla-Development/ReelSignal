@@ -1,4 +1,7 @@
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 
 struct MediaMetadata: Sendable {
     let imdbRating: Double?
@@ -56,7 +59,11 @@ struct MediaMetadataClient: Sendable {
     }
 
     static var bundledTMDBKey: String {
+        #if os(Linux)
+        let value = ProcessInfo.processInfo.environment["REELSIGNAL_TMDB_KEY"] ?? ""
+        #else
         let value = Bundle.main.object(forInfoDictionaryKey: "ReelSignalTMDBKey") as? String ?? ""
+        #endif
         return value.hasPrefix("$(") ? "" : value.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 

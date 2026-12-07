@@ -1,8 +1,22 @@
+#if os(Linux)
+import Glibc
+#else
 import Darwin
+#endif
 import Foundation
 
 struct CredentialStore: Sendable {
+    #if os(Linux)
+    static let standard = CredentialStore(directory: {
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let dataHome = ProcessInfo.processInfo.environment["XDG_DATA_HOME"]
+        let base = dataHome.flatMap { $0.hasPrefix("/") ? URL(fileURLWithPath: $0) : nil }
+            ?? home.appendingPathComponent(".local/share")
+        return base.appendingPathComponent("reelsignal")
+    }())
+    #else
     static let standard = CredentialStore(directory: URL.applicationSupportDirectory.appendingPathComponent("ReelSignal"))
+    #endif
     private static let filename = "local-secrets.json"
     let directory: URL
 

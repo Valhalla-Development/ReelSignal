@@ -1,6 +1,18 @@
-import Darwin
 import Foundation
+#if os(Linux)
+import Glibc
+
+struct Logger {
+    init(subsystem: String, category: String) {}
+
+    func notice(_ message: String) {
+        FileHandle.standardError.write(Data((message + "\n").utf8))
+    }
+}
+#else
+import Darwin
 import OSLog
+#endif
 
 actor DiscordRPC {
     enum Failure: LocalizedError {
@@ -63,7 +75,7 @@ actor DiscordRPC {
     private var lastActivity: DiscordActivity?
 
     deinit {
-        if socket >= 0 { Darwin.close(socket) }
+        if socket >= 0 { close(socket) }
     }
 
     func publish(_ activity: DiscordActivity, applicationID: String) throws {
@@ -136,7 +148,14 @@ actor DiscordRPC {
         let directories = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"].compactMap { environment[$0] }
             + [FileManager.default.temporaryDirectory.path, "/tmp"]
 
-        for directory in directories where !directory.isEmpty {
+        #if os(Linux)
+        let discordDirectories = directories + directories.map {
+            URL(fileURLWithPath: $0).appendingPathComponent("app/com.discordapp.Discord").path
+        }
+        #else
+        let discordDirectories = directories
+        #endif
+        for directory in discordDirectories where !directory.isEmpty {
             for index in 0..<10 {
                 let path = URL(fileURLWithPath: directory).appendingPathComponent("discord-ipc-\(index)").path
                 if open(path) {
@@ -156,34 +175,49 @@ actor DiscordRPC {
         let bytes = Array(path.utf8CString)
         guard bytes.count <= MemoryLayout.size(ofValue: address.sun_path) else { return false }
         address.sun_family = sa_family_t(AF_UNIX)
+        #if !os(Linux)
         address.sun_len = UInt8(MemoryLayout<sockaddr_un>.size)
+        #endif
         withUnsafeMutableBytes(of: &address.sun_path) { buffer in
             bytes.withUnsafeBytes { buffer.copyBytes(from: $0) }
         }
 
+        #if os(Linux)
+        let descriptor = Glibc.socket(AF_UNIX, Int32(SOCK_STREAM.rawValue), 0)
+        #else
         let descriptor = Darwin.socket(AF_UNIX, SOCK_STREAM, 0)
+        #endif
         guard descriptor >= 0 else { return false }
-        // A restarted Discord client can close the socket before the next write.
+        #if !os(Linux)
+        // Linux suppresses SIGPIPE per send using MSG_NOSIGNAL.
         var noSigPipe: Int32 = 1
-        var timeout = timeval(tv_sec: 2, tv_usec: 0)
         guard setsockopt(descriptor, SOL_SOCKET, SO_NOSIGPIPE, &noSigPipe,
-                         socklen_t(MemoryLayout.size(ofValue: noSigPipe))) == 0,
-              setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout,
+                         socklen_t(MemoryLayout.size(ofValue: noSigPipe))) == 0 else {
+            close(descriptor)
+            return false
+        }
+        #endif
+        var timeout = timeval(tv_sec: 2, tv_usec: 0)
+        guard setsockopt(descriptor, SOL_SOCKET, SO_RCVTIMEO, &timeout,
                          socklen_t(MemoryLayout.size(ofValue: timeout))) == 0,
               setsockopt(descriptor, SOL_SOCKET, SO_SNDTIMEO, &timeout,
                          socklen_t(MemoryLayout.size(ofValue: timeout))) == 0 else {
-            Darwin.close(descriptor)
+            close(descriptor)
             return false
         }
 
-        let length = socklen_t(address.sun_len)
+        let length = socklen_t(MemoryLayout<sockaddr_un>.size)
         let result = withUnsafePointer(to: &address) { pointer in
             pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                #if os(Linux)
+                Glibc.connect(descriptor, $0, length)
+                #else
                 Darwin.connect(descriptor, $0, length)
+                #endif
             }
         }
         guard result == 0 else {
-            Darwin.close(descriptor)
+            close(descriptor)
             return false
         }
         socket = descriptor
@@ -191,7 +225,7 @@ actor DiscordRPC {
     }
 
     private func disconnect() {
-        if socket >= 0 { Darwin.close(socket) }
+        if socket >= 0 { close(socket) }
         socket = -1
         applicationID = nil
         lastActivity = nil
@@ -246,7 +280,12 @@ actor DiscordRPC {
         try data.withUnsafeBytes { buffer in
             var offset = 0
             while offset < buffer.count {
-                let count = Darwin.write(socket, buffer.baseAddress?.advanced(by: offset), buffer.count - offset)
+                let start = buffer.baseAddress?.advanced(by: offset)
+                #if os(Linux)
+                let count = Glibc.send(socket, start, buffer.count - offset, Int32(MSG_NOSIGNAL))
+                #else
+                let count = Darwin.write(socket, start, buffer.count - offset)
+                #endif
                 if count < 0, errno == EINTR { continue }
                 guard count > 0 else { throw Failure.disconnected }
                 offset += count
@@ -270,7 +309,12 @@ actor DiscordRPC {
         try data.withUnsafeMutableBytes { buffer in
             var offset = 0
             while offset < count {
-                let result = Darwin.read(socket, buffer.baseAddress?.advanced(by: offset), count - offset)
+                let start = buffer.baseAddress?.advanced(by: offset)
+                #if os(Linux)
+                let result = Glibc.read(socket, start, count - offset)
+                #else
+                let result = Darwin.read(socket, start, count - offset)
+                #endif
                 if result < 0, errno == EINTR { continue }
                 guard result > 0 else { throw Failure.disconnected }
                 offset += result
