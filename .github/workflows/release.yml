@@ -101,6 +101,8 @@ jobs:
       - name: Build and verify Linux package
         env:
           VERSION: ${{ inputs.tag }}
+          MODE: ${{ inputs.mode }}
+          TMDB_KEY: ${{ inputs.mode == 'publish' && secrets.REELSIGNAL_TMDB_KEY || '' }}
         run: |
           if [ -z "$VERSION" ]; then
             VERSION="$(sed -n 's/.*MARKETING_VERSION = \([0-9.]*\);/\1/p' ReelSignal.xcodeproj/project.pbxproj | head -n 1)"
