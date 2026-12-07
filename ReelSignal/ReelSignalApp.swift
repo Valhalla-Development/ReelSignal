@@ -3,27 +3,81 @@ import SwiftUI
 
 @main
 struct ReelSignalApp: App {
-    @State private var presence: PresenceModel
-    @State private var updates: AppUpdates
-
-    init() {
-        let model = PresenceModel()
-        _presence = State(initialValue: model)
-        model.restart()
-        let updater = AppUpdates()
-        _updates = State(initialValue: updater)
-        updater.monitor()
-    }
+    @NSApplicationDelegateAdaptor(MenuBarController.self) private var menuBar
 
     var body: some Scene {
-        MenuBarExtra {
-            ReelSignalMenu(presence: presence, updates: updates)
-                .task { await presence.monitorDiscord() }
-        } label: {
-            Label(updates.available == nil ? "ReelSignal" : "ReelSignal update available",
-                  systemImage: updates.available == nil ? "play.tv" : "arrow.down.circle")
+        Settings { EmptyView() }
+    }
+}
+
+@MainActor
+final class MenuBarController: NSObject, NSApplicationDelegate, NSPopoverDelegate {
+    private let presence = PresenceModel()
+    private let updates = AppUpdates()
+    private let popover = NSPopover()
+    private var statusItem: NSStatusItem?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        statusItem = item
+        item.button?.target = self
+        item.button?.action = #selector(togglePopover)
+
+        // The status item and popover share a single close path, including app switches.
+        popover.behavior = .transient
+        popover.delegate = self
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(didActivateApplication(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil
+        )
+
+        presence.restart()
+        updates.monitor()
+        observeUpdateStatus()
+    }
+
+    private func observeUpdateStatus() {
+        withObservationTracking {
+            let available = updates.available != nil
+            let label = available ? "ReelSignal update available" : "ReelSignal"
+            statusItem?.button?.image = NSImage(
+                systemSymbolName: available ? "arrow.down.circle" : "play.tv",
+                accessibilityDescription: label
+            )
+            statusItem?.button?.setAccessibilityLabel(label)
+        } onChange: { [weak self] in
+            Task { @MainActor in self?.observeUpdateStatus() }
         }
-        .menuBarExtraStyle(.window)
+    }
+
+    @objc private func togglePopover() {
+        guard let button = statusItem?.button else { return }
+        if popover.isShown {
+            popover.performClose(nil)
+        } else {
+            let host = NSHostingController(rootView:
+                ReelSignalMenu(presence: presence, updates: updates)
+                    .task { [presence] in await presence.monitorDiscord() }
+            )
+            host.sizingOptions = .preferredContentSize
+            popover.contentViewController = host
+            popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+            button.highlight(popover.isShown)
+        }
+    }
+
+    @objc private func didActivateApplication(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              app != NSRunningApplication.current, popover.isShown else { return }
+        popover.performClose(nil)
+    }
+
+    func popoverWillClose(_ notification: Notification) {
+        statusItem?.button?.highlight(false)
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        popover.contentViewController = nil
     }
 }
 
@@ -119,7 +173,6 @@ struct ReelSignalMenu: View {
             .foregroundStyle(.secondary)
         }
         .frame(width: 360)
-        .background(MenuDismissalObserver { showingSettings = false })
     }
 
     private static var versionLabel: String {
@@ -127,49 +180,6 @@ struct ReelSignalMenu: View {
         let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
         let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? ""
         return "Version \(version) (\(build))"
-    }
-}
-
-private struct MenuDismissalObserver: NSViewRepresentable {
-    let onDismiss: () -> Void
-
-    func makeNSView(context: Context) -> WindowObserver {
-        WindowObserver()
-    }
-
-    func updateNSView(_ view: WindowObserver, context: Context) {
-        view.onDismiss = onDismiss
-    }
-
-    final class WindowObserver: NSView {
-        var onDismiss: (() -> Void)?
-
-        override func viewDidMoveToWindow() {
-            super.viewDidMoveToWindow()
-            let center = NotificationCenter.default
-            center.removeObserver(self)
-            let workspace = NSWorkspace.shared.notificationCenter
-            workspace.removeObserver(self)
-            guard let window else { return }
-
-            // MenuBarExtra keeps its content mounted when it hides the panel.
-            center.addObserver(self, selector: #selector(didResignKey),
-                               name: NSWindow.didResignKeyNotification, object: window)
-            workspace.addObserver(self, selector: #selector(didActivateApplication(_:)),
-                                  name: NSWorkspace.didActivateApplicationNotification, object: nil)
-        }
-
-        @objc private func didActivateApplication(_ notification: Notification) {
-            guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
-                  app != NSRunningApplication.current,
-                  let window, window.isVisible else { return }
-            onDismiss?()
-            window.close()
-        }
-
-        @objc private func didResignKey() {
-            onDismiss?()
-        }
     }
 }
 
