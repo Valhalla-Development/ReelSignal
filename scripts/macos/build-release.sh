@@ -41,7 +41,9 @@ if [[ -n "${TMDB_KEY:-}${SPARKLE_APPCAST_URL:-}" ]]; then
         umask 077
         printf 'REELSIGNAL_TMDB_KEY = %s\n' "${TMDB_KEY:-}"
         # Build-setting expansion keeps the URL's double slash out of xcconfig comment syntax.
-        printf 'REELSIGNAL_APPCAST_URL = %s\n' "${appcast_url/https:\/\//https:\/\$()\/}"
+        if [[ -n "$appcast_url" ]]; then
+            printf 'REELSIGNAL_APPCAST_URL = https:/$()/%s\n' "${appcast_url#https://}"
+        fi
         printf 'REELSIGNAL_UPDATE_PUBLIC_KEY = %s\n' "${SPARKLE_PUBLIC_KEY:-}"
     ) > "$scratch/release.xcconfig"
     build_settings+=(-xcconfig "$scratch/release.xcconfig")
@@ -80,6 +82,11 @@ dmg="${DIST_DIR:-dist}/$artifact.dmg"
 scripts/macos/package.sh "$app" "$dmg" "$label"
 
 if [[ -f "$scratch/sparkle-key" ]]; then
+    if [[ "$(/usr/libexec/PlistBuddy -c 'Print SUFeedURL' "$plist")" != "$SPARKLE_APPCAST_URL" ||
+          "$(/usr/libexec/PlistBuddy -c 'Print SUPublicEDKey' "$plist")" != "$SPARKLE_PUBLIC_KEY" ]]; then
+        echo "::error::The built app has incorrect Sparkle settings." >&2
+        exit 1
+    fi
     sign_update="$scratch/SourcePackages/artifacts/sparkle/Sparkle/bin/sign_update"
     signature="$("$sign_update" -p --ed-key-file "$scratch/sparkle-key" "$dmg")"
     release_tag="${RELEASE_TAG:-v$version}"
