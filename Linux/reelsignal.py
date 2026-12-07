@@ -25,6 +25,7 @@ APP_ID = "org.valhalladev.ReelSignal"
 RELEASES = "https://api.github.com/repos/Valhalla-Development/ReelSignal/releases"
 DIRECTORY = Path(__file__).resolve().parent
 VERSION_FILE = DIRECTORY / "version"
+TMDB_CREDENTIAL = DIRECTORY / "tmdb-read-token"
 VERSION = tuple(map(int, VERSION_FILE.read_text().strip().split("."))) if VERSION_FILE.is_file() else (0, 1, 2)
 
 
@@ -54,7 +55,7 @@ class ReelSignal(Gtk.Application):
         self.build_tray()
         try:
             environment = os.environ.copy()
-            credential = DIRECTORY / "tmdb-read-token"
+            credential = TMDB_CREDENTIAL
             if not environment.get("REELSIGNAL_TMDB_KEY") and credential.is_file():
                 environment["REELSIGNAL_TMDB_KEY"] = credential.read_text().strip()
             self.process = subprocess.Popen(
@@ -486,6 +487,9 @@ class ReelSignal(Gtk.Application):
         entries = {}
         for row, (label, name, secret) in enumerate(fields):
             entry = Gtk.Entry(visibility=not secret)
+            if action == "metadata" and name == "tmdb":
+                if os.environ.get("REELSIGNAL_TMDB_KEY") or TMDB_CREDENTIAL.is_file():
+                    entry.set_placeholder_text("Bundled key available")
             if action == "discordIDs":
                 entry.set_text(self.state.get(name + "ID", ""))
             caption = Gtk.Label(label=label, xalign=0)
