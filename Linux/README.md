@@ -7,7 +7,7 @@ This preview targets Debian 12 or newer on ARM64 and x86-64. Run Discord Desktop
 Install the GTK dependencies on Debian or Ubuntu.
 
 ```sh
-sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 xdg-utils libcurl4 ca-certificates
+sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 librsvg2-common xdg-utils libcurl4 ca-certificates
 ```
 
 Extract the preview archive and run `./install.sh` inside it. Open **ReelSignal** from the application launcher. The installer registers the browser callback used for Trakt sign-in.

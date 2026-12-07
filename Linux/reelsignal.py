@@ -218,7 +218,13 @@ class ReelSignal(Gtk.Application):
             rows.add(row)
             mark = DIRECTORY / (service.lower() + ".svg")
             if mark.is_file():
-                row.add(Gtk.Image.new_from_pixbuf(GdkPixbuf.Pixbuf.new_from_file_at_scale(str(mark), 18, 18, True)))
+                try:
+                    image = GdkPixbuf.Pixbuf.new_from_file_at_scale(str(mark), 18, 18, True)
+                except GLib.Error:
+                    # Minimal GTK installs can lack the optional SVG loader.
+                    pass
+                else:
+                    row.add(Gtk.Image.new_from_pixbuf(image))
             self.label(row, service)
             self.connection_buttons[service] = self.button(row, "", lambda b, s=service: self.connection_clicked(b, s, s.lower()), end=True)
         self.quick_connect = self.label(rows, "", "muted")
