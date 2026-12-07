@@ -16,6 +16,7 @@ fi
 
 mkdir -p "$app_dir" "$desktop_dir"
 install -m 755 "$source_dir/reelsignal-engine" "$source_dir/reelsignal.py" "$app_dir/"
+install -m 644 "$source_dir/reelsignal.svg" "$app_dir/"
 /usr/bin/python3 - "$app_dir" "$desktop_dir" <<'PY'
 from pathlib import Path
 import sys
@@ -30,7 +31,7 @@ Type=Application
 Name=ReelSignal
 Comment=Share your playback on Discord
 Exec="{path}" %u
-Icon=video-display
+Icon={app_dir}/reelsignal.svg
 Terminal=false
 Categories=AudioVideo;
 MimeType=x-scheme-handler/reelsignal;

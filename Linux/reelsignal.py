@@ -25,7 +25,6 @@ class ReelSignal(Gtk.Application):
         self.state = {}
         self.process = None
         self.indicator = None
-        self.window = None
         self.switching = False
 
     def do_command_line(self, command_line):
@@ -36,108 +35,82 @@ class ReelSignal(Gtk.Application):
         return 0
 
     def do_activate(self):
-        if self.window is None:
-            self.build_window()
-            try:
-                self.process = subprocess.Popen(
-                    [DIRECTORY / "reelsignal-engine"], stdin=subprocess.PIPE,
-                    stdout=subprocess.PIPE, text=True, bufsize=1,
-                )
-            except OSError as error:
-                self.show_error(str(error))
-            else:
-                threading.Thread(target=self.read_events, daemon=True).start()
-            self.build_tray()
-        self.window.present()
-
-    def build_window(self):
-        self.window = Gtk.ApplicationWindow(application=self, title="ReelSignal")
-        self.window.set_default_size(440, 440)
-        self.window.connect("delete-event", self.on_window_close)
-        header = Gtk.HeaderBar(title="ReelSignal", show_close_button=True)
-        self.window.set_titlebar(header)
-
-        self.pages = Gtk.Stack(transition_type=Gtk.StackTransitionType.CROSSFADE)
-        header.set_custom_title(Gtk.StackSwitcher(stack=self.pages))
-        self.window.add(self.pages)
-
-        playback = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12, margin=24)
-        self.pages.add_titled(playback, "playback", "Playback")
-        symbol = Gtk.Image.new_from_icon_name("video-display-symbolic", Gtk.IconSize.DIALOG)
-        playback.pack_start(symbol, False, False, 10)
-        self.title = Gtk.Label(label="Checking playback…", wrap=True)
-        self.title.get_style_context().add_class("title")
-        playback.pack_start(self.title, False, False, 0)
-        self.detail = Gtk.Label(wrap=True)
-        self.detail.get_style_context().add_class("dim-label")
-        playback.pack_start(self.detail, False, False, 0)
-        self.services = Gtk.Label(xalign=0, wrap=True)
-        playback.pack_end(self.services, False, False, 0)
-        self.media_link = Gtk.LinkButton(label="Open title", uri="https://trakt.tv")
-        self.media_link.set_no_show_all(True)
-        playback.pack_start(self.media_link, False, False, 0)
-
-        scroller = Gtk.ScrolledWindow()
-        scroller.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
-        self.pages.add_titled(scroller, "settings", "Settings")
-        settings = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=18)
-        scroller.add(settings)
-        self.connection_buttons = {}
-        for service, action in (("Trakt", "trakt"), ("Plex", "plex"), ("Jellyfin", "jellyfin")):
-            row = Gtk.Box(spacing=12)
-            row.pack_start(Gtk.Label(label=service, xalign=0), True, True, 0)
-            button = Gtk.Button(label="Connect")
-            button.connect("clicked", self.connection_clicked, service, action)
-            self.connection_buttons[service] = button
-            row.pack_end(button, False, False, 0)
-            settings.pack_start(row, False, False, 0)
-
-        self.quick_connect = Gtk.Label(xalign=0, wrap=True, selectable=True)
-        settings.pack_start(self.quick_connect, False, False, 0)
-        self.source = Gtk.ComboBoxText()
-        self.source.connect("changed", self.source_changed)
-        settings.pack_start(self.source, False, False, 0)
-        self.sources = None
-
-        settings.pack_start(Gtk.Separator(), False, False, 0)
-        sharing = Gtk.Box(spacing=12)
-        sharing.pack_start(Gtk.Label(label="Share on Discord", xalign=0), True, True, 0)
-        self.sharing = Gtk.Switch(active=True)
-        self.sharing.connect("notify::active", self.sharing_changed)
-        sharing.pack_end(self.sharing, False, False, 0)
-        settings.pack_start(sharing, False, False, 0)
-
-        artwork = Gtk.Button(label="Artwork and Ratings…")
-        artwork.connect("clicked", self.edit_metadata)
-        settings.pack_start(artwork, False, False, 0)
-        quit_button = Gtk.Button(label="Quit ReelSignal")
-        quit_button.connect("clicked", self.quit_engine)
-        settings.pack_end(quit_button, False, False, 0)
-        self.window.show_all()
-        self.source.hide()
+        if self.process is not None:
+            return
+        self.hold()
+        self.build_tray()
+        try:
+            self.process = subprocess.Popen(
+                [DIRECTORY / "reelsignal-engine"], stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE, text=True, bufsize=1,
+            )
+        except OSError as error:
+            self.show_error(str(error))
+            return
+        threading.Thread(target=self.read_events, daemon=True).start()
 
     def build_tray(self):
-        if AyatanaAppIndicator3 is None:
-            return
-        self.indicator = AyatanaAppIndicator3.Indicator.new(
-            APP_ID, "video-display", AyatanaAppIndicator3.IndicatorCategory.APPLICATION_STATUS
-        )
-        menu = Gtk.Menu()
-        for text, action in (("Open ReelSignal", lambda _: self.window.present()),
-                             ("Quit ReelSignal", self.quit_engine)):
-            item = Gtk.MenuItem(label=text)
-            item.connect("activate", action)
-            menu.append(item)
-        menu.show_all()
-        self.indicator.set_menu(menu)
-        self.indicator.set_status(AyatanaAppIndicator3.IndicatorStatus.ACTIVE)
+        self.menu = Gtk.Menu()
 
-    def on_window_close(self, *_):
-        if self.indicator is not None:
-            self.window.hide()
+        def item(menu, label, callback=None, *args):
+            row = Gtk.MenuItem(label=label)
+            menu.append(row)
+            if callback:
+                row.connect("activate", callback, *args)
+            return row
+
+        def submenu(menu, label):
+            row = item(menu, label)
+            child = Gtk.Menu()
+            row.set_submenu(child)
+            return row, child
+
+        self.title = item(self.menu, "Checking playback…", self.open_title)
+        self.detail = item(self.menu, "")
+        self.detail.set_sensitive(False)
+        self.discord = item(self.menu, "Discord · Checking…")
+        self.discord.set_sensitive(False)
+        self.menu.append(Gtk.SeparatorMenuItem())
+        _, settings = submenu(self.menu, "Settings")
+        _, connections = submenu(settings, "Connections")
+        self.connection_buttons = {}
+        for service in ("Trakt", "Plex", "Jellyfin"):
+            self.connection_buttons[service] = item(
+                connections, service, self.connection_clicked, service, service.lower()
+            )
+        self.quick_connect = item(connections, "")
+        self.quick_connect.set_sensitive(False)
+        self.source_row, self.source_menu = submenu(settings, "Playback source")
+        self.sources = None
+        item(settings, "Artwork and ratings…", self.edit_metadata)
+        settings.append(Gtk.SeparatorMenuItem())
+        self.sharing = Gtk.CheckMenuItem(label="Share on Discord")
+        self.sharing.connect("toggled", self.sharing_changed)
+        settings.append(self.sharing)
+        item(self.menu, "Quit ReelSignal", self.quit_engine)
+        self.menu.show_all()
+        for row in (self.detail, self.quick_connect, self.source_row):
+            row.hide()
+
+        if AyatanaAppIndicator3 is not None:
+            self.indicator = AyatanaAppIndicator3.Indicator.new(
+                APP_ID, str(DIRECTORY / "reelsignal.svg"),
+                AyatanaAppIndicator3.IndicatorCategory.APPLICATION_STATUS,
+            )
+            self.indicator.set_menu(self.menu)
+            self.indicator.set_status(AyatanaAppIndicator3.IndicatorStatus.ACTIVE)
         else:
-            self.quit_engine()
-        return True
+            self.indicator = Gtk.StatusIcon.new_from_file(str(DIRECTORY / "reelsignal.svg"))
+            self.indicator.set_tooltip_text("ReelSignal")
+            self.indicator.connect("activate", lambda icon: self.popup(icon, 1, Gtk.get_current_event_time()))
+            self.indicator.connect("popup-menu", self.popup)
+
+    def popup(self, icon, button, timestamp):
+        self.menu.popup(None, None, Gtk.StatusIcon.position_menu, icon, button, timestamp)
+
+    def open_title(self, *_):
+        if self.state.get("link"):
+            self.handle_event({"url": self.state["link"]})
 
     def send(self, action, **values):
         if self.process is None:
@@ -182,7 +155,7 @@ class ReelSignal(Gtk.Application):
             self.update_state(event["state"])
 
     def show_error(self, message):
-        dialog = Gtk.MessageDialog(transient_for=self.window, modal=True,
+        dialog = Gtk.MessageDialog(modal=True,
                                    message_type=Gtk.MessageType.ERROR,
                                    buttons=Gtk.ButtonsType.CLOSE, text=message)
         dialog.connect("response", lambda dialog, _: dialog.destroy())
@@ -190,40 +163,45 @@ class ReelSignal(Gtk.Application):
 
     def update_state(self, state):
         self.state = state
-        self.title.set_text(state.get("title", state["status"]))
+        self.title.set_label(state.get("title", state["status"]))
         detail = state.get("detail", "")
         if "remaining" in state:
             minutes, seconds = divmod(state["remaining"], 60)
             detail += f"  ·  {minutes}:{seconds:02d} left"
-        self.detail.set_text(detail)
-        self.media_link.set_visible("link" in state)
-        if "link" in state:
-            self.media_link.set_uri(state["link"])
-        self.services.set_text(
-            "  ·  ".join(f"{service}  {state[service.lower()]}" for service in ("Discord", "Trakt", "Plex", "Jellyfin"))
-        )
+        self.title.set_sensitive(bool(state.get("link")))
+        self.detail.set_label(detail)
+        self.detail.set_visible(bool(detail))
+        self.discord.set_label("Discord · " + state["discord"])
         sources = state["sources"]
         for service, button in self.connection_buttons.items():
             label = "Disconnect" if service in sources else "Connect"
             if service == "Jellyfin" and state["jellyfinPending"]:
                 label = "Cancel"
-            button.set_label(label)
+            button.set_label(f"{service} · {label}")
 
         code = state.get("code")
-        self.quick_connect.set_text(
+        self.quick_connect.set_label(
             f"Approve code {code} in Jellyfin Quick Connect." if code
             else "Requesting a Quick Connect code…" if state["jellyfinPending"]
             else state.get("jellyfinError", "")
         )
+        self.quick_connect.set_visible(bool(self.quick_connect.get_label()))
         self.switching = True
         if self.sources != sources:
-            self.sources = sources
-            self.source.remove_all()
-            self.source.append("", "Automatic source")
-            for name in sources:
-                self.source.append(name, name)
-        self.source.set_active_id(state["source"])
-        self.source.set_visible(len(sources) > 1)
+            self.sources = list(sources)
+            for row in self.source_menu.get_children():
+                row.destroy()
+            self.source_items = {}
+            group = None
+            for name in ["", *sources]:
+                row = Gtk.RadioMenuItem.new_with_label_from_widget(group, name or "Automatic")
+                group = row
+                row.connect("toggled", self.source_changed, name)
+                self.source_menu.append(row)
+                self.source_items[name] = row
+            self.source_menu.show_all()
+        self.source_items.get(state["source"], self.source_items[""]).set_active(True)
+        self.source_row.set_visible(len(sources) > 1)
         self.sharing.set_active(not state["paused"])
         self.switching = False
 
@@ -243,7 +221,7 @@ class ReelSignal(Gtk.Application):
             self.prompt("Connect Jellyfin", action, (("Server URL", "server", False),))
 
     def prompt(self, title, action, fields):
-        dialog = Gtk.Dialog(title=title, transient_for=self.window, modal=True)
+        dialog = Gtk.Dialog(title=title, modal=True)
         dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Continue", Gtk.ResponseType.OK)
         grid = Gtk.Grid(column_spacing=12, row_spacing=10, margin=18)
         dialog.get_content_area().add(grid)
@@ -268,11 +246,11 @@ class ReelSignal(Gtk.Application):
         self.prompt("Replace artwork and ratings keys", "metadata",
                     (("OMDb API key", "omdb", True), ("TMDB API key", "tmdb", True)))
 
-    def source_changed(self, combo):
-        if not self.switching:
-            self.send("source", source=combo.get_active_id() or "")
+    def source_changed(self, row, source):
+        if row.get_active() and not self.switching:
+            self.send("source", source=source)
 
-    def sharing_changed(self, toggle, _):
+    def sharing_changed(self, toggle):
         if not self.switching:
             self.send("resume" if toggle.get_active() else "pause")
 

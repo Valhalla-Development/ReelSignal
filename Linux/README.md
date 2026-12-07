@@ -12,7 +12,7 @@ sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 xdg-u
 
 Extract the preview archive and run `./install.sh` inside it. Open **ReelSignal** from the application launcher. The installer registers the browser callback used for Trakt sign-in.
 
-Use **Settings** to connect Trakt, Plex, or Jellyfin. Use **Playback** to check the active title and Discord connection. The tray menu needs an AppIndicator-compatible desktop panel. On desktops without one, keep the window open and use the application launcher to bring it back after hiding it.
+Click the ReelSignal icon in your desktop panel to see playback and Discord status. Open **Settings → Connections** in that menu to connect a service. Your desktop needs a system tray or AppIndicator panel extension.
 
 The preview accepts your own TMDB and OMDb keys under **Artwork and Ratings**. It uses the same Discord activity and service handling as the Mac app. Linux updates are installed manually for this preview.
 
@@ -24,4 +24,4 @@ Build with Swift 6.1 or later on Linux.
 swift build -c release --static-swift-stdlib
 ```
 
-Copy `.build/release/reelsignal-engine`, `Linux/reelsignal.py`, and `Linux/install.sh` to the same directory before running the installer.
+Copy `.build/release/reelsignal-engine`, `Linux/reelsignal.py`, `Linux/reelsignal.svg`, and `Linux/install.sh` to the same directory before running the installer.
