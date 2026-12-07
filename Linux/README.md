@@ -1,6 +1,6 @@
 # ReelSignal for Linux
 
-This preview targets Debian 12 or newer on ARM64. Run Discord Desktop in the same Linux session as ReelSignal.
+This preview targets Debian 12 or newer on ARM64 and x86-64. Run Discord Desktop in the same Linux session as ReelSignal.
 
 ## Install
 
@@ -24,4 +24,10 @@ Build with Swift 6.1 or later on Linux.
 swift build -c release --static-swift-stdlib
 ```
 
-Copy `.build/release/reelsignal-engine`, `Linux/reelsignal.py`, `Linux/reelsignal.svg`, and `Linux/install.sh` and the three service SVGs from the macOS asset catalog to the same directory before running the installer.
+On Linux, package the native build with:
+
+```sh
+bash scripts/linux/package.sh v0.1.2 .build/release/reelsignal-engine
+```
+
+Use the version you're building in place of `v0.1.2`. The archive is written to `dist/`.

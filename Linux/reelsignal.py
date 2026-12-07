@@ -22,9 +22,10 @@ except (ImportError, ValueError):
     AyatanaAppIndicator3 = None
 
 APP_ID = "org.valhalladev.ReelSignal"
-VERSION = (0, 1, 2)
 RELEASES = "https://api.github.com/repos/Valhalla-Development/ReelSignal/releases"
 DIRECTORY = Path(__file__).resolve().parent
+VERSION_FILE = DIRECTORY / "version"
+VERSION = tuple(map(int, VERSION_FILE.read_text().strip().split("."))) if VERSION_FILE.is_file() else (0, 1, 2)
 
 
 class ReelSignal(Gtk.Application):

@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+version="${1#v}"
+engine="$2"
+[[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+case "$(uname -m)" in
+    aarch64) arch=arm64; machine=AArch64 ;;
+    x86_64) arch=x64; machine=X86-64 ;;
+    *) exit 1 ;;
+esac
+readelf -h "$engine" | grep -qi "Machine:.*$machine"
+staging="$(mktemp -d)"
+trap 'rm -rf -- "$staging"' EXIT
+name="ReelSignal-linux-$arch"
+app="$staging/$name"
+mkdir -p "$app" dist
+install -m 755 "$engine" "$app/reelsignal-engine"
+install -m 755 Linux/{install.sh,reelsignal.py} "$app/"
+install -m 644 LICENSE Linux/{README.md,reelsignal.svg} ReelSignal/Assets.xcassets/*Mark.imageset/*.svg "$app/"
+printf '%s\n' "$version" > "$app/version"
+mkdir "$staging/config"
+result="$(printf '%s\n' '{"action":"source","values":{}}' '{"action":"quit","values":{}}' | XDG_CONFIG_HOME="$staging/config" "$app/reelsignal-engine")"
+grep -q '"state":' <<< "$result"
+if grep -q '"error":' <<< "$result"; then
+    printf '%s\n' "$result" >&2
+    exit 1
+fi
+tar -czf "dist/ReelSignal-$version-linux-$arch.tar.gz" -C "$staging" "$name"
