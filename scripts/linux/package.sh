@@ -19,6 +19,17 @@ install -m 755 "$engine" "$app/reelsignal-engine"
 install -m 755 Linux/{install.sh,reelsignal.py} "$app/"
 install -m 644 LICENSE Linux/{README.md,reelsignal.svg} ReelSignal/Assets.xcassets/*Mark.imageset/*.svg "$app/"
 printf '%s\n' "$version" > "$app/version"
+if [[ "${MODE:-test}" == publish && -z "${TMDB_KEY:-}" ]]; then
+    echo "Configure the bundled TMDB credential before publishing." >&2
+    exit 1
+fi
+if [[ -n "${TMDB_KEY:-}" ]]; then
+    if [[ ! "$TMDB_KEY" =~ ^[A-Za-z0-9._-]+$ ]]; then
+        echo "The TMDB credential has an unsupported format." >&2
+        exit 1
+    fi
+    (umask 077; printf '%s\n' "$TMDB_KEY" > "$app/tmdb-read-token")
+fi
 mkdir "$staging/config"
 result="$(printf '%s\n' '{"action":"source","values":{}}' '{"action":"quit","values":{}}' | XDG_CONFIG_HOME="$staging/config" "$app/reelsignal-engine")"
 grep -q '"state":' <<< "$result"

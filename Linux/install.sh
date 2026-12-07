@@ -20,6 +20,9 @@ install -m 644 "$source_dir/"*.svg "$app_dir/"
 if [ -f "$source_dir/version" ]; then
     install -m 644 "$source_dir/version" "$app_dir/"
 fi
+if [ -f "$source_dir/tmdb-read-token" ]; then
+    install -m 600 "$source_dir/tmdb-read-token" "$app_dir/"
+fi
 /usr/bin/python3 - "$app_dir" "$desktop_dir" <<'PY'
 from pathlib import Path
 import sys

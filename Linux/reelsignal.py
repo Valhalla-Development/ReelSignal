@@ -52,9 +52,13 @@ class ReelSignal(Gtk.Application):
         self.hold()
         self.build_tray()
         try:
+            environment = os.environ.copy()
+            credential = DIRECTORY / "tmdb-read-token"
+            if not environment.get("REELSIGNAL_TMDB_KEY") and credential.is_file():
+                environment["REELSIGNAL_TMDB_KEY"] = credential.read_text().strip()
             self.process = subprocess.Popen(
                 [DIRECTORY / "reelsignal-engine"], stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE, text=True, bufsize=1,
+                stdout=subprocess.PIPE, text=True, bufsize=1, env=environment,
             )
         except OSError as error:
             self.show_error(str(error))
