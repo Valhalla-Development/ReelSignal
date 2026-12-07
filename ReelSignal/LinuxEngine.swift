@@ -62,7 +62,9 @@ struct LinuxEngine {
                                                                 username: values["username"] ?? "")
                     try await presence.connectPlex(credentials)
                 case "disconnectPlex": try presence.disconnectPlex()
-                case "jellyfin": presence.connectJellyfin(server: values["server"] ?? "")
+                case "jellyfin":
+                    presence.connectJellyfin(server: values["server"] ?? "", username: values["username"],
+                                             password: values["password"] ?? "")
                 case "cancelJellyfin": presence.cancelJellyfinSignIn()
                 case "disconnectJellyfin": presence.disconnectJellyfin()
                 case "pause": presence.pause()

@@ -32,6 +32,12 @@ final class JellyfinProtocol: URLProtocol, @unchecked Sendable {
         case "/jellyfin/Users/AuthenticateWithQuickConnect":
             precondition(request.httpMethod == "POST")
             payload = #"{"AccessToken":"fixture-token","User":{"Id":"viewer"}}"#
+        case "/jellyfin/Users/AuthenticateByName":
+            precondition(request.httpMethod == "POST")
+            precondition(!authorization.contains("Token="))
+            precondition(request.value(forHTTPHeaderField: "Content-Type") == "application/json")
+            status = url.host == "denied.example" ? 401 : 200
+            payload = #"{"AccessToken":"fixture-token","User":{"Id":"viewer"}}"#
         case "/jellyfin/Sessions":
             precondition(authorization.contains("Token=\"fixture-token\""))
             payload = """
@@ -86,9 +92,18 @@ struct JellyfinCheck {
         precondition(abs(playback.endsAt.timeIntervalSince(playback.startedAt) - 60) < 0.01)
         precondition(abs(playback.endsAt.timeIntervalSinceNow - 50) < 2)
 
+        let passwordCredentials = try await client.authenticate(username: "viewer", password: "fixture-password")
+        precondition(passwordCredentials.accessToken == credentials.accessToken)
+        precondition(passwordCredentials.userID == credentials.userID)
+        do {
+            let denied = try JellyfinClient(server: "denied.example/jellyfin", deviceID: "fixture-device", session: session)
+            _ = try await denied.authenticate(username: "viewer", password: "wrong")
+            fatalError("Rejected Jellyfin password was accepted")
+        } catch JellyfinClient.Failure.unauthorized {}
+
         let legacy = try JellyfinClient(server: "https://legacy.example/jellyfin", deviceID: "fixture-device", session: session)
         let legacyChallenge = try await legacy.initiate()
         precondition(legacyChallenge.Code == challenge.Code)
-        print("Jellyfin fixtures passed: Quick Connect, expiration, session filtering, metadata and progress")
+        print("Jellyfin fixtures passed: password sign-in, Quick Connect, expiration, session filtering, metadata and progress")
     }
 }

@@ -15,6 +15,9 @@ struct ReelSignalSettings: View {
     @State private var showingMetadata = false
     @State private var editingJellyfin = false
     @State private var jellyfinServer = ""
+    @State private var jellyfinUsesPassword = false
+    @State private var jellyfinUsername = ""
+    @State private var jellyfinPassword = ""
     @State private var editingPlex = false
     @State private var connectingPlex = false
     @State private var plexServer = ""
@@ -305,6 +308,7 @@ struct ReelSignalSettings: View {
                     Button("Cancel") {
                         presence.cancelJellyfinSignIn()
                         editingJellyfin = false
+                        jellyfinPassword = ""
                     }
                 } else {
                     Button("Connect") { editingJellyfin = true }
@@ -322,13 +326,27 @@ struct ReelSignalSettings: View {
                         .foregroundStyle(.secondary)
                 }
             } else if presence.connectingJellyfin {
-                Text("Requesting a Quick Connect code…").font(.caption)
+                Text("Connecting…").font(.caption)
             } else if editingJellyfin && !presence.hasJellyfinSession {
-                LabeledContent("Server URL") {
-                    TextField("http://jellyfin.local:8096", text: $jellyfinServer)
+                LabeledContent("Server") {
+                    TextField("jellyfin.example.com", text: $jellyfinServer)
                 }
-                Button("Get Quick Connect Code") { presence.connectJellyfin(server: jellyfinServer) }
-                    .disabled(jellyfinServer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                Picker("Sign-in method", selection: $jellyfinUsesPassword) {
+                    Text("Quick Connect").tag(false)
+                    Text("Username and password").tag(true)
+                }
+                if jellyfinUsesPassword {
+                    TextField("Username", text: $jellyfinUsername)
+                    SecureField("Password", text: $jellyfinPassword)
+                }
+                Button(jellyfinUsesPassword ? "Sign In" : "Get Quick Connect Code") {
+                    let username = jellyfinUsername.trimmingCharacters(in: .whitespacesAndNewlines)
+                    presence.connectJellyfin(server: jellyfinServer, username: jellyfinUsesPassword ? username : nil,
+                                             password: jellyfinUsesPassword ? jellyfinPassword : "")
+                    jellyfinPassword = ""
+                }
+                .disabled(jellyfinServer.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ||
+                          (jellyfinUsesPassword && jellyfinUsername.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
             if let error = presence.jellyfinError {
                 Text(error).font(.caption).foregroundStyle(.red)

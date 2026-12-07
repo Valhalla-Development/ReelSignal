@@ -125,7 +125,7 @@ final class PresenceModel {
         restart()
     }
 
-    func connectJellyfin(server: String) {
+    func connectJellyfin(server: String, username: String? = nil, password: String = "") {
         guard !connectingJellyfin else { return }
         connectingJellyfin = true
         jellyfinError = nil
@@ -139,27 +139,37 @@ final class PresenceModel {
             }
             do {
                 let client = try JellyfinClient(server: server)
-                let challenge = try await client.initiate()
-                try Task.checkCancellation()
-                jellyfinCode = challenge.Code
-                let clock = ContinuousClock()
-                let deadline = clock.now + .seconds(120)
-                while clock.now < deadline {
-                    try await Task.sleep(for: .seconds(3))
-                    guard try await client.check(challenge) else { continue }
-                    let credentials = try await client.authenticate(challenge)
-                    _ = try await JellyfinClient(credentials: credentials).watching()
-                    try Task.checkCancellation()
-                    try CredentialStore.standard.save(credentials, account: JellyfinClient.Credentials.account)
-                    hasJellyfinSession = true
-                    restart()
-                    return
+                let credentials: JellyfinClient.Credentials
+                if let username {
+                    credentials = try await client.authenticate(username: username, password: password)
+                } else {
+                    credentials = try await approveJellyfinQuickConnect(client)
                 }
-                throw JellyfinClient.Failure.expired
+                try Task.checkCancellation()
+                _ = try await JellyfinClient(credentials: credentials).watching()
+                try Task.checkCancellation()
+                try CredentialStore.standard.save(credentials, account: JellyfinClient.Credentials.account)
+                hasJellyfinSession = true
+                restart()
             } catch {
                 if !Task.isCancelled { jellyfinError = error.localizedDescription }
             }
         }
+    }
+
+    private func approveJellyfinQuickConnect(_ client: JellyfinClient) async throws -> JellyfinClient.Credentials {
+        let challenge = try await client.initiate()
+        try Task.checkCancellation()
+        jellyfinCode = challenge.Code
+        let clock = ContinuousClock()
+        let deadline = clock.now + .seconds(120)
+        while clock.now < deadline {
+            try await Task.sleep(for: .seconds(3))
+            if try await client.check(challenge) {
+                return try await client.authenticate(challenge)
+            }
+        }
+        throw JellyfinClient.Failure.expired
     }
 
     func cancelJellyfinSignIn() {

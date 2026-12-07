@@ -119,8 +119,15 @@ actor JellyfinClient {
     }
 
     func authenticate(_ challenge: QuickConnect) async throws -> Credentials {
-        let login = try await fetch(Login.self, path: "Users/AuthenticateWithQuickConnect",
-                                    post: ["Secret": challenge.Secret])
+        try await authenticate(path: "Users/AuthenticateWithQuickConnect", body: ["Secret": challenge.Secret])
+    }
+
+    func authenticate(username: String, password: String) async throws -> Credentials {
+        try await authenticate(path: "Users/AuthenticateByName", body: ["Username": username, "Pw": password])
+    }
+
+    private func authenticate(path: String, body: [String: String]) async throws -> Credentials {
+        let login = try await fetch(Login.self, path: path, post: body)
         guard !login.AccessToken.isEmpty, !login.User.Id.isEmpty else { throw Failure.response }
         return Credentials(server: server, deviceID: deviceID, accessToken: login.AccessToken, userID: login.User.Id)
     }

@@ -414,7 +414,11 @@ class ReelSignal(Gtk.Application):
             for name, button in self.connection_buttons.items():
                 pending = name == "Jellyfin" and state.get("jellyfinPending")
                 button.set_label("Disconnect" if name in sources else "Cancel" if pending else "Connect")
-            message = state.get("code") or state.get("jellyfinError") or ""
+            code = state.get("code")
+            message = f"Quick Connect code: {code}" if code else state.get("jellyfinError")
+            if not message and state.get("jellyfinPending"):
+                message = "Connecting…"
+            message = message or ""
             self.quick_connect.set_text(message)
             self.quick_connect.set_visible(bool(message))
             return
@@ -486,12 +490,19 @@ class ReelSignal(Gtk.Application):
                 ("Plex token", "token", True),
             ))
         else:
-            self.prompt("Connect Jellyfin", action, (("Server URL", "server", False),))
+            self.prompt("Connect Jellyfin", action, (
+                ("Server", "server", False), ("Username", "username", False), ("Password", "password", True),
+            ))
 
     def prompt(self, title, action, fields):
         self.close_panel()
         dialog = Gtk.Dialog(title=title, modal=True)
-        dialog.add_buttons("Cancel", Gtk.ResponseType.CANCEL, "Continue", Gtk.ResponseType.OK)
+        dialog.add_button("Cancel", Gtk.ResponseType.CANCEL)
+        if action == "jellyfin":
+            dialog.add_button("Quick Connect", Gtk.ResponseType.APPLY)
+            dialog.add_button("Sign In", Gtk.ResponseType.OK)
+        else:
+            dialog.add_button("Continue", Gtk.ResponseType.OK)
         grid = Gtk.Grid(column_spacing=12, row_spacing=10, margin=18)
         dialog.get_content_area().add(grid)
         entries = {}
@@ -508,9 +519,27 @@ class ReelSignal(Gtk.Application):
             grid.attach(entry, 1, row, 1, 1)
             entries[name] = entry
 
+        if action == "jellyfin":
+            entries["server"].set_placeholder_text("jellyfin.example.com")
+
+            def check_jellyfin_fields(*_):
+                has_server = bool(entries["server"].get_text().strip())
+                has_username = bool(entries["username"].get_text().strip())
+                dialog.set_response_sensitive(Gtk.ResponseType.APPLY, has_server)
+                dialog.set_response_sensitive(Gtk.ResponseType.OK, has_server and has_username)
+
+            entries["server"].connect("changed", check_jellyfin_fields)
+            entries["username"].connect("changed", check_jellyfin_fields)
+            check_jellyfin_fields()
+
         def submit(dialog, response):
-            if response == Gtk.ResponseType.OK:
-                self.send(action, **{name: entry.get_text() for name, entry in entries.items()})
+            if response == Gtk.ResponseType.APPLY and action == "jellyfin":
+                self.send(action, server=entries["server"].get_text())
+            elif response == Gtk.ResponseType.OK:
+                values = {name: entry.get_text() for name, entry in entries.items()}
+                if action == "jellyfin":
+                    values["username"] = values["username"].strip()
+                self.send(action, **values)
             dialog.destroy()
 
         dialog.connect("response", submit)
