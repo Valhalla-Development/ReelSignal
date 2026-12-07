@@ -85,7 +85,13 @@ struct JellyfinCheck {
         precondition(approved)
         let credentials = try await client.authenticate(challenge)
         precondition(credentials.server.absoluteString == "https://jellyfin.example:9443/jellyfin")
-        let playback = try await JellyfinClient(credentials: credentials, session: session).watching()!
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let account = JellyfinClient.Credentials.account
+        try CredentialStore(directory: directory).save(credentials, account: account)
+        let restored = try CredentialStore(directory: directory).load(JellyfinClient.Credentials.self, account: account)!
+        precondition(restored.server == credentials.server && restored.deviceID == credentials.deviceID)
+        let playback = try await JellyfinClient(credentials: restored, session: session).watching()!
         precondition(playback.title == "Fixture Show")
         precondition(playback.content == .episode(season: 1, number: 2, title: "Pilot"))
         precondition(playback.tmdbID == 10 && playback.link.fragment == "/details?id=ab12")
@@ -104,6 +110,6 @@ struct JellyfinCheck {
         let legacy = try JellyfinClient(server: "https://legacy.example/jellyfin", deviceID: "fixture-device", session: session)
         let legacyChallenge = try await legacy.initiate()
         precondition(legacyChallenge.Code == challenge.Code)
-        print("Jellyfin fixtures passed: password sign-in, Quick Connect, expiration, session filtering, metadata and progress")
+        print("Jellyfin fixtures passed: password sign-in, Quick Connect, expiration, saved session restoration, playback filtering, metadata and progress")
     }
 }

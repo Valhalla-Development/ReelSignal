@@ -146,8 +146,6 @@ final class PresenceModel {
                     credentials = try await approveJellyfinQuickConnect(client)
                 }
                 try Task.checkCancellation()
-                _ = try await JellyfinClient(credentials: credentials).watching()
-                try Task.checkCancellation()
                 try CredentialStore.standard.save(credentials, account: JellyfinClient.Credentials.account)
                 hasJellyfinSession = true
                 restart()
@@ -266,6 +264,7 @@ final class PresenceModel {
             hasJellyfinSession = false
             jellyfinStatus = .offline
             jellyfinIssue = error.localizedDescription
+            jellyfinError = jellyfinIssue
         }
 
         let trakt = TraktClient(clientID: clientID)
@@ -305,10 +304,12 @@ final class PresenceModel {
                     try Task.checkCancellation()
                     jellyfinStatus = .connected
                     jellyfinIssue = nil
+                    jellyfinError = nil
                 } catch {
                     guard !Task.isCancelled else { return }
                     jellyfinStatus = .offline
                     jellyfinIssue = error.localizedDescription
+                    jellyfinError = jellyfinIssue
                 }
             }
             if var current = token, Date.now >= nextTraktPoll {

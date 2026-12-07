@@ -12,7 +12,7 @@ swiftc -swift-version 6 ReelSignal/DiscordActivity.swift ReelSignal/DiscordRPC.s
 python3 Tests/DiscordFixture.py "$scratch/discord"
 swiftc -swift-version 6 "${common[@]}" ReelSignal/PlexClient.swift Tests/PlexCheck.swift -o "$scratch/plex"
 "$scratch/plex"
-swiftc -swift-version 6 "${common[@]}" ReelSignal/JellyfinClient.swift Tests/JellyfinCheck.swift -o "$scratch/jellyfin"
+swiftc -swift-version 6 "${common[@]}" ReelSignal/JellyfinClient.swift ReelSignal/CredentialStore.swift Tests/JellyfinCheck.swift -o "$scratch/jellyfin"
 "$scratch/jellyfin"
 swiftc -swift-version 6 ReelSignal/AppUpdates.swift Tests/UpdateCheck.swift -o "$scratch/updates"
 "$scratch/updates"
