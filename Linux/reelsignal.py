@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 import json
 import subprocess
+import sys
 import threading
 from pathlib import Path
 
@@ -256,4 +257,4 @@ class ReelSignal(Gtk.Application):
 
 
 if __name__ == "__main__":
-    ReelSignal().run()
+    sys.exit(ReelSignal().run(sys.argv))
