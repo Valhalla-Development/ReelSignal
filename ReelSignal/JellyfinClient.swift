@@ -22,7 +22,7 @@ actor JellyfinClient {
 
         var errorDescription: String? {
             switch self {
-            case .invalidServer: "Enter an HTTP or HTTPS Jellyfin server URL."
+            case .invalidServer: "Enter a Jellyfin hostname or an HTTP or HTTPS server URL."
             case .expired: "The Quick Connect code expired. Request a new one."
             case .unauthorized: "Jellyfin did not authorize this request."
             case .quickConnectUnavailable: "Quick Connect is unavailable. Check that it’s enabled on the server."
@@ -80,7 +80,9 @@ actor JellyfinClient {
     private var providerIDs: [String: [String: String]] = [:]
 
     init(server value: String, deviceID: String = UUID().uuidString, session: URLSession = .shared) throws {
-        guard let url = URL(string: value.trimmingCharacters(in: .whitespacesAndNewlines)),
+        let address = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        let serverAddress = address.contains("://") ? address : "https://" + address
+        guard let url = URL(string: serverAddress),
               let host = url.host, !host.isEmpty, ["http", "https"].contains(url.scheme?.lowercased() ?? ""),
               url.user == nil, url.password == nil, url.query == nil, url.fragment == nil else {
             throw Failure.invalidServer

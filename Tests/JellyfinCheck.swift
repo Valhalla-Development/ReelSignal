@@ -66,7 +66,7 @@ struct JellyfinCheck {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.protocolClasses = [JellyfinProtocol.self]
         let session = URLSession(configuration: configuration)
-        let client = try JellyfinClient(server: "https://jellyfin.example/jellyfin", deviceID: "fixture-device", session: session)
+        let client = try JellyfinClient(server: " jellyfin.example:9443/jellyfin ", deviceID: "fixture-device", session: session)
         let challenge = try await client.initiate()
         precondition(challenge.Code == "123456")
         let pending = try await client.check(.init(Code: "111111", Secret: "pending"))
@@ -78,6 +78,7 @@ struct JellyfinCheck {
         let approved = try await client.check(challenge)
         precondition(approved)
         let credentials = try await client.authenticate(challenge)
+        precondition(credentials.server.absoluteString == "https://jellyfin.example:9443/jellyfin")
         let playback = try await JellyfinClient(credentials: credentials, session: session).watching()!
         precondition(playback.title == "Fixture Show")
         precondition(playback.content == .episode(season: 1, number: 2, title: "Pilot"))
