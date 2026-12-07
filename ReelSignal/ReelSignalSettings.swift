@@ -86,18 +86,6 @@ struct ReelSignalSettings: View {
 
             Divider()
 
-            Toggle("Share on Discord", isOn: Binding(
-                get: { !presence.isPaused },
-                set: { share in
-                    if share { presence.resume() } else { presence.pause() }
-                }
-            ))
-            .toggleStyle(.switch)
-            .controlSize(.small)
-            .disabled(!presence.hasPlaybackSource)
-
-            Divider()
-
             DisclosureGroup(isExpanded: $editingDiscord) {
                 VStack(spacing: 6) {
                     LabeledContent("Movies") {
@@ -111,6 +99,18 @@ struct ReelSignalSettings: View {
             } label: {
                 Label("Discord Application IDs", systemImage: "slider.horizontal.3")
             }
+
+            Divider()
+
+            Toggle("Share on Discord", isOn: Binding(
+                get: { !presence.isPaused },
+                set: { share in
+                    if share { presence.resume() } else { presence.pause() }
+                }
+            ))
+            .toggleStyle(.switch)
+            .controlSize(.small)
+            .disabled(!presence.hasPlaybackSource)
 
             Divider()
 
