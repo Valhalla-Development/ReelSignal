@@ -1,10 +1,10 @@
-name: macOS Release
+name: ReelSignal Release
 
 'on':
   workflow_dispatch:
     inputs:
       mode:
-        description: Verify the release DMG or publish an existing version tag.
+        description: Verify the release packages or publish an existing version tag.
         type: choice
         options: [test, publish]
         default: test
@@ -19,7 +19,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: macos-release-${{ inputs.mode }}-${{ inputs.tag || github.ref }}
+  group: reelsignal-release-${{ inputs.mode }}-${{ inputs.tag || github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -82,10 +82,42 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  linux:
+    name: Package Linux (${{ matrix.arch }})
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    runs-on: ${{ matrix.runner }}
+    container: swift:6.1-bookworm
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Build and verify Linux package
+        env:
+          VERSION: ${{ inputs.tag }}
+        run: |
+          if [ -z "$VERSION" ]; then
+            VERSION="$(sed -n 's/.*MARKETING_VERSION = \([0-9.]*\);/\1/p' ReelSignal.xcodeproj/project.pbxproj | head -n 1)"
+          fi
+          swift build -c release --static-swift-stdlib
+          bash scripts/linux/package.sh "$VERSION" .build/release/reelsignal-engine
+      - uses: actions/upload-artifact@v7
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
   publish:
     name: Publish to GitHub Releases
     if: inputs.mode == 'publish'
-    needs: package
+    needs: [package, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -97,9 +129,14 @@ jobs:
         with:
           name: ${{ needs.package.outputs.artifact }}
           path: dist
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: linux-*
+          merge-multiple: true
+          path: dist
       - name: Publish the tagged release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
           NOTES_PATH: ${{ inputs.notes_path }}
-        run: gh release create "$RELEASE_TAG" dist/*.dmg dist/appcast.xml --verify-tag --title "$RELEASE_TAG" --notes-file "$NOTES_PATH"
+        run: gh release create "$RELEASE_TAG" dist/*.dmg dist/appcast.xml dist/*.tar.gz --verify-tag --title "$RELEASE_TAG" --notes-file "$NOTES_PATH"
