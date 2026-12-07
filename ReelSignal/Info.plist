@@ -6,6 +6,10 @@
 	<string>$(REELSIGNAL_APPCAST_URL)</string>
 	<key>SUPublicEDKey</key>
 	<string>$(REELSIGNAL_UPDATE_PUBLIC_KEY)</string>
+	<key>SURequireSignedFeed</key>
+	<true/>
+	<key>SUVerifyUpdateBeforeExtraction</key>
+	<true/>
 	<key>SUEnableAutomaticChecks</key>
 	<false/>
 	<key>NSAppTransportSecurity</key>

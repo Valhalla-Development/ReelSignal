@@ -67,7 +67,8 @@ jobs:
           MODE: ${{ inputs.mode }}
           RELEASE_TAG: ${{ inputs.tag }}
           TMDB_KEY: ${{ secrets.REELSIGNAL_TMDB_KEY }}
-          SPARKLE_APPCAST_URL: ${{ vars.REELSIGNAL_APPCAST_URL }}
+          SPARKLE_APPCAST_URL: ${{ vars.REELSIGNAL_UPDATE_PUBLIC_KEY != '' && format('https://github.com/{0}/releases/latest/download/appcast.xml', github.repository) || '' }}
+          SPARKLE_PRIVATE_KEY: ${{ secrets.REELSIGNAL_UPDATE_PRIVATE_KEY }}
           SPARKLE_PUBLIC_KEY: ${{ vars.REELSIGNAL_UPDATE_PUBLIC_KEY }}
         run: |
           scripts/macos/build-release.sh
@@ -75,7 +76,9 @@ jobs:
       - uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.package.outputs.artifact }}
-          path: dist/*.dmg
+          path: |
+            dist/*.dmg
+            dist/appcast.xml
           if-no-files-found: error
           retention-days: 14
 
@@ -99,4 +102,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ inputs.tag }}
           NOTES_PATH: ${{ inputs.notes_path }}
-        run: gh release create "$RELEASE_TAG" dist/*.dmg --verify-tag --title "$RELEASE_TAG" --notes-file "$NOTES_PATH"
+        run: gh release create "$RELEASE_TAG" dist/*.dmg dist/appcast.xml --verify-tag --title "$RELEASE_TAG" --notes-file "$NOTES_PATH"
