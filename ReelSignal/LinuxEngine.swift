@@ -68,6 +68,23 @@ struct LinuxEngine {
                 case "pause": presence.pause()
                 case "resume": presence.resume()
                 case "source": presence.selectSource(values["source"].flatMap(PlaybackSource.init(rawValue:)))
+                case "discordIDs":
+                    let ids = [("movie", "MovieDiscordApplicationID"), ("series", "SeriesDiscordApplicationID")]
+                    for (field, _) in ids {
+                        let id = values[field] ?? ""
+                        guard id.isEmpty || (UInt64(id) != nil && id.allSatisfy(\.isNumber)) else {
+                            throw EngineError.invalidCommand
+                        }
+                    }
+                    for (field, key) in ids {
+                        if let value = values[field], !value.isEmpty {
+                            UserDefaults.standard.set(value, forKey: key)
+                        } else {
+                            UserDefaults.standard.removeObject(forKey: key)
+                        }
+                    }
+                    UserDefaults.standard.synchronize()
+                    presence.restart()
                 case "metadata":
                     let credentials = MediaMetadataClient.Credentials(
                         omdbKey: values["omdb"]?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
@@ -104,6 +121,8 @@ struct LinuxEngine {
 
     private static func report(_ presence: PresenceModel) {
         var state: [String: Any] = [
+            "movieID": UserDefaults.standard.string(forKey: "MovieDiscordApplicationID") ?? DiscordApplication.movieID,
+            "seriesID": UserDefaults.standard.string(forKey: "SeriesDiscordApplicationID") ?? DiscordApplication.seriesID,
             "status": presence.status, "discord": presence.discordStatus.rawValue,
             "trakt": presence.traktStatus.rawValue, "plex": presence.plexStatus.rawValue,
             "jellyfin": presence.jellyfinStatus.rawValue, "paused": presence.isPaused,
@@ -113,6 +132,10 @@ struct LinuxEngine {
         if let error = presence.jellyfinError { state["jellyfinError"] = error }
         if let code = presence.jellyfinCode { state["code"] = code }
         if let item = presence.nowPlaying {
+            state["duration"] = max(1, Int(item.endsAt.timeIntervalSince(item.startedAt)))
+            if let poster = presence.metadata?.assets?.large_image, poster.hasPrefix("https://") {
+                state["poster"] = poster
+            }
             state["title"] = item.title
             state["link"] = item.link.absoluteString
             state["remaining"] = max(0, Int(item.endsAt.timeIntervalSinceNow))
