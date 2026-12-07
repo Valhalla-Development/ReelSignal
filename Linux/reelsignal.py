@@ -7,6 +7,7 @@ import urllib.request
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 
 import gi
@@ -87,6 +88,7 @@ class ReelSignal(Gtk.Application):
         self.panel.add(self.page)
         self.poster_url = None
         self.poster_pixbuf = None
+        self.poster_retry_after = None
         self.settings = False
         self.autostart = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart" / (APP_ID + ".desktop")
         if Gdk.Display.get_default().__class__.__name__.startswith("X11") or AyatanaAppIndicator3 is None:
@@ -437,8 +439,14 @@ class ReelSignal(Gtk.Application):
         if url != self.poster_url:
             self.poster_url = url
             self.poster_pixbuf = None
-            if url:
-                threading.Thread(target=self.fetch_poster, args=(url,), daemon=True).start()
+            self.poster_retry_after = 0
+        if url and self.poster_retry_after is not None and time.monotonic() >= self.poster_retry_after:
+            self.poster_retry_after = None
+            threading.Thread(target=self.fetch_poster, args=(url,), daemon=True).start()
+        issue = state.get("artworkIssue")
+        if url and self.poster_pixbuf is None and self.poster_retry_after:
+            issue = "Could not load the poster. ReelSignal will retry."
+        self.poster.set_tooltip_text(issue)
         if self.poster_pixbuf:
             self.poster.set_from_pixbuf(self.poster_pixbuf)
         else:
@@ -453,13 +461,15 @@ class ReelSignal(Gtk.Application):
                 loader.close()
                 pixbuf = loader.get_pixbuf()
         except (OSError, GLib.Error, ValueError):
-            return
+            pixbuf = None
 
         def loaded():
             if self.poster_url == url:
                 self.poster_pixbuf = pixbuf
+                if pixbuf is None:
+                    self.poster_retry_after = time.monotonic() + 15
                 if self.panel.get_visible() and not self.settings:
-                    self.poster.set_from_pixbuf(pixbuf)
+                    self.paint()
         GLib.idle_add(loaded)
 
     def connection_clicked(self, _, service, action):

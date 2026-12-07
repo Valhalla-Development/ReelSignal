@@ -129,6 +129,7 @@ struct LinuxEngine {
             "sources": presence.connectedSources.map(\.rawValue), "source": presence.selectedSource?.rawValue ?? "",
             "jellyfinPending": presence.connectingJellyfin
         ]
+        if let issue = presence.artworkIssue { state["artworkIssue"] = issue }
         if let error = presence.jellyfinError { state["jellyfinError"] = error }
         if let code = presence.jellyfinCode { state["code"] = code }
         if let item = presence.nowPlaying {
