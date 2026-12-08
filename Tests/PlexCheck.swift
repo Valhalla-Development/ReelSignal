@@ -18,6 +18,8 @@ final class PlexProtocol: URLProtocol, @unchecked Sendable {
         case ("/status/sessions", "fixture"):
             payload = """
             {"MediaContainer":{"Metadata":[
+              {"type":"movie","title":"Unclaimed session","duration":60000,"viewOffset":10000,
+               "User":{},"Player":{"state":"playing"}},
               {"type":"movie","title":"Other user","duration":60000,"viewOffset":10000,
                "User":{"title":"other"},"Player":{"state":"playing"}},
               {"type":"movie","title":"Paused","duration":60000,"viewOffset":10000,

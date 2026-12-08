@@ -45,7 +45,7 @@ actor PlexClient {
     }
 
     private struct Item: Decodable {
-        struct User: Decodable { let title: String }
+        struct User: Decodable { let title: String? }
         struct Player: Decodable { let state: String }
         struct Guid: Decodable { let id: String }
 
@@ -85,7 +85,7 @@ actor PlexClient {
         let response = try await fetch("status/sessions")
         for item in response.MediaContainer.Metadata ?? [] {
             guard item.Player?.state == "playing",
-                  item.User?.title.caseInsensitiveCompare(credentials.username) == .orderedSame,
+                  item.User?.title?.caseInsensitiveCompare(credentials.username) == .orderedSame,
                   let duration = item.duration, duration > 0, let offset = item.viewOffset,
                   offset >= 0, offset < duration, let itemTitle = item.title else { continue }
             let content: Playback.Content
