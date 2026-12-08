@@ -10,7 +10,7 @@ Install the GTK dependencies on Debian or Ubuntu.
 sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 librsvg2-common xdg-utils libcurl4 ca-certificates
 ```
 
-For an anchored dropdown on Wayland desktops that support layer shell, also install `gir1.2-gtklayershell-0.1`. Without it, ReelSignal uses a regular window on Wayland.
+Release builds include the library needed for an anchored dropdown on Wayland desktops that support layer shell.
 
 Extract the preview archive and run `./install.sh` inside it. Open **ReelSignal** from the application launcher. The installer registers the browser callback used for Trakt sign-in.
 

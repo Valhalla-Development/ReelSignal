@@ -17,7 +17,7 @@ app="$staging/$name"
 mkdir -p "$app" dist
 install -m 755 "$engine" "$app/reelsignal-engine"
 install -m 755 Linux/{install.sh,reelsignal.py} "$app/"
-install -m 644 LICENSE Linux/{README.md,reelsignal.svg} ReelSignal/Assets.xcassets/*Mark.imageset/*.svg "$app/"
+python3 scripts/linux/bundle-layer-shell.py "$app/reelsignal.py"install -m 644 LICENSE Linux/{README.md,reelsignal.svg} ReelSignal/Assets.xcassets/*Mark.imageset/*.svg "$app/"
 printf '%s\n' "$version" > "$app/version"
 if [[ "${MODE:-test}" == publish && -z "${TMDB_KEY:-}" ]]; then
     echo "Configure the bundled TMDB credential before publishing." >&2

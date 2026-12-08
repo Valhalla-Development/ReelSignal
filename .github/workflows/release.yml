@@ -106,6 +106,8 @@ jobs:
           MODE: ${{ inputs.mode }}
           TMDB_KEY: ${{ secrets.REELSIGNAL_TMDB_KEY }}
         run: |
+          apt-get update
+          apt-get install -y python3 gir1.2-gtklayershell-0.1
           if [ "$MODE" != publish ]; then
             unset TMDB_KEY
           fi

@@ -1,5 +1,7 @@
 #!/usr/bin/python3
 import ctypes
+import base64
+import gzip
 import hashlib
 import json
 import os
@@ -15,6 +17,8 @@ import time
 import urllib.request
 from pathlib import Path
 
+BUNDLED_LAYER_SHELL = None
+
 import gi
 
 gi.require_version("Gtk", "3.0")
@@ -28,9 +32,17 @@ except (ImportError, ValueError):
     AyatanaAppIndicator3 = None
 
 try:
+    if BUNDLED_LAYER_SHELL:
+        gi.require_version("GIRepository", "2.0")
+        from gi.repository import GIRepository
+        layer_files = tempfile.TemporaryDirectory(prefix="reelsignal-layer-")
+        for name, encoded in BUNDLED_LAYER_SHELL.items():
+            (Path(layer_files.name) / name).write_bytes(gzip.decompress(base64.b64decode(encoded)))
+        ctypes.CDLL(str(Path(layer_files.name) / "libgtk-layer-shell.so.0"), mode=ctypes.RTLD_GLOBAL)
+        GIRepository.Repository.prepend_search_path(layer_files.name)
     gi.require_version("GtkLayerShell", "0.1")
     from gi.repository import GtkLayerShell
-except (ImportError, ValueError):
+except (ImportError, ValueError, OSError):
     GtkLayerShell = None
 
 APP_ID = "org.valhalladev.ReelSignal"
