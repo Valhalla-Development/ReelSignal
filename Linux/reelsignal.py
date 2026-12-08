@@ -27,6 +27,12 @@ try:
 except (ImportError, ValueError):
     AyatanaAppIndicator3 = None
 
+try:
+    gi.require_version("GtkLayerShell", "0.1")
+    from gi.repository import GtkLayerShell
+except (ImportError, ValueError):
+    GtkLayerShell = None
+
 APP_ID = "org.valhalladev.ReelSignal"
 RELEASES = "https://api.github.com/repos/Valhalla-Development/ReelSignal/releases"
 RELEASE_DOWNLOADS = "https://github.com/Valhalla-Development/ReelSignal/releases/download"
@@ -126,14 +132,29 @@ class ReelSignal(Gtk.Application):
         threading.Thread(target=self.read_events, daemon=True).start()
 
     def build_tray(self):
-        self.panel = Gtk.Window(type=Gtk.WindowType.POPUP)
+        self.wayland = not Gdk.Display.get_default().__class__.__name__.startswith("X11")
+        self.layer_panel = self.wayland and GtkLayerShell is not None and GtkLayerShell.is_supported()
+        self.panel = Gtk.Window(type=Gtk.WindowType.TOPLEVEL if self.layer_panel else Gtk.WindowType.POPUP)
+        if self.layer_panel:
+            self.panel.set_app_paintable(True)
+            visual = self.panel.get_screen().get_rgba_visual()
+            if visual:
+                self.panel.set_visual(visual)
+            GtkLayerShell.init_for_window(self.panel)
+            GtkLayerShell.set_layer(self.panel, GtkLayerShell.Layer.OVERLAY)
+            for edge in (GtkLayerShell.Edge.TOP, GtkLayerShell.Edge.BOTTOM,
+                         GtkLayerShell.Edge.LEFT, GtkLayerShell.Edge.RIGHT):
+                GtkLayerShell.set_anchor(self.panel, edge, True)
+            GtkLayerShell.set_keyboard_mode(self.panel, GtkLayerShell.KeyboardMode.EXCLUSIVE)
+            self.panel.set_decorated(False)
         self.panel.set_type_hint(Gdk.WindowTypeHint.POPUP_MENU)
-        self.panel.set_name("reelsignal")
+        self.panel.set_name("reelsignal-overlay" if self.layer_panel else "reelsignal")
         self.panel.connect("key-press-event", self.panel_key)
         self.panel.connect("button-press-event", self.outside_click)
-        self.wayland = not Gdk.Display.get_default().__class__.__name__.startswith("X11")
         css = Gtk.CssProvider()
         css.load_from_data(b"""
+            #reelsignal-overlay { background: transparent; }
+            #reelsignal { background-color: @theme_bg_color; }
             #reelsignal button { border-radius: 7px; }
             #reelsignal .view { border-radius: 9px; }
             #reelsignal .heading { font-weight: bold; font-size: 115%; }
@@ -142,7 +163,24 @@ class ReelSignal(Gtk.Application):
         Gtk.StyleContext.add_provider_for_screen(Gdk.Screen.get_default(), css, 600)
         self.page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=10, margin=14)
         self.page.set_size_request(326, -1)
-        self.panel.add(self.page)
+        if self.layer_panel:
+            overlay = Gtk.Overlay()
+            dismiss = Gtk.EventBox()
+            dismiss.set_visible_window(False)
+            dismiss.connect("button-press-event", lambda *_: self.close_panel())
+            overlay.add(dismiss)
+            frame = Gtk.EventBox()
+            frame.set_name("reelsignal")
+            frame.set_halign(Gtk.Align.END)
+            frame.set_valign(Gtk.Align.START)
+            frame.set_margin_top(32)
+            frame.set_margin_end(240)
+            frame.add(self.page)
+            overlay.add_overlay(frame)
+            self.panel.add(overlay)
+            overlay.show_all()
+        else:
+            self.panel.add(self.page)
         self.poster_url = None
         self.poster_pixbuf = None
         self.poster_retry_after = None
@@ -176,7 +214,8 @@ class ReelSignal(Gtk.Application):
 
     def close_panel(self):
         if self.panel.get_visible():
-            Gdk.Display.get_default().get_default_seat().ungrab()
+            if not self.layer_panel:
+                Gdk.Display.get_default().get_default_seat().ungrab()
             self.panel.hide()
 
     def panel_key(self, _, event):
@@ -186,6 +225,12 @@ class ReelSignal(Gtk.Application):
         return False
 
     def outside_click(self, _, event):
+        if self.layer_panel:
+            width, height = self.panel.get_size()
+            if not (0 <= event.x < width and 0 <= event.y < height):
+                self.close_panel()
+                return True
+            return False
         width, height = self.panel.get_size()
         x, y = self.panel.get_position()
         if not (x <= event.x_root < x + width and y <= event.y_root < y + height):
@@ -205,10 +250,13 @@ class ReelSignal(Gtk.Application):
         self.render(False)
         self.panel.show()
         self.position_panel()
-        seat = Gdk.Display.get_default().get_default_seat()
-        seat.grab(self.panel.get_window(), Gdk.SeatCapabilities.ALL, True, None, None, None, None)
+        if not self.layer_panel:
+            seat = Gdk.Display.get_default().get_default_seat()
+            seat.grab(self.panel.get_window(), Gdk.SeatCapabilities.ALL, True, None, None, None, None)
 
     def position_panel(self):
+        if self.layer_panel:
+            return
         display = Gdk.Display.get_default()
         _, x, y = display.get_default_seat().get_pointer().get_position()
         if self.anchor:
