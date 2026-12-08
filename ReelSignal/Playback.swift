@@ -49,9 +49,13 @@ struct Playback: Equatable, Sendable {
 
     func discordActivity(rating: Double? = nil, assets: DiscordActivity.Assets? = nil) -> DiscordActivity {
         let timestamps = DiscordActivity.Timestamps(start: startedAt, end: endsAt)
-        let jellyfinIcon = "https://raw.githubusercontent.com/jellyfin/jellyfin-ux/master/logos/PNG-4x/jellyfin-icon--color-on-dark.png"
+        let fallbackImage = switch linkService {
+        case "Jellyfin": "https://raw.githubusercontent.com/jellyfin/jellyfin-ux/master/logos/PNG-4x/jellyfin-icon--color-on-dark.png"
+        case "Plex": "https://www.plex.tv/wp-content/themes/plex/assets/img/favicons/plex-192.png"
+        default: "trakt"
+        }
         let artwork = DiscordActivity.Assets(
-            large_image: assets?.large_image ?? (linkService == "Jellyfin" ? jellyfinIcon : "trakt"),
+            large_image: assets?.large_image ?? fallbackImage,
             small_image: assets?.small_image ?? "play"
         )
         switch content {

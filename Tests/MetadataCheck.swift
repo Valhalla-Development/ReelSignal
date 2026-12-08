@@ -87,6 +87,10 @@ struct MetadataCheck {
         jellyfinMovie.linkService = "Jellyfin"
         precondition(jellyfinMovie.discordActivity().assets?.large_image == jellyfinArtwork?.large_image)
         precondition(movie.discordActivity().assets?.large_image == "trakt")
+        var plexMovie = movie
+        plexMovie.linkService = "Plex"
+        precondition(plexMovie.discordActivity().assets?.large_image?.hasSuffix("/plex-192.png") == true)
+        precondition(plexMovie.discordActivity(assets: metadata.assets).assets == metadata.assets)
 
         let fallback = await movies.lookup(playback(.movie, id: 999))
         precondition(fallback.imdbRating == 8.4 && fallback.assets == nil && fallback.refreshAfter == 60)
