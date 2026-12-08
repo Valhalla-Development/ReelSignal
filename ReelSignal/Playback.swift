@@ -49,7 +49,11 @@ struct Playback: Equatable, Sendable {
 
     func discordActivity(rating: Double? = nil, assets: DiscordActivity.Assets? = nil) -> DiscordActivity {
         let timestamps = DiscordActivity.Timestamps(start: startedAt, end: endsAt)
-        let artwork = assets ?? DiscordActivity.Assets(large_image: "trakt", small_image: "play")
+        let jellyfinIcon = "https://raw.githubusercontent.com/jellyfin/jellyfin-ux/master/logos/PNG-4x/jellyfin-icon--color-on-dark.png"
+        let artwork = DiscordActivity.Assets(
+            large_image: assets?.large_image ?? (linkService == "Jellyfin" ? jellyfinIcon : "trakt"),
+            small_image: assets?.small_image ?? "play"
+        )
         switch content {
         case .movie:
             return .movie(title: title, year: year, rating: rating, timestamps: timestamps, assets: artwork, link: link, linkService: linkService)

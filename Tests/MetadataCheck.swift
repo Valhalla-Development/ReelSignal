@@ -74,8 +74,19 @@ struct MetadataCheck {
         precondition(withoutStill.assets?.small_image == "play")
 
         let withoutPoster = await movies.lookup(playback(.episode(season: 2, number: 1, title: "Return"), id: 100))
-        precondition(withoutPoster.assets?.large_image == "trakt")
+        precondition(withoutPoster.assets?.large_image == nil)
+        var jellyfinEpisode = playback(.episode(season: 2, number: 1, title: "Return"), id: 100)
+        jellyfinEpisode.linkService = "Jellyfin"
+        let jellyfinArtwork = jellyfinEpisode.discordActivity(assets: withoutPoster.assets).assets
+        precondition(jellyfinArtwork?.large_image?.hasSuffix("jellyfin-icon--color-on-dark.png") == true)
+        precondition(jellyfinArtwork?.small_image == withoutPoster.assets?.small_image)
+        precondition(jellyfinEpisode.discordActivity(assets: episode.assets).assets == episode.assets)
         precondition(withoutPoster.assets?.small_image?.hasSuffix("/still.jpg") == true)
+
+        var jellyfinMovie = movie
+        jellyfinMovie.linkService = "Jellyfin"
+        precondition(jellyfinMovie.discordActivity().assets?.large_image == jellyfinArtwork?.large_image)
+        precondition(movie.discordActivity().assets?.large_image == "trakt")
 
         let fallback = await movies.lookup(playback(.movie, id: 999))
         precondition(fallback.imdbRating == 8.4 && fallback.assets == nil && fallback.refreshAfter == 60)
