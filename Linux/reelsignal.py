@@ -1,13 +1,18 @@
 #!/usr/bin/python3
+import ctypes
+import hashlib
 import json
 import os
 import platform
 import re
-import urllib.request
+import shutil
 import subprocess
 import sys
+import tarfile
+import tempfile
 import threading
 import time
+import urllib.request
 from pathlib import Path
 
 import gi
@@ -24,6 +29,8 @@ except (ImportError, ValueError):
 
 APP_ID = "org.valhalladev.ReelSignal"
 RELEASES = "https://api.github.com/repos/Valhalla-Development/ReelSignal/releases"
+RELEASE_DOWNLOADS = "https://github.com/Valhalla-Development/ReelSignal/releases/download"
+MAX_UPDATE_BYTES = 256 * 1024 * 1024
 DIRECTORY = Path(__file__).resolve().parent
 VERSION_FILE = DIRECTORY / "version"
 TMDB_CREDENTIAL = DIRECTORY / "tmdb-read-token"
@@ -39,8 +46,10 @@ class ReelSignal(Gtk.Application):
         self.switching = False
         self.quitting = False
         self.update_status = ""
-        self.update_url = None
+        self.update = None
         self.checking_updates = False
+        self.installing_update = False
+        self.restart_after_update = False
 
     def do_command_line(self, command_line):
         self.activate()
@@ -252,7 +261,7 @@ class ReelSignal(Gtk.Application):
         self.page.add(updates)
         self.update_button = self.button(updates, "Check for Updates", self.check_updates)
         self.update_label = self.label(updates, "", "muted")
-        self.download_button = self.button(updates, "Download Update", self.open_update, end=True)
+        self.download_button = self.button(updates, "Install Update", self.open_update, end=True)
         self.paint_update_status()
         login = Gtk.CheckButton(label="Launch at login")
         login.set_active(self.autostart.is_file())
@@ -261,15 +270,17 @@ class ReelSignal(Gtk.Application):
         self.connections.connect_after("notify::expanded", lambda *_: GLib.idle_add(self.position_panel))
 
     def paint_update_status(self):
-        self.update_button.set_sensitive(not self.checking_updates)
+        busy = self.checking_updates or self.installing_update
+        self.update_button.set_sensitive(not busy)
         self.update_label.set_text(self.update_status)
         self.update_label.set_tooltip_text(self.update_status)
-        self.download_button.set_visible(bool(self.update_url))
+        self.download_button.set_visible(self.update is not None and not busy)
+        self.download_button.set_label("Install Update" if self.update and self.update["digest"] else "Download Update")
 
     def check_updates(self, *_):
         self.checking_updates = True
         self.update_status = "Checking…"
-        self.update_url = None
+        self.update = None
         self.paint_update_status()
         threading.Thread(target=self.find_update, daemon=True).start()
 
@@ -285,29 +296,119 @@ class ReelSignal(Gtk.Application):
                 if not version or release["draft"] or release["prerelease"]:
                     continue
                 for asset in release["assets"]:
-                    if re.fullmatch(rf"ReelSignal(?:-[0-9.]+)?-linux-{architecture}\.tar\.gz",
-                                    asset["name"], re.IGNORECASE):
-                        downloads.append((tuple(map(int, version.groups())), asset["browser_download_url"]))
-            latest, url = max(downloads, default=(VERSION, None))
+                    tag = release["tag_name"]
+                    number = tag[1:]
+                    names = (f"ReelSignal-{number}-linux-{architecture}.tar.gz", f"ReelSignal-linux-{architecture}.tar.gz")
+                    if not architecture or asset["name"] not in names:
+                        continue
+                    url = f"{RELEASE_DOWNLOADS}/{tag}/{asset['name']}"
+                    digest = asset.get("digest") or ""
+                    size = asset.get("size")
+                    managed_install = DIRECTORY == Path(GLib.get_user_data_dir()) / "reelsignal-app"
+                    verified = (managed_install and re.fullmatch(r"sha256:[0-9a-f]{64}", digest) and
+                                isinstance(size, int) and 0 < size <= MAX_UPDATE_BYTES)
+                    update = {"url": url, "digest": digest if verified else None,
+                              "size": size, "version": number, "directory": f"ReelSignal-linux-{architecture}"}
+                    downloads.append((tuple(map(int, version.groups())), update))
+            latest, update = max(downloads, key=lambda entry: entry[0], default=(VERSION, None))
             if latest > VERSION:
-                GLib.idle_add(self.finish_update_check, "Update available", url)
+                GLib.idle_add(self.finish_update_check, "Update available", update)
             else:
                 status = "Up to date" if downloads else "No Linux release yet"
                 GLib.idle_add(self.finish_update_check, status)
         except (OSError, ValueError, KeyError, TypeError):
             GLib.idle_add(self.finish_update_check, "Check failed")
 
-    def finish_update_check(self, status, url=None):
+    def finish_update_check(self, status, update=None):
         self.checking_updates = False
         self.update_status = status
-        self.update_url = url
+        self.update = update
         if self.settings and self.panel.get_visible():
             self.paint_update_status()
 
     def open_update(self, *_):
-        if self.update_url:
+        if not self.update or self.installing_update:
+            return
+        if not self.update["digest"]:
             self.close_panel()
-            self.handle_event({"url": self.update_url})
+            self.handle_event({"url": self.update["url"]})
+            return
+        self.installing_update = True
+        self.update_status = "Installing…"
+        self.paint_update_status()
+        threading.Thread(target=self.install_update, args=(self.update,), daemon=True).start()
+
+    def install_update(self, update):
+        try:
+            with tempfile.TemporaryDirectory(prefix=".reelsignal-update-", dir=DIRECTORY.parent) as workspace:
+                archive = Path(workspace) / "update.tar.gz"
+                staged = Path(workspace) / "app"
+                self.download_update(update, archive)
+                self.stage_update(update, archive, staged)
+                self.replace_installation(staged)
+        except (OSError, ValueError, tarfile.TarError) as error:
+            GLib.idle_add(self.finish_install, str(error))
+            return
+        GLib.idle_add(self.finish_install, None)
+
+    def download_update(self, update, destination):
+        digest = hashlib.sha256()
+        total = 0
+        with urllib.request.urlopen(update["url"], timeout=30) as response, destination.open("wb") as output:
+            while chunk := response.read(1024 * 1024):
+                total += len(chunk)
+                if total > update["size"]:
+                    raise ValueError("The download exceeded the expected size.")
+                digest.update(chunk)
+                output.write(chunk)
+        if total != update["size"] or "sha256:" + digest.hexdigest() != update["digest"]:
+            raise ValueError("The update download failed verification.")
+
+    def stage_update(self, update, archive, staged):
+        required = {"reelsignal.py": 0o755, "reelsignal-engine": 0o755, "reelsignal.svg": 0o644, "version": 0o644}
+        optional = {"install.sh": 0o755, "README.md": 0o644, "LICENSE": 0o644, "tmdb-read-token": 0o600,
+                    "trakt.svg": 0o644, "plex.svg": 0o644, "jellyfin.svg": 0o644}
+        files = required | optional
+        staged.mkdir()
+        total = 0
+        with tarfile.open(archive, "r:gz") as package:
+            for member in package:
+                path = Path(member.name)
+                if path.parts == (update["directory"],) and member.isdir():
+                    continue
+                if len(path.parts) != 2 or path.parts[0] != update["directory"] or not member.isfile():
+                    raise ValueError("The update archive contains an unexpected entry.")
+                total += member.size
+                if path.name not in files or total > MAX_UPDATE_BYTES:
+                    raise ValueError("The update archive contains an unexpected file or size.")
+                destination = staged / path.name
+                with package.extractfile(member) as source, destination.open("xb") as output:
+                    shutil.copyfileobj(source, output)
+                destination.chmod(files[path.name])
+        if not all((staged / name).is_file() for name in required):
+            raise ValueError("The update archive is missing required files.")
+        if (staged / "version").read_text().strip() != update["version"]:
+            raise ValueError("The update archive version does not match the release.")
+
+    def replace_installation(self, staged):
+        # Exchange directories atomically so an interruption cannot leave a partial installation.
+        rename_exchange = ctypes.CDLL(None, use_errno=True).renameat2
+        rename_exchange.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        at_fdcwd = -100
+        if rename_exchange(at_fdcwd, os.fsencode(staged), at_fdcwd, os.fsencode(DIRECTORY), 2) != 0:
+            raise OSError(ctypes.get_errno(), "Could not replace the installed app. Download the update manually.")
+
+    def finish_install(self, error):
+        self.installing_update = False
+        if error:
+            self.update_status = "Install failed"
+            self.update["digest"] = None
+            if self.settings and self.panel.get_visible():
+                self.paint_update_status()
+            self.show_error(error)
+            return
+        self.restart_after_update = True
+        self.quit_engine()
 
     def login_changed(self, button):
         try:
@@ -350,7 +451,7 @@ class ReelSignal(Gtk.Application):
             self.show_error("The playback engine stopped.")
 
     def quit_engine(self, *_):
-        if self.quitting:
+        if self.quitting or self.installing_update:
             return
         self.quitting = True
         self.close_panel()
@@ -554,4 +655,8 @@ class ReelSignal(Gtk.Application):
 
 
 if __name__ == "__main__":
-    sys.exit(ReelSignal().run(sys.argv))
+    app = ReelSignal()
+    status = app.run(sys.argv)
+    if app.restart_after_update:
+        os.execv(sys.executable, [sys.executable, str(DIRECTORY / "reelsignal.py")])
+    sys.exit(status)
