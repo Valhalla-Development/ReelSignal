@@ -32,7 +32,7 @@ except (ImportError, ValueError):
     AyatanaAppIndicator3 = None
 
 try:
-    if BUNDLED_LAYER_SHELL:
+    if BUNDLED_LAYER_SHELL and os.environ.get("WAYLAND_DISPLAY") and os.environ.get("XDG_SESSION_TYPE") != "x11":
         gi.require_version("GIRepository", "2.0")
         from gi.repository import GIRepository
         layer_files = tempfile.TemporaryDirectory(prefix="reelsignal-layer-")
