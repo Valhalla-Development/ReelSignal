@@ -37,6 +37,54 @@ TMDB_CREDENTIAL = DIRECTORY / "tmdb-read-token"
 VERSION = tuple(map(int, VERSION_FILE.read_text().strip().split("."))) if VERSION_FILE.is_file() else (0, 1, 2)
 
 
+class StatusNotifier:
+    """Expose an activatable tray item to Wayland desktop panels."""
+
+    PATH = "/StatusNotifierItem"
+    INTERFACE = "org.kde.StatusNotifierItem"
+    XML = """<node><interface name="org.kde.StatusNotifierItem">
+        <method name="Activate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+        <method name="SecondaryActivate"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+        <method name="ContextMenu"><arg type="i" direction="in"/><arg type="i" direction="in"/></method>
+        <method name="Scroll"><arg type="i" direction="in"/><arg type="s" direction="in"/></method>
+        <property name="Category" type="s" access="read"/>
+        <property name="Id" type="s" access="read"/>
+        <property name="Title" type="s" access="read"/>
+        <property name="Status" type="s" access="read"/>
+        <property name="IconName" type="s" access="read"/>
+        <property name="ItemIsMenu" type="b" access="read"/>
+        <property name="Menu" type="o" access="read"/>
+    </interface></node>"""
+
+    def __init__(self, activate):
+        self.activate = activate
+        self.bus = Gio.bus_get_sync(Gio.BusType.SESSION, None)
+        interface = Gio.DBusNodeInfo.new_for_xml(self.XML).interfaces[0]
+        self.registration = self.bus.register_object(self.PATH, interface, self.method, self.property, None)
+        try:
+            self.bus.call_sync("org.kde.StatusNotifierWatcher", "/StatusNotifierWatcher",
+                               "org.kde.StatusNotifierWatcher", "RegisterStatusNotifierItem",
+                               GLib.Variant("(s)", (self.PATH,)), None,
+                               Gio.DBusCallFlags.NONE, 2000, None)
+        except GLib.Error:
+            self.bus.unregister_object(self.registration)
+            raise
+
+    def method(self, connection, sender, path, interface, method, parameters, invocation):
+        if method in ("Activate", "SecondaryActivate", "ContextMenu"):
+            self.activate(None)
+        invocation.return_value(None)
+
+    def property(self, connection, sender, path, interface, name):
+        values = {
+            "Category": ("s", "ApplicationStatus"), "Id": ("s", APP_ID),
+            "Title": ("s", "ReelSignal"), "Status": ("s", "Active"),
+            "IconName": ("s", str(DIRECTORY / "reelsignal.svg")),
+            "ItemIsMenu": ("b", False), "Menu": ("o", "/NO_DBUSMENU"),
+        }
+        return GLib.Variant(*values[name])
+
+
 class ReelSignal(Gtk.Application):
     def __init__(self):
         super().__init__(application_id=APP_ID, flags=Gio.ApplicationFlags.HANDLES_COMMAND_LINE)
@@ -83,6 +131,7 @@ class ReelSignal(Gtk.Application):
         self.panel.set_name("reelsignal")
         self.panel.connect("key-press-event", self.panel_key)
         self.panel.connect("button-press-event", self.outside_click)
+        self.wayland = not Gdk.Display.get_default().__class__.__name__.startswith("X11")
         css = Gtk.CssProvider()
         css.load_from_data(b"""
             #reelsignal button { border-radius: 7px; }
@@ -99,12 +148,21 @@ class ReelSignal(Gtk.Application):
         self.poster_retry_after = None
         self.settings = False
         self.autostart = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "autostart" / (APP_ID + ".desktop")
-        if Gdk.Display.get_default().__class__.__name__.startswith("X11") or AyatanaAppIndicator3 is None:
+        if not self.wayland:
             self.indicator = Gtk.StatusIcon.new_from_file(str(DIRECTORY / "reelsignal.svg"))
             self.indicator.set_tooltip_text("ReelSignal")
             self.indicator.connect("activate", self.toggle_panel)
             self.indicator.connect("popup-menu", lambda icon, *_: self.toggle_panel(icon))
         else:
+            try:
+                self.indicator = StatusNotifier(self.toggle_panel)
+                return
+            except GLib.Error:
+                # Keep the menu-based indicator available when a tray host is unavailable.
+                pass
+            if AyatanaAppIndicator3 is None:
+                self.show_error("No system tray is available.")
+                return
             self.indicator = AyatanaAppIndicator3.Indicator.new(
                 APP_ID, str(DIRECTORY / "reelsignal.svg"),
                 AyatanaAppIndicator3.IndicatorCategory.APPLICATION_STATUS)
