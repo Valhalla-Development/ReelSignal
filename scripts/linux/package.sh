@@ -19,6 +19,8 @@ install -m 755 "$engine" "$app/reelsignal-engine"
 install -m 755 Linux/{install.sh,reelsignal.py} "$app/"
 python3 scripts/linux/bundle-layer-shell.py "$app/reelsignal.py"
 install -m 644 LICENSE Linux/{README.md,reelsignal.svg} ReelSignal/Assets.xcassets/*Mark.imageset/*.svg "$app/"
+printf '\n\nThird-party license notices: gtk-layer-shell\n\n' >> "$app/LICENSE"
+cat /usr/share/doc/libgtk-layer-shell0/copyright /usr/share/common-licenses/LGPL-3 >> "$app/LICENSE"
 printf '%s\n' "$version" > "$app/version"
 if [[ "${MODE:-test}" == publish && -z "${TMDB_KEY:-}" ]]; then
     echo "Configure the bundled TMDB credential before publishing." >&2
