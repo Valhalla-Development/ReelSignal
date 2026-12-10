@@ -9,6 +9,32 @@ if [ ! -x "$source_dir/reelsignal-engine" ]; then
     printf '%s\n' 'Run this installer from the extracted Linux build.' >&2
     exit 1
 fi
+# Install missing runtime packages on Debian-based systems before registering the app.
+if command -v apt-get >/dev/null 2>&1 && command -v dpkg-query >/dev/null 2>&1; then
+    missing=""
+    for package in python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 librsvg2-common xdg-utils libcurl4 ca-certificates; do
+        if [ "$package" = libcurl4 ] && dpkg-query -W -f='${Status}' libcurl4t64 2>/dev/null | grep -qx 'install ok installed'; then
+            continue
+        fi
+        if ! dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -qx 'install ok installed'; then
+            missing="$missing $package"
+        fi
+    done
+    if [ -n "$missing" ]; then
+        printf 'Installing missing dependencies:%s\n' "$missing"
+        if [ "$(id -u)" -eq 0 ]; then
+            apt-get update
+            # Package names come from the fixed list above.
+            apt-get install -y $missing
+        elif command -v sudo >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y $missing
+        else
+            printf '%s\n' 'Install the missing packages above with your package manager, then run this installer again.' >&2
+            exit 1
+        fi
+    fi
+fi
 if ! /usr/bin/python3 -c 'import gi; gi.require_version("Gtk", "3.0")' 2>/dev/null; then
     printf '%s\n' 'Install Python GObject and GTK 3 before running this installer.' >&2
     exit 1
