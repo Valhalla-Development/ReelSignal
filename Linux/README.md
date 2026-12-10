@@ -1,22 +1,18 @@
 # ReelSignal for Linux
 
-This preview targets Debian 12 or newer on ARM64 and x86-64. Run Discord Desktop in the same Linux session as ReelSignal.
+Linux releases target Debian 12 or newer on ARM64 and x86-64. Run Discord Desktop in the same Linux session as ReelSignal.
 
 ## Install
 
-Install the GTK dependencies on Debian or Ubuntu.
-
-```sh
-sudo apt install python3-gi gir1.2-gtk-3.0 gir1.2-ayatanaappindicator3-0.1 librsvg2-common xdg-utils libcurl4 ca-certificates
-```
+Extract the release archive and run `./install.sh` inside it. On Debian and Ubuntu, the installer checks for missing runtime packages and installs them when needed, requesting administrator access. On other distributions, install the equivalent GTK 3, Python GObject, AppIndicator, SVG, curl and XDG packages with your package manager.
 
 Release builds include the library needed for an anchored dropdown on Wayland desktops that support layer shell.
 
-Extract the preview archive and run `./install.sh` inside it. Open **ReelSignal** from the application launcher. The installer registers the browser callback used for Trakt sign-in.
+Open **ReelSignal** from the application launcher. The installer registers the browser callback used for Trakt sign-in.
 
 Click the ReelSignal icon in your desktop panel to see playback and Discord status. Open **Settings → Connections** in that menu to connect a service. Your desktop needs a system tray or AppIndicator panel extension.
 
-Release builds include TMDB artwork access. You can override it with your own TMDB key or add an OMDb key for ratings under **Artwork and Ratings**. It uses the same Discord activity and service handling as the Mac app. Use **Check for Updates** in Settings to look for a Linux download. Install the downloaded update manually.
+Release builds include TMDB artwork access. You can override it with your own TMDB key or add an OMDb key for ratings under **Artwork and Ratings**. It uses the same Discord activity and service handling as the Mac app. ReelSignal checks for updates automatically and displays a desktop notification when one is available. You can also use **Check for Updates** in Settings, then **Install Update** when one is available. If the update cannot be verified or installed, ReelSignal offers a manual download.
 
 ## Build from source
 
