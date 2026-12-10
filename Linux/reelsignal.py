@@ -49,6 +49,7 @@ APP_ID = "org.valhalladev.ReelSignal"
 RELEASES = "https://api.github.com/repos/Valhalla-Development/ReelSignal/releases"
 RELEASE_DOWNLOADS = "https://github.com/Valhalla-Development/ReelSignal/releases/download"
 MAX_UPDATE_BYTES = 256 * 1024 * 1024
+UPDATE_CHECK_INTERVAL = 24 * 60 * 60
 DIRECTORY = Path(__file__).resolve().parent
 VERSION_FILE = DIRECTORY / "version"
 TMDB_CREDENTIAL = DIRECTORY / "tmdb-read-token"
@@ -116,6 +117,7 @@ class ReelSignal(Gtk.Application):
         self.checking_updates = False
         self.installing_update = False
         self.restart_after_update = False
+        self.notified_update = None
 
     def do_command_line(self, command_line):
         self.activate()
@@ -142,6 +144,11 @@ class ReelSignal(Gtk.Application):
             self.show_error(str(error))
             return
         threading.Thread(target=self.read_events, daemon=True).start()
+        update_action = Gio.SimpleAction.new("updates", None)
+        update_action.connect("activate", self.show_updates)
+        self.add_action(update_action)
+        GLib.timeout_add_seconds(15, self.initial_update_check)
+        GLib.timeout_add_seconds(UPDATE_CHECK_INTERVAL, self.periodic_update_check)
 
     def build_tray(self):
         self.wayland = not Gdk.Display.get_default().__class__.__name__.startswith("X11")
@@ -395,11 +402,27 @@ class ReelSignal(Gtk.Application):
         self.download_button.set_visible(self.update is not None and not busy)
         self.download_button.set_label("Install Update" if self.update and self.update["digest"] else "Download Update")
 
+    def initial_update_check(self):
+        self.check_updates()
+        return False
+
+    def periodic_update_check(self):
+        self.check_updates()
+        return not self.quitting
+
+    def show_updates(self, *_):
+        if not self.panel.get_visible():
+            self.toggle_panel(None)
+        self.render(True)
+
     def check_updates(self, *_):
+        if self.quitting or self.checking_updates or self.installing_update:
+            return
         self.checking_updates = True
         self.update_status = "Checking…"
         self.update = None
-        self.paint_update_status()
+        if self.settings and self.panel.get_visible():
+            self.paint_update_status()
         threading.Thread(target=self.find_update, daemon=True).start()
 
     def find_update(self):
@@ -441,6 +464,12 @@ class ReelSignal(Gtk.Application):
         self.checking_updates = False
         self.update_status = status
         self.update = update
+        if update and update["version"] != self.notified_update and not self.quitting:
+            self.notified_update = update["version"]
+            notification = Gio.Notification.new("ReelSignal update available")
+            notification.set_body(f"Version {update['version']} is ready. Open Settings to update.")
+            notification.set_default_action("app.updates")
+            self.send_notification("update-available", notification)
         if self.settings and self.panel.get_visible():
             self.paint_update_status()
 
