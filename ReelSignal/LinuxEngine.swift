@@ -22,6 +22,7 @@ private enum EngineError: LocalizedError {
 @MainActor
 struct LinuxEngine {
     static func main() async {
+        DiagnosticLog.record("App", "ReelSignal started on Linux")
         let presence = PresenceModel()
         presence.restart()
         let monitor = Task { await presence.monitorDiscord() }
@@ -98,6 +99,9 @@ struct LinuxEngine {
                         try CredentialStore.standard.save(credentials, account: MediaMetadataClient.Credentials.account)
                     }
                     presence.restart()
+                case "updateCheckFailed": DiagnosticLog.record("Updates", "Release check failed")
+                case "updateAvailable": DiagnosticLog.record("Updates", "Update available")
+                case "updateInstallFailed": DiagnosticLog.record("Updates", "Update installation failed")
                 case "quit":
                     monitor.cancel()
                     ticker.cancel()
@@ -107,6 +111,7 @@ struct LinuxEngine {
                 }
                 report(presence)
             } catch {
+                DiagnosticLog.record("App", "Command failed: " + DiagnosticLog.reason(error))
                 send(["error": error.localizedDescription])
             }
         }

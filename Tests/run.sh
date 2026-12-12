@@ -4,7 +4,7 @@ cd "$(dirname "$0")/.."
 python3 Tests/LinuxUpdateCheck.py
 scratch="$(mktemp -d)"
 trap 'rm -rf "$scratch"' EXIT
-common=(ReelSignal/Playback.swift ReelSignal/DiscordActivity.swift ReelSignal/MediaMetadata.swift)
+common=(ReelSignal/Playback.swift ReelSignal/DiscordActivity.swift ReelSignal/MediaMetadata.swift ReelSignal/DiagnosticLog.swift)
 swiftc -swift-version 6 "${common[@]}" ReelSignal/TraktClient.swift Tests/TraktCheck.swift -o "$scratch/trakt"
 swiftc -swift-version 6 "${common[@]}" Tests/MetadataCheck.swift -o "$scratch/metadata"
 "$scratch/trakt"

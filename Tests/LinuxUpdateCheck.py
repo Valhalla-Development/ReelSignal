@@ -38,6 +38,8 @@ class App:
         self.notifications = []
     def find_update(self):
         pass
+    def send(self, *_):
+        pass
     def send_notification(self, identifier, notification):
         self.notifications.append((identifier, notification))
 

@@ -17,9 +17,17 @@ final class PresenceModel {
     private(set) var status = "Connect a playback source in Settings"
     private(set) var hasTraktSession = false
     private(set) var hasPlexSession = false
-    private(set) var plexStatus = ServiceStatus.signedOut
+    private(set) var plexStatus = ServiceStatus.signedOut {
+        didSet {
+            if oldValue != plexStatus { DiagnosticLog.record("Plex", plexStatus.rawValue) }
+        }
+    }
     private(set) var hasJellyfinSession = false
-    private(set) var jellyfinStatus = ServiceStatus.signedOut
+    private(set) var jellyfinStatus = ServiceStatus.signedOut {
+        didSet {
+            if oldValue != jellyfinStatus { DiagnosticLog.record("Jellyfin", jellyfinStatus.rawValue) }
+        }
+    }
     private(set) var jellyfinCode: String?
     private(set) var connectingJellyfin = false
     private(set) var jellyfinError: String?
@@ -49,8 +57,16 @@ final class PresenceModel {
         let statuses = [traktStatus, plexStatus, jellyfinStatus]
         return [.connected, .checking, .offline, .signedOut].first { statuses.contains($0) } ?? .signedOut
     }
-    private(set) var traktStatus = ServiceStatus.checking
-    private(set) var discordStatus = ServiceStatus.checking
+    private(set) var traktStatus = ServiceStatus.checking {
+        didSet {
+            if oldValue != traktStatus { DiagnosticLog.record("Trakt", traktStatus.rawValue) }
+        }
+    }
+    private(set) var discordStatus = ServiceStatus.checking {
+        didSet {
+            if oldValue != discordStatus { DiagnosticLog.record("Discord", discordStatus.rawValue) }
+        }
+    }
     private(set) var nowPlaying: Playback?
     private(set) var metadata: MediaMetadata?
     private(set) var isPaused = false
@@ -64,17 +80,20 @@ final class PresenceModel {
 
     func selectSource(_ source: PlaybackSource?) {
         guard preferredSource != source else { return }
+        DiagnosticLog.record("Playback", "Source: " + (source?.rawValue ?? "Automatic"))
         preferredSource = source
         UserDefaults.standard.set(source?.rawValue, forKey: Self.sourcePreferenceKey)
         restart()
     }
 
     func resume() {
+        DiagnosticLog.record("Discord", "Sharing resumed")
         isPaused = false
         restart()
     }
 
     func pause() {
+        DiagnosticLog.record("Discord", "Sharing paused")
         isPaused = true
         restart()
     }
@@ -243,6 +262,7 @@ final class PresenceModel {
             hasTraktSession = false
             traktStatus = .offline
             traktIssue = error.localizedDescription
+                    DiagnosticLog.record("Trakt", "Playback lookup failed: " + DiagnosticLog.reason(error))
         }
         do {
             let credentials = try CredentialStore.standard.load(PlexClient.Credentials.self, account: PlexClient.Credentials.account)
@@ -253,6 +273,7 @@ final class PresenceModel {
             hasPlexSession = false
             plexStatus = .offline
             plexIssue = error.localizedDescription
+                    DiagnosticLog.record("Plex", "Playback lookup failed: " + DiagnosticLog.reason(error))
         }
 
         do {
@@ -264,6 +285,7 @@ final class PresenceModel {
             hasJellyfinSession = false
             jellyfinStatus = .offline
             jellyfinIssue = error.localizedDescription
+                    DiagnosticLog.record("Jellyfin", "Playback lookup failed: " + DiagnosticLog.reason(error))
             jellyfinError = jellyfinIssue
         }
 
@@ -296,6 +318,7 @@ final class PresenceModel {
                     guard !Task.isCancelled else { return }
                     plexStatus = .offline
                     plexIssue = error.localizedDescription
+                    DiagnosticLog.record("Plex", "Playback lookup failed: " + DiagnosticLog.reason(error))
                 }
             }
             if let jellyfin {
@@ -309,6 +332,7 @@ final class PresenceModel {
                     guard !Task.isCancelled else { return }
                     jellyfinStatus = .offline
                     jellyfinIssue = error.localizedDescription
+                    DiagnosticLog.record("Jellyfin", "Playback lookup failed: " + DiagnosticLog.reason(error))
                     jellyfinError = jellyfinIssue
                 }
             }
@@ -332,6 +356,7 @@ final class PresenceModel {
                     guard !Task.isCancelled else { return }
                     traktStatus = .offline
                     traktIssue = error.localizedDescription
+                    DiagnosticLog.record("Trakt", "Playback lookup failed: " + DiagnosticLog.reason(error))
                     let failure = error as? TraktClient.Failure
                     if failure?.needsSignIn == true {
                         try? CredentialStore.standard.delete(account: account)
@@ -351,6 +376,7 @@ final class PresenceModel {
                 reports[.trakt] = traktPlayback
                 let playback = PlaybackSource.preferredPlayback(from: reports, selected: selectedSource)
                 if nowPlaying?.metadataKey != playback?.metadataKey {
+                    DiagnosticLog.record("Playback", playback == nil ? "Playback stopped" : "Active title changed")
                     self.metadata = nil
                     nowPlaying = playback
                 }
@@ -366,6 +392,7 @@ final class PresenceModel {
                             cache.removeValue(forKey: earliest.key)
                         }
                         artworkIssue = metadataStorageIssue ?? details.artworkIssue
+                        if let issue = details.artworkIssue { DiagnosticLog.record("TMDB", issue) }
                         if let artworkIssue {
                             #if os(Linux)
                             logger.notice("Artwork: \(artworkIssue)")
@@ -392,7 +419,10 @@ final class PresenceModel {
                         do {
                             try await publish(activity)
                             discordStatus = .connected
-                            if status != activity.details { logger.notice("Discord accepted live playback") }
+                            if status != activity.details {
+                                logger.notice("Discord accepted live playback")
+                                DiagnosticLog.record("Discord", "Published playback activity")
+                            }
                         } catch {
                             discordStatus = .offline
                         }

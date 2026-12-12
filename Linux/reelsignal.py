@@ -388,11 +388,59 @@ class ReelSignal(Gtk.Application):
         self.update_label = self.label(updates, "", "muted")
         self.download_button = self.button(updates, "Install Update", self.open_update, end=True)
         self.paint_update_status()
+        self.button(self.page, "View Log", self.show_log)
         login = Gtk.CheckButton(label="Launch at login")
         login.set_active(self.autostart.is_file())
         login.connect("toggled", self.login_changed)
         self.page.add(login)
         self.connections.connect_after("notify::expanded", lambda *_: GLib.idle_add(self.position_panel))
+
+    def show_log(self, *_):
+        self.close_panel()
+        state_home = Path(os.environ.get("XDG_STATE_HOME") or "")
+        if not state_home.is_absolute():
+            state_home = Path.home() / ".local/state"
+        directory = state_home / "reelsignal"
+        dialog = Gtk.Dialog(title="ReelSignal Log")
+        dialog.set_default_size(680, 400)
+        dialog.add_button("Close", Gtk.ResponseType.CLOSE)
+        dialog.connect("response", lambda window, _: window.destroy())
+
+        content = dialog.get_content_area()
+        content.set_border_width(12)
+        content.set_spacing(8)
+        tools = Gtk.Box(spacing=8)
+        content.pack_start(tools, False, False, 0)
+        history = Gtk.ComboBoxText()
+        history.append("reelsignal.log", "Current")
+        history.append("reelsignal.old.log", "Previous")
+        history.set_active(0)
+        tools.pack_start(history, False, False, 0)
+        scroller = Gtk.ScrolledWindow(shadow_type=Gtk.ShadowType.IN)
+        view = Gtk.TextView(editable=False, monospace=True, cursor_visible=False)
+        view.set_left_margin(10)
+        view.set_right_margin(10)
+        scroller.add(view)
+        content.pack_start(scroller, True, True, 0)
+        buffer = view.get_buffer()
+
+        def reload(*_):
+            try:
+                contents = (directory / history.get_active_id()).read_text(errors="replace")
+            except OSError:
+                contents = ""
+            buffer.set_text(contents or "No entries in this log.")
+            copy.set_sensitive(bool(contents))
+
+        def copy_log(*_):
+            Gtk.Clipboard.get(Gdk.SELECTION_CLIPBOARD).set_text(
+                buffer.get_text(buffer.get_start_iter(), buffer.get_end_iter(), True), -1)
+
+        copy = self.button(tools, "Copy", copy_log, end=True)
+        self.button(tools, "Refresh", reload, end=True)
+        history.connect("changed", reload)
+        reload()
+        dialog.show_all()
 
     def paint_update_status(self):
         busy = self.checking_updates or self.installing_update
@@ -464,7 +512,10 @@ class ReelSignal(Gtk.Application):
         self.checking_updates = False
         self.update_status = status
         self.update = update
+        if status == "Check failed":
+            self.send("updateCheckFailed")
         if update and update["version"] != self.notified_update and not self.quitting:
+            self.send("updateAvailable")
             self.notified_update = update["version"]
             notification = Gio.Notification.new("ReelSignal update available")
             notification.set_body(f"Version {update['version']} is ready. Open Settings to update.")
@@ -548,6 +599,7 @@ class ReelSignal(Gtk.Application):
     def finish_install(self, error):
         self.installing_update = False
         if error:
+            self.send("updateInstallFailed")
             self.update_status = "Install failed"
             self.update["digest"] = None
             if self.settings and self.panel.get_visible():

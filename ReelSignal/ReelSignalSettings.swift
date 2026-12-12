@@ -1,3 +1,4 @@
+import AppKit
 import AuthenticationServices
 import ServiceManagement
 import SwiftUI
@@ -138,6 +139,12 @@ struct ReelSignalSettings: View {
             .font(.caption)
 
             Divider()
+
+            Button {
+                DiagnosticLogWindow.show()
+            } label: {
+                Label("View Log", systemImage: "doc.text")
+            }
 
             VStack(alignment: .leading, spacing: 6) {
                 Toggle("Launch at Login", isOn: Binding(
@@ -428,5 +435,66 @@ struct ReelSignalSettings: View {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+}
+
+@MainActor
+private enum DiagnosticLogWindow {
+    private static var window: NSWindow?
+
+    static func show() {
+        if window == nil {
+            let controller = NSHostingController(rootView: DiagnosticLogView())
+            let newWindow = NSWindow(contentViewController: controller)
+            newWindow.title = "ReelSignal Log"
+            newWindow.setContentSize(NSSize(width: 680, height: 400))
+            newWindow.isReleasedWhenClosed = false
+            newWindow.center()
+            window = newWindow
+        }
+        NSApp.activate()
+        window?.makeKeyAndOrderFront(nil)
+    }
+}
+
+private struct DiagnosticLogView: View {
+    @State private var previous = false
+    @State private var contents = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Picker("Log", selection: $previous) {
+                    Text("Current").tag(false)
+                    Text("Previous").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .frame(width: 220)
+                Spacer()
+                Button("Refresh", action: reload)
+                Button("Copy") {
+                    NSPasteboard.general.clearContents()
+                    NSPasteboard.general.setString(contents, forType: .string)
+                }
+                .disabled(contents.isEmpty)
+            }
+            ScrollView([.vertical, .horizontal]) {
+                Text(contents.isEmpty ? "No entries in this log." : contents)
+                    .font(.system(.caption, design: .monospaced))
+                    .textSelection(.enabled)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(10)
+            }
+            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 8))
+        }
+        .padding()
+        .frame(minWidth: 480, minHeight: 260)
+        .onAppear(perform: reload)
+        .onChange(of: previous) { reload() }
+    }
+
+    private func reload() {
+        let url = previous ? DiagnosticLog.previous : DiagnosticLog.current
+        contents = (try? String(contentsOf: url, encoding: .utf8)) ?? ""
     }
 }
