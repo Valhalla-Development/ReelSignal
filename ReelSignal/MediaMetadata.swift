@@ -12,6 +12,7 @@ struct MediaMetadata: Sendable {
     let assets: DiscordActivity.Assets?
     let refreshAfter: TimeInterval
     let artworkIssue: String?
+    let ratingDiagnostic: String?
 }
 
 struct MediaMetadataClient: Sendable {
@@ -110,6 +111,7 @@ struct MediaMetadataClient: Sendable {
         let tmdb = try? assetResult.get()
         let imdb = try? ratingResult.get()
         let fallback = imdb == nil ? tmdb?.rating : nil
+        var ratingDiagnostic: String?
         if case .movie = playback.content {
             let omdbStatus: String
             switch ratingResult {
@@ -125,15 +127,14 @@ struct MediaMetadataClient: Sendable {
                 default: omdbStatus = "OMDb request failed: " + DiagnosticLog.reason(error)
                 }
             }
-            let source: String
-            if imdb != nil { source = "IMDb" }
-            else if fallback != nil { source = "TMDB" }
-            else { source = "None" }
-            DiagnosticLog.record("Ratings", "\(omdbStatus). Selected source: \(source).")
+            if imdb != nil { ratingDiagnostic = "Using IMDb rating" }
+            else if fallback != nil { ratingDiagnostic = omdbStatus + ". Using TMDB rating." }
+            else { ratingDiagnostic = omdbStatus + ". TMDB rating unavailable." }
         }
         return MediaMetadata(imdbRating: imdb, tmdbRating: fallback, title: tmdb?.title,
                              episodeTitle: tmdb?.episodeTitle, assets: tmdb?.assets,
-                             refreshAfter: refreshAfter, artworkIssue: artworkIssue)
+                             refreshAfter: refreshAfter, artworkIssue: artworkIssue,
+                             ratingDiagnostic: ratingDiagnostic)
     }
 
     private func imdbRating(for playback: Playback) async throws -> Double? {

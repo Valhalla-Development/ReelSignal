@@ -303,6 +303,7 @@ final class PresenceModel {
         let metadata = MediaMetadataClient(credentials: metadataCredentials ?? .init())
         var cache: [String: (metadata: MediaMetadata, expires: Date)] = [:]
         var nextTraktPoll = Date.distantPast
+        var lastRatingDiagnostic: String?
         while !Task.isCancelled {
             var delay = plex == nil && jellyfin == nil ? 30.0 : 10.0
             var plexPlayback: Playback?
@@ -376,6 +377,7 @@ final class PresenceModel {
                 reports[.trakt] = traktPlayback
                 let playback = PlaybackSource.preferredPlayback(from: reports, selected: selectedSource)
                 if nowPlaying?.metadataKey != playback?.metadataKey {
+                    lastRatingDiagnostic = nil
                     DiagnosticLog.record("Playback", playback == nil ? "Playback stopped" : "Active title changed")
                     self.metadata = nil
                     nowPlaying = playback
@@ -408,6 +410,10 @@ final class PresenceModel {
                         self.metadata = nil
                         try await discord.clear()
                         continue
+                    }
+                    if let diagnostic = details.ratingDiagnostic, diagnostic != lastRatingDiagnostic {
+                        DiagnosticLog.record("Ratings", diagnostic)
+                        lastRatingDiagnostic = diagnostic
                     }
                     let localized = playback.localized(using: details)
                     nowPlaying = localized
