@@ -47,7 +47,8 @@ struct Playback: Equatable, Sendable {
         return value
     }
 
-    func discordActivity(rating: Double? = nil, assets: DiscordActivity.Assets? = nil) -> DiscordActivity {
+    func discordActivity(rating: Double? = nil, assets: DiscordActivity.Assets? = nil,
+                         ratingIsTMDB: Bool = false) -> DiscordActivity {
         let timestamps = DiscordActivity.Timestamps(start: startedAt, end: endsAt)
         let fallbackImage = switch linkService {
         case "Jellyfin": "https://raw.githubusercontent.com/jellyfin/jellyfin-ux/master/logos/PNG-4x/jellyfin-icon--color-on-dark.png"
@@ -60,7 +61,8 @@ struct Playback: Equatable, Sendable {
         )
         switch content {
         case .movie:
-            return .movie(title: title, year: year, rating: rating, timestamps: timestamps, assets: artwork, link: link, linkService: linkService)
+            return .movie(title: title, year: year, rating: rating, timestamps: timestamps, assets: artwork, link: link,
+                          linkService: linkService, ratingIsTMDB: ratingIsTMDB)
         case let .episode(season, number, episodeTitle):
             return .episode(show: title, year: year, season: season, number: number, title: episodeTitle ?? "",
                             timestamps: timestamps, assets: artwork, link: link, linkService: linkService)

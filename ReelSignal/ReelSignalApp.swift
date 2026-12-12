@@ -321,8 +321,9 @@ private struct PlaybackCard: View {
         switch item.content {
         case .movie:
             var parts = [item.year.map(String.init) ?? "Movie"]
-            if let rating = metadata?.imdbRating {
-                parts.append("★ " + rating.formatted(.number.precision(.fractionLength(1))))
+            if let rating = metadata?.rating {
+                let source = metadata?.tmdbRating == nil ? "" : " TMDB"
+                parts.append("★ " + rating.formatted(.number.precision(.fractionLength(1))) + source)
             }
             return parts.joined(separator: "   ·   ")
         case let .episode(season, number, title):

@@ -48,10 +48,10 @@ struct DiscordActivity: Encodable, Equatable, Sendable {
     }
 
     static func movie(
-        title: String, year: Int?, rating: Double?, timestamps: Timestamps, assets: Assets?, link: URL, linkService: String = "Trakt"
+        title: String, year: Int?, rating: Double?, timestamps: Timestamps, assets: Assets?, link: URL, linkService: String = "Trakt", ratingIsTMDB: Bool = false
     ) -> Self {
         let state = rating.flatMap { (0...10).contains($0) ? $0 : nil }
-            .map { "⭐ " + String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), $0) }
+            .map { "⭐ " + String(format: "%.1f", locale: Locale(identifier: "en_US_POSIX"), $0) + (ratingIsTMDB ? " · TMDB" : "") }
         return Self(kind: .movie, details: titleWithYear(title, year), state: state, timestamps: timestamps,
                     assets: assets, buttons: [Button(label: "View on \(linkService)", url: link)])
     }

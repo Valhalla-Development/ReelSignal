@@ -5,6 +5,8 @@ import FoundationNetworking
 
 struct MediaMetadata: Sendable {
     let imdbRating: Double?
+    let tmdbRating: Double?
+    var rating: Double? { imdbRating ?? tmdbRating }
     let title: String?
     let episodeTitle: String?
     let assets: DiscordActivity.Assets?
@@ -24,13 +26,17 @@ struct MediaMetadataClient: Sendable {
 
         var errorDescription: String? {
             switch self {
-            case .missingID: "Trakt did not provide a TMDB ID for this title."
+            case .missingID: "The playback service did not provide an ID TMDB can use."
             case .unavailable: "TMDB has no artwork for this title."
             case .rejectedCredentials: "TMDB rejected the saved credential. Check it in Settings."
             case .rateLimited: "TMDB is temporarily rate limiting artwork requests."
             case .response(let status): "TMDB artwork request failed (HTTP \(status))."
             }
         }
+    }
+
+    private enum OMDbFailure: Error {
+        case rejected, http(Int)
     }
 
     private struct OMDbMovie: Decodable {
@@ -45,6 +51,12 @@ struct MediaMetadataClient: Sendable {
     private struct TMDBMovie: Decodable {
         let title: String?
         let poster_path: String?
+        let vote_average: Double?
+        let vote_count: Int?
+    }
+
+    private struct TMDBFind: Decodable {
+        let movie_results: [TMDBMovie]
     }
 
     private struct TMDBSeason: Decodable {
@@ -96,7 +108,30 @@ struct MediaMetadataClient: Sendable {
             artworkIssue = (error as? ArtworkFailure)?.errorDescription ?? "Could not load artwork from TMDB."
         }
         let tmdb = try? assetResult.get()
-        return MediaMetadata(imdbRating: try? ratingResult.get(), title: tmdb?.title,
+        let imdb = try? ratingResult.get()
+        let fallback = imdb == nil ? tmdb?.rating : nil
+        if case .movie = playback.content {
+            let omdbStatus: String
+            switch ratingResult {
+            case .success(.some): omdbStatus = "IMDb rating available"
+            case .success(.none):
+                if credentials.omdbKey.isEmpty { omdbStatus = "No OMDb key configured" }
+                else if playback.imdbID == nil { omdbStatus = "No IMDb ID for this movie" }
+                else { omdbStatus = "OMDb returned no usable IMDb rating" }
+            case .failure(let error):
+                switch error {
+                case OMDbFailure.http(let status): omdbStatus = "OMDb request failed (HTTP \(status))"
+                case OMDbFailure.rejected: omdbStatus = "OMDb rejected the rating request"
+                default: omdbStatus = "OMDb request failed: " + DiagnosticLog.reason(error)
+                }
+            }
+            let source: String
+            if imdb != nil { source = "IMDb" }
+            else if fallback != nil { source = "TMDB" }
+            else { source = "None" }
+            DiagnosticLog.record("Ratings", "\(omdbStatus). Selected source: \(source).")
+        }
+        return MediaMetadata(imdbRating: imdb, tmdbRating: fallback, title: tmdb?.title,
                              episodeTitle: tmdb?.episodeTitle, assets: tmdb?.assets,
                              refreshAfter: refreshAfter, artworkIssue: artworkIssue)
     }
@@ -108,20 +143,32 @@ struct MediaMetadataClient: Sendable {
         var url = URLComponents(string: "https://www.omdbapi.com/")!
         url.queryItems = [.init(name: "apikey", value: credentials.omdbKey), .init(name: "i", value: imdbID)]
         let movie = try await fetch(OMDbMovie.self, request: URLRequest(url: url.url!, timeoutInterval: 5))
-        guard movie.Response == "True" else { throw URLError(.cannotParseResponse) }
-        return movie.imdbRating.flatMap(Double.init)
+        guard movie.Response == "True" else { throw OMDbFailure.rejected }
+        return movie.imdbRating.flatMap { Double($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+            .flatMap { (1...10).contains($0) ? $0 : nil }
     }
 
     private func tmdbMetadata(for playback: Playback) async throws
-        -> (assets: DiscordActivity.Assets?, title: String?, episodeTitle: String?)? {
+        -> (assets: DiscordActivity.Assets?, title: String?, episodeTitle: String?, rating: Double?)? {
         guard !tmdbKey.isEmpty else { return nil }
-        guard let id = playback.tmdbID else { throw ArtworkFailure.missingID }
         switch playback.content {
         case .movie:
-            let movie = try await fetch(TMDBMovie.self, request: tmdbRequest("movie/\(id)"))
+            let movie: TMDBMovie
+            if let id = playback.tmdbID {
+                movie = try await fetch(TMDBMovie.self, request: tmdbRequest("movie/\(id)"))
+            } else if let imdbID = playback.imdbID, imdbID.wholeMatch(of: /tt[0-9]+/) != nil {
+                let match = try await fetch(TMDBFind.self, request: tmdbRequest("find/\(imdbID)", imdbLookup: true))
+                guard let result = match.movie_results.first else { throw ArtworkFailure.unavailable }
+                movie = result
+            } else {
+                throw ArtworkFailure.missingID
+            }
             let assets = imageURL(movie.poster_path).map { DiscordActivity.Assets(large_image: $0, small_image: "play") }
-            return (assets, movie.title, nil)
+            let rating = (movie.vote_count ?? 0) > 0
+                ? movie.vote_average.flatMap { $0 > 0 && $0 <= 10 ? $0 : nil } : nil
+            return (assets, movie.title, nil, rating)
         case let .episode(season, number, _):
+            guard let id = playback.tmdbID else { throw ArtworkFailure.missingID }
             async let show = try? fetch(TMDBShow.self, request: tmdbRequest("tv/\(id)"))
             let season = try await fetch(TMDBSeason.self, request: tmdbRequest("tv/\(id)/season/\(season)"))
             let episode = season.episodes.first { $0.episode_number == number }
@@ -130,13 +177,14 @@ struct MediaMetadataClient: Sendable {
             let assets = (poster ?? still).map { _ in
                 DiscordActivity.Assets(large_image: poster, small_image: still ?? "play")
             }
-            return (assets, await show?.name, episode?.name)
+            return (assets, await show?.name, episode?.name, nil)
         }
     }
 
-    private func tmdbRequest(_ path: String) -> URLRequest {
+    private func tmdbRequest(_ path: String, imdbLookup: Bool = false) -> URLRequest {
         var url = URLComponents(string: "https://api.themoviedb.org/3/\(path)")!
         url.queryItems = [.init(name: "language", value: language)]
+        if imdbLookup { url.queryItems?.append(.init(name: "external_source", value: "imdb_id")) }
         let credential = tmdbKey
         let hasBearerPrefix = credential.lowercased().hasPrefix("bearer ")
         if hasBearerPrefix || credential.split(separator: ".").count == 3 {
@@ -159,7 +207,7 @@ struct MediaMetadataClient: Sendable {
         let (data, response) = try await session.data(for: request)
         guard let response = response as? HTTPURLResponse else { throw URLError(.badServerResponse) }
         if response.statusCode != 200 {
-            guard request.url?.host == "api.themoviedb.org" else { throw URLError(.badServerResponse) }
+            guard request.url?.host == "api.themoviedb.org" else { throw OMDbFailure.http(response.statusCode) }
             switch response.statusCode {
             case 401, 403: throw ArtworkFailure.rejectedCredentials
             case 404: throw ArtworkFailure.unavailable

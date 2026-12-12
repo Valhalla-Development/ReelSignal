@@ -149,7 +149,12 @@ struct LinuxEngine {
             state["remaining"] = max(0, Int(item.endsAt.timeIntervalSinceNow))
             switch item.content {
             case .movie:
-                state["detail"] = item.year.map(String.init) ?? "Movie"
+                var details = [item.year.map(String.init) ?? "Movie"]
+                if let rating = presence.metadata?.rating {
+                    let source = presence.metadata?.tmdbRating == nil ? "" : " TMDB"
+                    details.append("★ " + String(format: "%.1f", rating) + source)
+                }
+                state["detail"] = details.joined(separator: " · ")
             case let .episode(season, episode, title):
                 state["detail"] = ["S\(season) E\(episode)", title].compactMap { $0 }.joined(separator: " · ")
             }

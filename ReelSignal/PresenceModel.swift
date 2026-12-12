@@ -412,7 +412,8 @@ final class PresenceModel {
                     let localized = playback.localized(using: details)
                     nowPlaying = localized
                     artworkIssue = metadataStorageIssue ?? details.artworkIssue
-                    let activity = localized.discordActivity(rating: details.imdbRating, assets: details.assets)
+                    let activity = localized.discordActivity(rating: details.rating, assets: details.assets,
+                                                             ratingIsTMDB: details.tmdbRating != nil)
                     delay = min(delay, 15, max(1, playback.endsAt.timeIntervalSinceNow))
                     self.metadata = details
                     if !isPaused {

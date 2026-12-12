@@ -11,10 +11,20 @@ final class MetadataProtocol: URLProtocol, @unchecked Sendable {
         let status: Int
         switch (url.host, url.path) {
         case ("www.omdbapi.com", "/"):
-            precondition(query.contains(.init(name: "apikey", value: "fixture-rating")))
+            let key = query.first { $0.name == "apikey" }?.value
             precondition(query.contains(.init(name: "i", value: "tt0910970")))
-            status = 200
-            payload = #"{"imdbRating":"8.4","Response":"True"}"#
+            switch key {
+            case "fixture-rating":
+                status = 200
+                payload = #"{"imdbRating":"8.4","Response":"True"}"#
+            case "empty-rating":
+                status = 200
+                payload = #"{"imdbRating":"","Response":"True"}"#
+            case "failed-rating":
+                status = 503
+                payload = "{}"
+            default: preconditionFailure("Unexpected OMDb credential")
+            }
         case ("api.themoviedb.org", "/3/movie/10681"):
             let authorization = request.value(forHTTPHeaderField: "Authorization")
             if authorization != nil {
@@ -27,7 +37,14 @@ final class MetadataProtocol: URLProtocol, @unchecked Sendable {
                 status = 200
             }
             precondition(query.contains(.init(name: "language", value: "fr-FR")))
-            payload = #"{"poster_path":"/movie.jpg","title":"Film traduit"}"#
+            payload = #"{"poster_path":"/movie.jpg","title":"Film traduit","vote_average":7.6,"vote_count":1200}"#
+        case ("api.themoviedb.org", "/3/movie/200"):
+            status = 200
+            payload = #"{"vote_average":0,"vote_count":0}"#
+        case ("api.themoviedb.org", "/3/find/tt0910970"):
+            precondition(query.contains(.init(name: "external_source", value: "imdb_id")))
+            status = 200
+            payload = #"{"movie_results":[{"vote_average":7.5,"vote_count":14}]}"#
         case ("api.themoviedb.org", "/3/tv/100"):
             status = 200
             payload = #"{"name":"Série traduite"}"#
@@ -60,6 +77,7 @@ struct MetadataCheck {
         let movie = playback(.movie, id: 10681)
         let metadata = await movies.lookup(movie)
         precondition(movie.discordActivity(rating: metadata.imdbRating).state == "⭐ 8.4")
+        precondition(metadata.tmdbRating == nil)
         precondition(metadata.assets?.large_image?.hasSuffix("/movie.jpg") == true)
         precondition(metadata.assets?.small_image == "play")
         precondition(movie.localized(using: metadata).title == "Film traduit")
@@ -109,15 +127,29 @@ struct MetadataCheck {
                                           session: URLSession(configuration: config), language: "fr-FR")
         let bundledMetadata = await bundled.lookup(movie)
         precondition(bundledMetadata.assets != nil && bundledMetadata.imdbRating == nil)
+        precondition(bundledMetadata.tmdbRating == 7.6)
+        let unrated = await bundled.lookup(playback(.movie, id: 200))
+        precondition(unrated.rating == nil)
+        let imdbOnly = await bundled.lookup(playback(.movie, id: nil))
+        precondition(imdbOnly.tmdbRating == 7.5)
+        for key in ["empty-rating", "failed-rating"] {
+            let client = MediaMetadataClient(credentials: .init(omdbKey: key, tmdbKey: "fixture-artwork"),
+                                             session: URLSession(configuration: config), language: "fr-FR")
+            let details = await client.lookup(movie)
+            precondition(details.imdbRating == nil && details.tmdbRating == 7.6)
+            precondition(movie.discordActivity(rating: details.rating,
+                                                ratingIsTMDB: details.tmdbRating != nil).state == "⭐ 7.6 · TMDB")
+            if key == "failed-rating" { precondition(details.refreshAfter == 60) }
+        }
 
         let invalid = MediaMetadataClient(credentials: .init(tmdbKey: "invalid-key"), defaultTMDBKey: "fixture-artwork",
                                           session: URLSession(configuration: config), language: "fr-FR")
         let denied = await invalid.lookup(movie)
         precondition(denied.assets == nil && denied.artworkIssue?.contains("rejected") == true)
-        print("Metadata fixtures passed: movie and TV artwork, both TMDB credential types, and rejected credentials")
+        print("Metadata fixtures passed: movie and TV artwork, TMDB credentials, IMDb priority, rating fallback and unrated movies")
     }
 
-    static func playback(_ content: Playback.Content, id: Int) -> Playback {
+    static func playback(_ content: Playback.Content, id: Int?) -> Playback {
         Playback(title: "Fixture", year: 2026, imdbID: "tt0910970", tmdbID: id, content: content,
                  link: URL(string: "https://trakt.tv")!, startedAt: .now, endsAt: .now.addingTimeInterval(60))
     }
