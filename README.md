@@ -106,7 +106,7 @@ Start a film or episode, keep Discord open and enable **Share on Discord** in Re
 
 Release builds include TMDB access for artwork, so a separate key is not required for posters. You can use your own TMDB key in **Settings → Artwork and Ratings** if you prefer.
 
-To show available IMDb ratings, add your own [OMDb API key](https://www.omdbapi.com/apikey.aspx) in the same settings. Ratings and artwork depend on the metadata available for the title.
+For movies, ReelSignal uses the IMDb rating when OMDb provides one. Add your own [OMDb API key](https://www.omdbapi.com/apikey.aspx) in the same settings to enable that lookup. If OMDb is unavailable or has no rating, ReelSignal uses the TMDB score when available and labels it **TMDB**.
 
 ## 🔄 Updates
 
@@ -116,7 +116,7 @@ ReelSignal checks for updates automatically and notifies you when one is availab
 
 - **No Discord activity:** Make sure Discord's desktop app is open in the same session, **Share on Discord** is enabled, and your selected source is connected and playing something.
 - **Trakt shows nothing:** Confirm that your player is scrobbling to the Trakt account connected to ReelSignal.
-- **No artwork or rating:** Check that the title has matching metadata. Ratings require an OMDb key; release builds include TMDB access for artwork.
+- **No artwork or rating:** Open **Settings → View Log** to see which metadata lookup succeeded or failed. The viewer has current and previous logs, each capped at 512 KiB.
 - **No Linux panel icon:** Check that your desktop provides a system tray or AppIndicator support.
 
 <a id="build-from-source"></a>
