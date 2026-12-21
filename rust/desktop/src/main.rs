@@ -13,8 +13,10 @@ use std::time::Instant;
 #[cfg(windows)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+#[cfg(windows)]
+use tauri::{LogicalSize, WebviewWindow};
 #[cfg(not(target_os = "macos"))]
-use tauri::{LogicalSize, PhysicalPosition, WebviewWindow, WindowEvent, image::Image};
+use tauri::{PhysicalPosition, WindowEvent, image::Image};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
@@ -29,6 +31,8 @@ const TRAY: &str = "reelsignal";
 struct Panel {
     blurred: std::sync::Mutex<Option<Instant>>,
     anchor: std::sync::Mutex<Option<PhysicalPosition<f64>>>,
+    #[cfg(target_os = "linux")]
+    height: std::sync::Mutex<Option<i32>>,
 }
 
 #[tauri::command]
@@ -112,7 +116,21 @@ fn resize_panel(app: AppHandle, height: u32) {
     let height = height.clamp(125, 560);
     #[cfg(target_os = "macos")]
     macos::resize(&app, height);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    {
+        let handle = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let panel = handle.state::<Panel>();
+            *panel.height.lock().unwrap() = Some(height as i32);
+            if let Some(window) = handle.get_webview_window(PANEL)
+                && let Ok(gtk) = window.gtk_window()
+            {
+                let anchor = *panel.anchor.lock().unwrap();
+                linux::panel::place(&gtk, linux_point(anchor), height as i32);
+            }
+        });
+    }
+    #[cfg(windows)]
     if let Some(window) = app.get_webview_window(PANEL) {
         let _ = window.set_size(LogicalSize::new(360, height));
         let panel = app.state::<Panel>();
@@ -128,7 +146,7 @@ async fn quit(app: AppHandle) {
     app.exit(0);
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn position(window: &WebviewWindow, point: PhysicalPosition<f64>) {
     let Ok(Some(monitor)) = window.monitor_from_point(point.x, point.y) else {
         return;
@@ -147,7 +165,7 @@ fn position(window: &WebviewWindow, point: PhysicalPosition<f64>) {
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn show(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>, toggle: bool) {
     let Some(window) = app.get_webview_window(PANEL) else {
         return;
@@ -175,6 +193,43 @@ fn show(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>, toggle: bool) {
     }
     let _ = window.show();
     let _ = window.set_focus();
+}
+
+#[cfg(target_os = "linux")]
+fn linux_point(anchor: Option<PhysicalPosition<f64>>) -> Option<(i32, i32)> {
+    anchor.map(|point| (point.x as i32, point.y as i32))
+}
+
+#[cfg(target_os = "linux")]
+fn show(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>, toggle: bool) {
+    use gtk::prelude::*;
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        let Some(window) = handle.get_webview_window(PANEL) else {
+            return;
+        };
+        let Ok(gtk) = window.gtk_window() else { return };
+        let panel = handle.state::<Panel>();
+        if toggle && gtk.is_visible() {
+            gtk.hide();
+            return;
+        }
+        if toggle
+            && panel
+                .blurred
+                .lock()
+                .unwrap()
+                .is_some_and(|last| last.elapsed() < Duration::from_millis(160))
+        {
+            return;
+        }
+        let mut previous = panel.anchor.lock().unwrap();
+        *previous = if toggle { anchor } else { anchor.or(*previous) };
+        let height = panel.height.lock().unwrap().unwrap_or(265);
+        linux::panel::place(&gtk, linux_point(*previous), height);
+        gtk.show_all();
+        gtk.present();
+    });
 }
 
 #[cfg(windows)]
@@ -336,7 +391,7 @@ fn main() {
                     .decorations(false)
                     .transparent(true)
                     .shadow(false)
-                    .resizable(false)
+                    .resizable(cfg!(target_os = "linux"))
                     .skip_taskbar(true)
                     .always_on_top(true)
                     .inner_size(360.0, 265.0)
@@ -345,6 +400,8 @@ fn main() {
                             && matches!(url.host_str(), Some("localhost" | "tauri.localhost"))
                     })
                     .build()?;
+            #[cfg(target_os = "linux")]
+            linux::panel::configure(&window.gtk_window()?);
             #[cfg(target_os = "macos")]
             macos::install(&window, demo)?;
             #[cfg(not(target_os = "macos"))]
@@ -352,7 +409,8 @@ fn main() {
                 let events = window.clone();
                 window.on_window_event(move |event| match event {
                     WindowEvent::Focused(false)
-                        if !demo && events.is_visible().unwrap_or(false) =>
+                        if (cfg!(target_os = "linux") || !demo)
+                            && events.is_visible().unwrap_or(false) =>
                     {
                         *events.state::<Panel>().blurred.lock().unwrap() = Some(Instant::now());
                         let _ = events.hide();

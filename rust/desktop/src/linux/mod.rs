@@ -1,3 +1,5 @@
+pub mod panel;
+
 use crate::{show, tray_image};
 use gtk::gio::{self, BusNameWatcherFlags, BusType, DBusCallFlags, DBusConnection, DBusNodeInfo};
 use gtk::glib::{
@@ -120,12 +122,12 @@ fn pixmaps(update: bool) -> Vec<(i32, i32, Vec<u8>)> {
         const ICON: &[u8] = include_bytes!("../../../../Linux/reelsignal.svg");
         loader.set_size(48, 48);
         if loader.write(ICON).and_then(|()| loader.close()).is_ok()
-            && let Some(pixbuf) = loader.pixbuf()
+            && let Some(pixbuf) = loader.pixbuf().filter(|pixbuf| pixbuf.has_alpha())
         {
             let rgba = pixbuf.read_pixel_bytes();
             let mut argb = Vec::with_capacity(48 * 48 * 4);
             for row in rgba.chunks(pixbuf.rowstride() as usize) {
-                for pixel in row.chunks_exact(4).take(pixbuf.width() as usize) {
+                for pixel in row.as_chunks::<4>().0.iter().take(pixbuf.width() as usize) {
                     argb.extend_from_slice(&[pixel[3], pixel[0], pixel[1], pixel[2]]);
                 }
             }
@@ -136,7 +138,9 @@ fn pixmaps(update: bool) -> Vec<(i32, i32, Vec<u8>)> {
     // The StatusNotifier wire format sends alpha first, in network byte order.
     let argb = image
         .rgba()
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .flat_map(|pixel| [pixel[3], pixel[0], pixel[1], pixel[2]])
         .collect();
     vec![(image.width() as i32, image.height() as i32, argb)]

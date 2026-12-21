@@ -3176,6 +3176,7 @@ name = "reelsignal"
 version = "0.1.12"
 dependencies = [
  "gtk",
+ "libloading",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
