@@ -1,0 +1,19 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": {
+        "depends": [
+          "libgtk-layer-shell0"
+        ]
+      },
+      "rpm": {
+        "depends": [
+          "gtk-layer-shell",
+          "gtk3",
+          "webkit2gtk4.1",
+          "librsvg2"
+        ]
+      }
+    }
+  }
+}

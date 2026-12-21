@@ -17,7 +17,7 @@ The checked-in [menu screenshot](images/menu-bar.png) defines the playback panel
 
 ## Build and run the Rust app
 
-The Rust engine owns provider sign-in, playback polling, metadata, Discord IPC, preferences, and credential storage. Tauri supplies the system tray and platform WebView. The workspace keeps its lockfile and the WebView uses checked-in assets.
+The Rust engine owns provider sign-in, playback polling, metadata, Discord IPC, preferences, and credential storage. Tauri supplies the platform WebView and the Windows tray integration. Rust uses native AppKit on macOS and the StatusNotifier protocol on Linux. The workspace keeps its lockfile and the WebView uses checked-in assets.
 
 From the repository root, use Rust 1.97 or later:
 
@@ -29,7 +29,7 @@ node --test rust/desktop/tests/ui.test.mjs
 cargo run --locked -p reelsignal --features custom-protocol
 ```
 
-Launch with `-- --show` to open the panel immediately. Use `-- --demo` for the playback fixture or `-- --demo-idle` for the connected idle state. On macOS, click the menu-bar icon after launch. Fixture mode uses the sample in the checked-in menu screenshot and runs without loading the credential vault, polling providers, publishing Discord activity, registering login items, or checking GitHub releases.
+Launch with `-- --show` to open the panel immediately. Use `-- --demo` for the playback fixture or `-- --demo-idle` for the connected idle state. On macOS, click the menu-bar icon after launch. On Linux, add `--tray-only` to either fixture to start with the panel closed and exercise the tray entry point. Fixture mode uses the sample in the checked-in menu screenshot and runs without loading the credential vault, polling providers, publishing Discord activity, registering login items, or checking GitHub releases.
 
 For packaged builds, run the following commands from `rust/desktop` using Node.js and the Tauri CLI. Packages are written under the workspace's `target` directory.
 
@@ -39,8 +39,9 @@ For packaged builds, run the following commands from `rust/desktop` using Node.j
 | macOS universal | Xcode command-line tools and both Rust macOS architecture targets | `npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app,dmg -- --locked` |
 | Windows | Visual Studio C++ Build Tools with the Windows SDK, Rust MSVC target, Microsoft Edge WebView2 | `npx --yes @tauri-apps/cli@2 build --bundles nsis -- --locked` |
 | Debian 12+ and Ubuntu | GTK 3, WebKitGTK 4.1, Ayatana AppIndicator, D-Bus and an unlocked Secret Service keyring | `npx --yes @tauri-apps/cli@2 build --bundles deb,appimage -- --locked` |
+| Fedora | GTK 3, WebKitGTK 4.1, GTK layer-shell, D-Bus and an unlocked Secret Service keyring | `npx --yes @tauri-apps/cli@2 build --bundles rpm -- --locked` |
 
-Debian/Ubuntu developers can install the native build libraries with `sudo apt install build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev`. The [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) cover equivalent packages for other distributions. On Linux start the installed app from the application launcher, then choose **Open ReelSignal** from the tray menu. Tray placement depends on the desktop compositor.
+Debian/Ubuntu developers can install the native build libraries with `sudo apt install build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev`. The [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) cover equivalent packages for other distributions. On Linux, start the installed app and click the ReelSignal tray icon to toggle the popout. Quit is in the playback footer. The desktop must provide a StatusNotifier tray host. Placement uses the coordinates sent by that host. On Wayland the compact surface uses version 4 or newer of the layer-shell protocol. If the tray host supplies no coordinates, layer-shell placement uses the top-right area of the primary output, as in the GTK reference. Compositors without compatible layer-shell choose the ordinary window's position.
 
 Use an installed bundle for browser callback testing. It registers `reelsignal://trakt`. Trakt uses the existing public client and the provider's [authorization code flow with PKCE](https://developer.trakt.tv/docs/authentication-oauth). The **Advanced** connection settings accept another public client with the same registered redirect URI.
 
@@ -90,3 +91,9 @@ On the MacBook's Retina display, native mouse clicks opened and toggled the Rust
 The side-by-side evidence is in `target/macos-parity/retina-comparison.png`. It includes the status items and equivalent idle, playback and Connections states. The Mac formatting and strict Clippy checks, Rust tests, and both UI contract tests passed. The Debian ARM64 build, tests and X11 panel smoke passed. Windows x64 cross-compilation passed. Native Windows and Wayland runtime tests were outside this follow-up.
 
 The native status item and popover are in `d0c8867`. The Mac appearance, fixture and service-status changes are in `faca0ec`.
+
+## Linux tray verification
+
+The ARM64 Debian package was exercised under Xvfb with a local StatusNotifier watcher. The watcher received registration, confirmed the item advertised no menu and called the same primary activation method a desktop tray uses. The 360-pixel-wide panel opened at the supplied top-right coordinates, toggled closed and reopened. Playback, Settings and expanded Connections measured 244, 313 and 472 pixels high. Escape returned to the playback size, moving focus to an outside window dismissed the panel, and Quit in the footer exited the fixture. The Fedora 44 ARM64 container installed the RPM and resolved its runtime libraries. The two placement unit tests, twelve engine tests, four UI tests and the macOS build check also passed.
+
+Live KDE and COSMIC tray clicks on Wayland are pending. That check covers theme rendering, placement relative to the actual icon, repeated toggle, dismissal when clicking bare desktop and Quit.
