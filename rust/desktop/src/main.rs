@@ -1,12 +1,17 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[cfg(target_os = "macos")]
+mod macos;
 mod updates;
 
 use reelsignal_core::engine::{Action, Engine, Handle, Snapshot};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(target_os = "macos"))]
+use std::time::Instant;
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
+#[cfg(not(target_os = "macos"))]
 use tauri::{
-    AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
-    WebviewWindowBuilder, WindowEvent,
+    LogicalSize, PhysicalPosition, WebviewWindow, WindowEvent,
     image::Image,
     tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
 };
@@ -16,8 +21,10 @@ use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
 const PANEL: &str = "panel";
+#[cfg(not(target_os = "macos"))]
 const TRAY: &str = "reelsignal";
 
+#[cfg(not(target_os = "macos"))]
 #[derive(Default)]
 struct Panel {
     blurred: std::sync::Mutex<Option<Instant>>,
@@ -78,6 +85,9 @@ fn autostart(
 
 #[tauri::command]
 fn hide_panel(app: AppHandle) {
+    #[cfg(target_os = "macos")]
+    macos::hide(&app);
+    #[cfg(not(target_os = "macos"))]
     if let Some(window) = app.get_webview_window(PANEL) {
         let _ = window.hide();
     }
@@ -85,8 +95,11 @@ fn hide_panel(app: AppHandle) {
 
 #[tauri::command]
 fn resize_panel(app: AppHandle, height: u32) {
+    let height = height.clamp(125, 560);
+    #[cfg(target_os = "macos")]
+    macos::resize(&app, height);
+    #[cfg(not(target_os = "macos"))]
     if let Some(window) = app.get_webview_window(PANEL) {
-        let height = height.clamp(125, 560);
         let _ = window.set_size(LogicalSize::new(360, height));
         let panel = app.state::<Panel>();
         if let Some(anchor) = *panel.anchor.lock().unwrap() {
@@ -101,6 +114,7 @@ async fn quit(app: AppHandle) {
     app.exit(0);
 }
 
+#[cfg(not(target_os = "macos"))]
 fn position(window: &WebviewWindow, point: PhysicalPosition<f64>) {
     let Ok(Some(monitor)) = window.monitor_from_point(point.x, point.y) else {
         return;
@@ -115,15 +129,11 @@ fn position(window: &WebviewWindow, point: PhysicalPosition<f64>) {
     let right = (work.position.x + work.size.width as i32 - size.width as i32 - margin).max(left);
     let bottom = (work.position.y + work.size.height as i32 - size.height as i32 - margin).max(top);
     let x = (point.x.round() as i32 - size.width as i32 / 2).clamp(left, right);
-    #[cfg(target_os = "macos")]
-    let y = top;
-    #[cfg(not(target_os = "macos"))]
     let y = (point.y.round() as i32 - size.height as i32 - 16).clamp(top, bottom);
-    #[cfg(target_os = "macos")]
-    let _ = bottom;
     let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
+#[cfg(not(target_os = "macos"))]
 fn show(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>, toggle: bool) {
     let Some(window) = app.get_webview_window(PANEL) else {
         return;
@@ -153,15 +163,13 @@ fn show(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>, toggle: bool) {
     let _ = window.set_focus();
 }
 
+#[cfg(not(target_os = "macos"))]
 fn tray(app: &AppHandle, demo: bool) -> tauri::Result<()> {
     let tray = TrayIconBuilder::with_id(TRAY).tooltip(if demo {
         "ReelSignal (fixture)"
     } else {
         "ReelSignal"
     });
-    #[cfg(target_os = "macos")]
-    let tray = tray.icon_templated(tray_image(false));
-    #[cfg(not(target_os = "macos"))]
     let tray = tray.icon(tray_image(false));
     #[cfg(target_os = "linux")]
     let tray = {
@@ -198,6 +206,7 @@ async fn quit_app(app: AppHandle) {
     quit(app).await;
 }
 
+#[cfg(not(target_os = "macos"))]
 fn tray_image(update: bool) -> Image<'static> {
     const TV: [&str; 13] = [
         "..................",
@@ -235,14 +244,16 @@ fn tray_image(update: bool) -> Image<'static> {
         for x in 0..36 {
             let row = (y / 2_i32) - 3;
             let fill = (0..13).contains(&row) && mark[row as usize].as_bytes()[x / 2] == b'#';
-            let color = if cfg!(target_os = "macos") { 0 } else { 230 };
-            rgba.extend_from_slice(&[color, color, color, if fill { 255 } else { 0 }]);
+            rgba.extend_from_slice(&[230, 230, 230, if fill { 255 } else { 0 }]);
         }
     }
     Image::new_owned(rgba, 36, 36)
 }
 
 fn update_badge(app: &AppHandle, available: bool) {
+    #[cfg(target_os = "macos")]
+    macos::badge(app, available);
+    #[cfg(not(target_os = "macos"))]
     if let Some(tray) = app.tray_by_id(TRAY) {
         let _ = tray.set_icon(Some(tray_image(available)));
         let _ = tray.set_tooltip(Some(if available {
@@ -253,11 +264,18 @@ fn update_badge(app: &AppHandle, available: bool) {
     }
 }
 
+fn open_panel(app: &AppHandle) {
+    #[cfg(target_os = "macos")]
+    macos::show(app);
+    #[cfg(not(target_os = "macos"))]
+    show(app, None, false);
+}
+
 fn callback(app: AppHandle, url: Url) {
     tauri::async_runtime::spawn(async move {
         let _ = app.state::<Handle>().callback(url).await;
         if !app.state::<Handle>().snapshot().demo {
-            show(&app, None, false);
+            open_panel(&app);
         }
     });
 }
@@ -267,7 +285,7 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
             if !argv.iter().any(|arg| arg.starts_with("reelsignal:")) {
-                show(app, None, false);
+                open_panel(app);
             }
         }))
         .plugin(tauri_plugin_deep_link::init())
@@ -300,6 +318,7 @@ fn main() {
                 .to_owned();
             let (engine, handle) = Engine::new(demo, language, key);
             app.manage(handle);
+            #[cfg(not(target_os = "macos"))]
             app.manage(Panel::default());
             app.manage(updates::Updates::default());
             tauri::async_runtime::spawn(engine.run());
@@ -325,29 +344,25 @@ fn main() {
                     })
                     .build()?;
             #[cfg(target_os = "macos")]
+            macos::install(&window, demo)?;
+            #[cfg(not(target_os = "macos"))]
             {
-                use tauri::window::{Effect, EffectState, EffectsBuilder};
-                let _ = window.set_effects(
-                    EffectsBuilder::new()
-                        .effect(Effect::Popover)
-                        .state(EffectState::Active)
-                        .radius(18.0)
-                        .build(),
-                );
+                let events = window.clone();
+                window.on_window_event(move |event| match event {
+                    WindowEvent::Focused(false)
+                        if !demo && events.is_visible().unwrap_or(false) =>
+                    {
+                        *events.state::<Panel>().blurred.lock().unwrap() = Some(Instant::now());
+                        let _ = events.hide();
+                    }
+                    WindowEvent::CloseRequested { api, .. } => {
+                        api.prevent_close();
+                        let _ = events.hide();
+                    }
+                    _ => {}
+                });
+                tray(app.handle(), demo)?;
             }
-            let events = window.clone();
-            window.on_window_event(move |event| match event {
-                WindowEvent::Focused(false) if !demo && events.is_visible().unwrap_or(false) => {
-                    *events.state::<Panel>().blurred.lock().unwrap() = Some(Instant::now());
-                    let _ = events.hide();
-                }
-                WindowEvent::CloseRequested { api, .. } => {
-                    api.prevent_close();
-                    let _ = events.hide();
-                }
-                _ => {}
-            });
-            tray(app.handle(), demo)?;
             let handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
                 for url in event.urls() {
@@ -360,8 +375,8 @@ fn main() {
                     callback(app.handle().clone(), url);
                 }
             }
-            if demo || std::env::args().any(|arg| arg == "--show") {
-                show(app.handle(), None, false);
+            if (demo && !cfg!(target_os = "macos")) || std::env::args().any(|arg| arg == "--show") {
+                open_panel(app.handle());
             }
             if !demo {
                 let app = app.handle().clone();
