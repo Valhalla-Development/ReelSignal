@@ -1,5 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod updates;
@@ -8,20 +10,18 @@ use reelsignal_core::engine::{Action, Engine, Handle, Snapshot};
 use std::time::Duration;
 #[cfg(not(target_os = "macos"))]
 use std::time::Instant;
+#[cfg(windows)]
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
 #[cfg(not(target_os = "macos"))]
-use tauri::{
-    LogicalSize, PhysicalPosition, WebviewWindow, WindowEvent,
-    image::Image,
-    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-};
+use tauri::{LogicalSize, PhysicalPosition, WebviewWindow, WindowEvent, image::Image};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
 const PANEL: &str = "panel";
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 const TRAY: &str = "reelsignal";
 
 #[cfg(not(target_os = "macos"))]
@@ -177,7 +177,7 @@ fn show(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>, toggle: bool) {
     let _ = window.set_focus();
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn tray(app: &AppHandle, demo: bool) -> tauri::Result<()> {
     let tray = TrayIconBuilder::with_id(TRAY).tooltip(if demo {
         "ReelSignal (fixture)"
@@ -185,21 +185,6 @@ fn tray(app: &AppHandle, demo: bool) -> tauri::Result<()> {
         "ReelSignal"
     });
     let tray = tray.icon(tray_image(false));
-    #[cfg(target_os = "linux")]
-    let tray = {
-        use tauri::menu::{Menu, MenuItem};
-        let open = MenuItem::with_id(app, "open", "Open ReelSignal", true, None::<&str>)?;
-        let quit = MenuItem::with_id(app, "quit", "Quit ReelSignal", true, None::<&str>)?;
-        let menu = Menu::with_items(app, &[&open, &quit])?;
-        tray.menu(&menu)
-            .on_menu_event(|app, event| match event.id().as_ref() {
-                "open" => show(app, None, true),
-                "quit" => {
-                    tauri::async_runtime::spawn(quit_app(app.clone()));
-                }
-                _ => {}
-            })
-    };
     tray.on_tray_icon_event(|tray, event| {
         if let TrayIconEvent::Click {
             position,
@@ -213,11 +198,6 @@ fn tray(app: &AppHandle, demo: bool) -> tauri::Result<()> {
     })
     .build(app)?;
     Ok(())
-}
-
-#[cfg(target_os = "linux")]
-async fn quit_app(app: AppHandle) {
-    quit(app).await;
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -267,7 +247,9 @@ fn tray_image(update: bool) -> Image<'static> {
 fn update_badge(app: &AppHandle, available: bool) {
     #[cfg(target_os = "macos")]
     macos::badge(app, available);
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(target_os = "linux")]
+    linux::badge(app, available);
+    #[cfg(windows)]
     if let Some(tray) = app.tray_by_id(TRAY) {
         let _ = tray.set_icon(Some(tray_image(available)));
         let _ = tray.set_tooltip(Some(if available {
@@ -381,7 +363,12 @@ fn main() {
                     }
                     _ => {}
                 });
+                #[cfg(windows)]
                 tray(app.handle(), demo)?;
+                #[cfg(target_os = "linux")]
+                if let Err(error) = linux::install(app.handle(), demo) {
+                    eprintln!("ReelSignal could not start its system tray icon: {error}");
+                }
             }
             let handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
@@ -395,7 +382,10 @@ fn main() {
                     callback(app.handle().clone(), url);
                 }
             }
-            if (demo && !cfg!(target_os = "macos")) || std::env::args().any(|arg| arg == "--show") {
+            let demo_auto_open = demo
+                && !cfg!(target_os = "macos")
+                && !(cfg!(target_os = "linux") && std::env::args().any(|arg| arg == "--tray-only"));
+            if demo_auto_open || std::env::args().any(|arg| arg == "--show") {
                 open_panel(app.handle());
             }
             if !demo {
