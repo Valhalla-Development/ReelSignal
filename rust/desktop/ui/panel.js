@@ -45,7 +45,7 @@ function navigate(view, connections = false) {
   $("home").hidden = view !== "home";
   $("settings").hidden = view !== "settings";
   $("log-viewer").hidden = view !== "log";
-  $("wordmark").hidden = view !== "home";
+  $("wordmark").toggleAttribute("hidden", view !== "home");
   $("settings-button").hidden = view !== "home";
   $("back-button").hidden = view === "home";
   text("heading", { home: "ReelSignal", settings: "Settings", log: "Diagnostic Log" }[view]);
