@@ -109,7 +109,7 @@ test("a new native presentation resets navigation before reporting the Home size
     return elements.get(id);
   };
   element("metadata-form").elements = { omdb: element("omdb"), tmdb: element("tmdb") };
-  element("shell").getBoundingClientRect = () => ({ bottom: element("home").hidden ? 470 : 243 });
+  element("shell").getBoundingClientRect = () => ({ height: element("home").hidden ? 470 : 243 });
   const context = createContext({
     document: {
       body: { dataset: {} },

@@ -47,7 +47,9 @@ function values(form) {
 }
 
 function panelHeight() {
-  return Math.ceil($("shell").getBoundingClientRect().bottom + (macos ? 0 : 1));
+  const bounds = $("shell").getBoundingClientRect();
+  if (document.body.dataset.os === "linux") return Math.ceil(bounds.height + 1);
+  return Math.ceil(bounds.bottom + (macos ? 0 : 1));
 }
 
 function sizePanel() {
@@ -83,7 +85,6 @@ function navigate(view, connections = false) {
       $("trakt-client").value = snapshot.settings.trakt_client;
     }
   }
-  sizePanel();
 }
 
 function status(button, service, label) {
@@ -371,6 +372,7 @@ window.reelSignalPrepareOpen = (request) => {
   if (request === lastOpenRequest) return;
   lastOpenRequest = request;
   // Finish the view change while hidden. Native code waits for this measured height before showing.
+  if (document.body.dataset.os === "linux") window.scrollTo?.(0, 0);
   $("settings").scrollTop = 0;
   $("log-viewer").scrollTop = 0;
   for (const section of $("settings").querySelectorAll("details[open]")) section.open = false;

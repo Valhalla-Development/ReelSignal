@@ -54,6 +54,7 @@ svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width:
   z-index: -1;
 }
 body[data-os=windows], body[data-os=linux] { padding-top: 0; }
+body[data-os=linux] :is(#settings, #log-viewer) { max-height: none; overflow: visible; }
 body[data-os=windows] #shell::before, body[data-os=linux] #shell::before { display: none; }
 .toolbar { min-height: 43px; padding: 0 13px 0 14px; display: flex; align-items: center; gap: 8px; }
 .wordmark { width: 19px; height: 19px; color: var(--secondary); stroke: none; }

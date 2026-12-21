@@ -96,4 +96,10 @@ The native status item and popover are in `d0c8867`. The Mac appearance, fixture
 
 The ARM64 Debian package was exercised under Xvfb with a local StatusNotifier watcher. The watcher received registration, confirmed the item advertised no menu and called the same primary activation method a desktop tray uses. The 360-pixel-wide panel opened at the supplied top-right coordinates, toggled closed and reopened. Playback, Settings and expanded Connections measured 244, 313 and 472 pixels high. Escape returned to the playback size, moving focus to an outside window dismissed the panel, and Quit in the footer exited the fixture. The Fedora 44 ARM64 container installed the RPM and resolved its runtime libraries. The two placement unit tests, twelve engine tests, four UI tests and the macOS build check also passed.
 
-Live KDE and COSMIC tray clicks on Wayland are pending. That check covers theme rendering, placement relative to the actual icon, repeated toggle, dismissal when clicking bare desktop and Quit.
+## Short-display tray verification
+
+The Fedora KDE 45 ARM64 guest ran the binary extracted from the test RPM in demo mode at 1280 × 960 and 150% scale. Real primary clicks on the Plasma Wayland bottom tray opened Home centered over the icon. Settings and expanded Connections grew upward while the lower controls stayed above the dock. With enough sections expanded to exceed the available height, scrolling reached Launch at Login. A bare desktop click dismissed Connections, reopening displayed compact Home, and Quit removed the fixture tray icon. The guest's original mode was restored.
+
+The final rebuild adds a short focus settling period to the fallback window path used by X11. The final Debian package passed the 1280 × 410 Xvfb tray watcher test. Home and Settings measured 244 and 313 pixels high, and the expanded Settings panel was capped at 378 pixels. The bottom edge stayed fixed on resize. Reopening after a tray toggle or outside dismissal returned to the Home height, and Quit exited.
+
+The macOS build and Windows x64 cross-check passed. Native macOS and Windows reopen behavior, COSMIC Wayland, and multiple physical outputs were outside this follow-up's live test.

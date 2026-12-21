@@ -83,13 +83,10 @@ fn present_panel(window: tauri::WebviewWindow, request: u32, height: u32) {
         macos::present(height);
         #[cfg(target_os = "linux")]
         {
-            use gtk::prelude::*;
             let panel = window.state::<Panel>();
             if let Ok(gtk) = window.gtk_window() {
                 let anchor = *panel.anchor.lock().unwrap();
-                linux::panel::place(&gtk, linux_point(anchor), height as i32);
-                gtk.show_all();
-                gtk.present();
+                linux::panel::present(&gtk, linux_point(anchor), height as i32);
             }
         }
         #[cfg(windows)]
@@ -116,7 +113,16 @@ const TRAY: &str = "reelsignal";
 #[derive(Default)]
 struct Panel {
     blurred: std::sync::Mutex<Option<Instant>>,
+    #[cfg(target_os = "linux")]
+    focused: std::sync::atomic::AtomicBool,
     anchor: std::sync::Mutex<Option<PhysicalPosition<f64>>>,
+}
+
+#[cfg(not(target_os = "macos"))]
+fn dismiss_blurred(window: &tauri::WebviewWindow) {
+    *window.state::<Panel>().blurred.lock().unwrap() = Some(Instant::now());
+    cancel_open(window);
+    let _ = window.hide();
 }
 
 #[tauri::command]
@@ -207,9 +213,11 @@ fn resize_panel(app: AppHandle, height: u32) {
     {
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
+            use gtk::prelude::WidgetExt;
             let panel = handle.state::<Panel>();
             if let Some(window) = handle.get_webview_window(PANEL)
                 && let Ok(gtk) = window.gtk_window()
+                && gtk.is_visible()
             {
                 let anchor = *panel.anchor.lock().unwrap();
                 linux::panel::place(&gtk, linux_point(anchor), height as i32);
@@ -292,6 +300,9 @@ fn show(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>, toggle: bool) {
         let panel = handle.state::<Panel>();
         if gtk.is_visible() {
             if toggle {
+                panel
+                    .focused
+                    .store(false, std::sync::atomic::Ordering::Relaxed);
                 gtk.hide();
             }
             return;
@@ -491,13 +502,38 @@ fn main() {
             {
                 let events = window.clone();
                 window.on_window_event(move |event| match event {
-                    WindowEvent::Focused(false)
-                        if (cfg!(target_os = "linux") || !demo)
-                            && events.is_visible().unwrap_or(false) =>
-                    {
-                        *events.state::<Panel>().blurred.lock().unwrap() = Some(Instant::now());
-                        cancel_open(&events);
-                        let _ = events.hide();
+                    WindowEvent::Focused(focused) => {
+                        let panel = events.state::<Panel>();
+                        #[cfg(target_os = "linux")]
+                        // A remapped GTK window can emit focus loss before receiving focus.
+                        let dismiss = panel
+                            .focused
+                            .swap(*focused, std::sync::atomic::Ordering::Relaxed)
+                            && !*focused;
+                        #[cfg(windows)]
+                        let dismiss = !*focused && !demo;
+                        if dismiss && events.is_visible().unwrap_or(false) {
+                            #[cfg(target_os = "linux")]
+                            if !linux::panel::uses_layer_shell() {
+                                let events = events.clone();
+                                // X11 can briefly drop focus while applying a new mapped geometry.
+                                gtk::glib::timeout_add_local_once(
+                                    Duration::from_millis(40),
+                                    move || {
+                                        if !events
+                                            .state::<Panel>()
+                                            .focused
+                                            .load(std::sync::atomic::Ordering::Relaxed)
+                                            && events.is_visible().unwrap_or(false)
+                                        {
+                                            dismiss_blurred(&events);
+                                        }
+                                    },
+                                );
+                                return;
+                            }
+                            dismiss_blurred(&events);
+                        }
                     }
                     WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();

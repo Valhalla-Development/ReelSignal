@@ -6,6 +6,7 @@ use std::sync::OnceLock;
 pub const WIDTH: i32 = 360;
 const GAP: i32 = 4;
 const FALLBACK_PANEL_HEIGHT: i32 = 32;
+const PANEL_HALF_HEIGHT: i32 = 12;
 
 #[repr(i32)]
 #[derive(Clone, Copy)]
@@ -67,51 +68,133 @@ pub fn configure(window: &gtk::ApplicationWindow) {
         unsafe {
             (layer.init)(window);
             (layer.layer)(window, 3); // GTK_LAYER_SHELL_LAYER_OVERLAY
-            (layer.zone)(window, -1); // Margins are relative to the full output.
+            (layer.zone)(window, 0); // Respect desktop panels without reserving any screen space.
             (layer.keyboard)(window, 2); // GTK_LAYER_SHELL_KEYBOARD_MODE_ON_DEMAND
         }
     }
 }
 
+pub fn uses_layer_shell() -> bool {
+    LAYER_SHELL.get().is_some_and(Option::is_some)
+}
+
+pub fn present(window: &gtk::ApplicationWindow, point: Option<(i32, i32)>, height: i32) {
+    place(window, point, height);
+    window.show_all();
+    window.present();
+    if !uses_layer_shell() && point.is_some() {
+        let window = window.clone();
+        gtk::glib::idle_add_local_once(move || {
+            if window.is_visible() {
+                // GTK can restore the last X11 position on map. Apply the anchor after mapping.
+                place(&window, point, height);
+            }
+        });
+    }
+}
+
 pub fn place(window: &gtk::ApplicationWindow, point: Option<(i32, i32)>, height: i32) {
-    window.resize(WIDTH, height);
     let display = WidgetExt::display(window);
+    let point = logical_point(point, plasma_scale());
     let monitor = point
         .and_then(|(x, y)| display.monitor_at_point(x, y))
         .or_else(|| display.primary_monitor())
         .or_else(|| display.monitor(0));
-    let Some(monitor) = monitor else { return };
-    let bounds = monitor.geometry();
-    let layer = LAYER_SHELL.get().and_then(Option::as_ref);
-    let area = if layer.is_some() {
-        bounds
-    } else {
-        monitor.workarea()
+    let Some(monitor) = monitor else {
+        window.resize(WIDTH, height);
+        return;
     };
-    let (x, y, bottom) = placement(bounds, area, point, height);
-    if let Some(layer) = layer {
-        let window = window.upcast_ref::<gtk::Window>().to_glib_none().0;
+    let bounds = monitor.geometry();
+    let area = monitor.workarea();
+    let placement = placement(bounds, area, point, height);
+    window.resize(placement.width, placement.height);
+    if let Some(layer) = LAYER_SHELL.get().and_then(Option::as_ref) {
+        // Layer surfaces use the GTK toplevel's size request for subsequent configures.
+        window.set_size_request(placement.width, placement.height);
+        let surface = window.upcast_ref::<gtk::Window>().to_glib_none().0;
         unsafe {
-            (layer.monitor)(window, monitor.to_glib_none().0);
+            (layer.monitor)(surface, monitor.to_glib_none().0);
             for (edge, anchored, margin) in [
-                (Edge::Left, true, x - bounds.x()),
+                (Edge::Left, true, placement.x - area.x()),
                 (Edge::Right, false, 0),
-                (Edge::Top, !bottom, y - bounds.y()),
                 (
-                    Edge::Bottom,
-                    bottom,
-                    bounds.y() + bounds.height() - y - height,
+                    Edge::Top,
+                    !placement.above,
+                    if point.is_none() && area == bounds {
+                        FALLBACK_PANEL_HEIGHT
+                    } else {
+                        GAP
+                    },
                 ),
+                (Edge::Bottom, placement.above, GAP),
             ] {
-                (layer.anchor)(window, edge, i32::from(anchored));
-                (layer.margin)(window, edge, margin.max(0));
+                (layer.anchor)(surface, edge, i32::from(anchored));
+                (layer.margin)(surface, edge, margin.max(0));
             }
         }
     } else if point.is_some() {
-        window.move_(x, y);
+        window.move_(placement.x, placement.y);
     } else {
         window.set_position(gtk::WindowPosition::Center);
     }
+}
+
+fn plasma_scale() -> f64 {
+    let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|desktop| {
+        desktop
+            .split(':')
+            .any(|name| name.eq_ignore_ascii_case("KDE"))
+    });
+    if !kde || LAYER_SHELL.get().is_none_or(Option::is_none) {
+        return 1.0;
+    }
+
+    // Plasma sends XWayland coordinates to StatusNotifier clients, even native Wayland clients.
+    // Read only the scale entry. KConfig group and key annotations can prevent GLib from
+    // parsing the rest of this file as a standard key file.
+    std::fs::read_to_string(gtk::glib::user_config_dir().join("kwinrc"))
+        .ok()
+        .as_deref()
+        .and_then(xwayland_scale)
+        .unwrap_or(1.0)
+}
+
+fn xwayland_scale(config: &str) -> Option<f64> {
+    config
+        .lines()
+        .map(str::trim)
+        .skip_while(|line| *line != "[Xwayland]")
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .find_map(|line| {
+            let (key, value) = line.split_once('=')?;
+            if key.trim() != "Scale" {
+                return None;
+            }
+            value
+                .trim()
+                .parse::<f64>()
+                .ok()
+                .filter(|scale| scale.is_finite() && *scale > 0.0)
+        })
+}
+
+fn logical_point(point: Option<(i32, i32)>, scale: f64) -> Option<(i32, i32)> {
+    point.map(|(x, y)| {
+        (
+            (f64::from(x) / scale).round() as i32,
+            (f64::from(y) / scale).round() as i32,
+        )
+    })
+}
+
+#[derive(Debug, PartialEq)]
+struct Placement {
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    above: bool,
 }
 
 fn placement(
@@ -119,31 +202,31 @@ fn placement(
     area: Rectangle,
     point: Option<(i32, i32)>,
     height: i32,
-) -> (i32, i32, bool) {
+) -> Placement {
     let left = area.x() + GAP;
-    let right = (area.x() + area.width() - WIDTH - GAP).max(left);
+    let width = WIDTH.min((area.width() - 2 * GAP).max(1));
+    let right = (area.x() + area.width() - width - GAP).max(left);
     let top = area.y() + GAP;
-    let bottom = (area.y() + area.height() - height - GAP).max(top);
-    let Some((x, y)) = point else {
-        return (
-            right.min((bounds.x() + bounds.width() - WIDTH - 240).max(left)),
-            (bounds.y() + FALLBACK_PANEL_HEIGHT).clamp(top, bottom),
-            false,
-        );
-    };
-    let above = y > bounds.y() + bounds.height() / 2;
-    // Hosts can supply a pointer position inside the item or the item's edge.
-    // Leave room for the rest of the tray before clamping to the available area.
-    let y = if above {
-        y - GAP - 12 - height
+    let bottom = (area.y() + area.height() - GAP).max(top + 1);
+    let (x, tray_y) =
+        point.unwrap_or((right + width / 2 - 240, bounds.y() + FALLBACK_PANEL_HEIGHT));
+    let above = tray_y > bounds.y() + bounds.height() / 2;
+    // GDK can report the whole output on Wayland. The click gives an upper bound on
+    // the available height while the compositor supplies the actual panel boundary.
+    let edge = if above {
+        (tray_y - PANEL_HALF_HEIGHT - GAP).clamp(top + 1, bottom)
     } else {
-        y + GAP + 12
+        (tray_y + PANEL_HALF_HEIGHT + GAP).clamp(top, bottom - 1)
     };
-    (
-        (x - WIDTH / 2).clamp(left, right),
-        y.clamp(top, bottom),
+    let room = if above { edge - top } else { bottom - edge };
+    let height = height.min(room);
+    Placement {
+        x: (x - width / 2).clamp(left, right),
+        y: if above { edge - height } else { edge },
+        width,
+        height,
         above,
-    )
+    }
 }
 
 #[cfg(test)]
@@ -151,26 +234,52 @@ mod tests {
     use super::*;
 
     #[test]
-    fn anchors_to_tray_edge_on_scaled_or_secondary_output() {
-        let monitor = Rectangle::new(-1200, 40, 1200, 800);
+    fn fractional_plasma_coordinates_keep_bottom_edge_fixed() {
+        let monitor = Rectangle::new(0, 0, 1280, 640);
+        let raw = Some((1590, 937));
+        let scale =
+            xwayland_scale("[Other]\nScale=2\n[Xwayland]\nScale=1.5\n[Next]\nScale=3").unwrap();
+        let click = logical_point(raw, scale);
+        assert_eq!(click, Some((1060, 625)));
+        let home = placement(monitor, monitor, click, 244);
+        let settings = placement(monitor, monitor, click, 472);
+        assert!(home.above && settings.above);
+        assert_eq!(home.x, 880);
+        assert_eq!(home.y + home.height, settings.y + settings.height);
+        assert_eq!(settings.y, home.y - (472 - 244));
+    }
+
+    #[test]
+    fn short_work_area_caps_nested_views_above_the_tray() {
+        let monitor = Rectangle::new(-1200, 40, 1200, 400);
+        let work = Rectangle::new(-1200, 60, 1200, 335);
+        let settings = placement(monitor, work, Some((-100, 418)), 550);
         assert_eq!(
-            placement(monitor, monitor, Some((-520, 57)), 180),
-            (-700, 73, false)
-        );
-        assert_eq!(
-            placement(monitor, monitor, Some((-100, 820)), 180),
-            (-364, 624, true)
+            settings,
+            Placement {
+                x: -364,
+                y: 64,
+                width: 360,
+                height: 327,
+                above: true
+            }
         );
     }
 
     #[test]
-    fn respects_x11_work_area_and_uses_top_right_without_coordinates() {
+    fn top_tray_and_missing_coordinates_stay_inside_work_area() {
         let monitor = Rectangle::new(0, 0, 1600, 900);
         let work = Rectangle::new(0, 40, 1600, 860);
         assert_eq!(
             placement(monitor, work, Some((1560, 15)), 260),
-            (1236, 44, false)
+            Placement {
+                x: 1236,
+                y: 44,
+                width: 360,
+                height: 260,
+                above: false
+            }
         );
-        assert_eq!(placement(monitor, monitor, None, 260), (1000, 32, false));
+        assert_eq!(placement(monitor, monitor, None, 260).x, 996);
     }
 }
