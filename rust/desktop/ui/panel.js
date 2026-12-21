@@ -9,6 +9,11 @@ let quickWasVisible = false;
 const pending = new Set();
 const errors = { Trakt: "trakt-error", Plex: "plex-error", Jellyfin: "jellyfin-error" };
 const localErrors = {};
+const metadataForm = $("metadata-form");
+const metadataFields = [metadataForm.elements.omdb, metadataForm.elements.tmdb];
+const metadataSave = metadataForm.querySelector("button");
+const metadataEdits = new Set();
+const savedKeyMask = "••••••••";
 const rows = new Map([...document.querySelectorAll("[data-service]")].map((row) => [row.dataset.service, row]));
 
 document.body.dataset.os = /Windows/i.test(navigator.userAgent) ? "windows" :
@@ -156,10 +161,7 @@ function preferences() {
   }
   $("sharing").checked = settings.sharing;
   $("sharing").disabled = !connected.length;
-  $("clear-omdb-label").hidden = !keys[0];
-  $("clear-tmdb-label").hidden = !keys[1];
-  $("metadata-form").elements.omdb.placeholder = keys[0] ? "Saved in credential store" : "OMDb API key";
-  $("metadata-form").elements.tmdb.placeholder = keys[1] ? "Saved in credential store" : "TMDB API key";
+  refreshMetadataFields(keys);
   $("trakt-advanced").hidden = services.Trakt.connected;
   $("quick-instructions").hidden = !quick;
   text("quick-code", quick || "");
@@ -276,14 +278,43 @@ $("jellyfin-form").addEventListener("submit", async (event) => {
   }
 });
 
-$("metadata-form").addEventListener("submit", async (event) => {
+function refreshMetadataFields(keys) {
+  for (const [index, field] of metadataFields.entries()) {
+    const value = keys[index] ? savedKeyMask : "";
+    if (!metadataEdits.has(field) && field.value !== value) field.value = value;
+  }
+}
+
+for (const field of metadataFields) {
+  field.addEventListener("focus", () => {
+    if (field.value === savedKeyMask && !metadataEdits.has(field)) field.select();
+  });
+  field.addEventListener("input", () => {
+    // The saved value stays in the credential store. Discard any mask left after the first edit.
+    if (!metadataEdits.has(field)) field.value = field.value.replaceAll("•", "");
+    metadataEdits.add(field);
+    metadataSave.disabled = false;
+  });
+}
+
+metadataForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  const form = event.currentTarget;
-  const { omdb, tmdb } = values(form);
-  if (await act(() => send("metadata", {
-    omdb: $("clear-omdb").checked ? "" : omdb.trim() || null,
-    tmdb: $("clear-tmdb").checked ? "" : tmdb.trim() || null,
-  }))) form.reset();
+  if (metadataSave.disabled) return;
+
+  const [omdb, tmdb] = metadataFields.map((field) =>
+    metadataEdits.has(field) ? field.value.trim() : null
+  );
+  metadataSave.disabled = true;
+  for (const field of metadataFields) field.disabled = true;
+  try {
+    if (await act(() => send("metadata", { omdb, tmdb }))) {
+      metadataEdits.clear();
+      if (snapshot) refreshMetadataFields(snapshot.keys);
+    }
+  } finally {
+    for (const field of metadataFields) field.disabled = false;
+    metadataSave.disabled = metadataEdits.size === 0;
+  }
 });
 
 $("ids-form").addEventListener("submit", (event) => {
