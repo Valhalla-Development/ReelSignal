@@ -503,6 +503,7 @@ fn main() {
                 let events = window.clone();
                 window.on_window_event(move |event| match event {
                     WindowEvent::Focused(focused) => {
+                        #[cfg(target_os = "linux")]
                         let panel = events.state::<Panel>();
                         #[cfg(target_os = "linux")]
                         // A remapped GTK window can emit focus loss before receiving focus.
