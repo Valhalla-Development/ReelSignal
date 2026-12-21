@@ -29,7 +29,7 @@ node --test rust/desktop/tests/ui.test.mjs
 cargo run --locked -p reelsignal --features custom-protocol
 ```
 
-Launch with `-- --show` to open the panel immediately. Use `-- --demo` to exercise playback layout and preferences against the repository fixture. Fixture mode uses the sample in the checked-in menu screenshot and runs without loading the credential vault, polling providers, publishing Discord activity, registering login items, or checking GitHub releases.
+Launch with `-- --show` to open the panel immediately. Use `-- --demo` for the playback fixture or `-- --demo-idle` for the connected idle state. On macOS, click the menu-bar icon after launch. Fixture mode uses the sample in the checked-in menu screenshot and runs without loading the credential vault, polling providers, publishing Discord activity, registering login items, or checking GitHub releases.
 
 For packaged builds, run the following commands from `rust/desktop` using Node.js and the Tauri CLI. Packages are written under the workspace's `target` directory.
 
@@ -69,3 +69,24 @@ Use an installed bundle for browser callback testing. It registers `reelsignal:/
 | `160b0a6` | Desktop app and platform integration |
 | `2c36362` | Preferences navigation regression and visual refinements |
 | `f9bdb01` | Debian tray dependency metadata |
+
+
+## macOS menu-bar verification
+
+The macOS branch uses an AppKit status item with the system `play.tv` symbol. Rust hosts the shared WebView inside a transient `NSPopover`, with the status button as the anchor. AppKit provides the arrow, material and menu-bar appearance. The panel shows Trakt and Discord alongside any connected Plex or Jellyfin services. Linux and Windows use their existing tray entry points.
+
+The debug fixture has a separate bundle identifier and no Trakt URL registration. Build it from `rust/desktop`:
+
+```sh
+npx --yes @tauri-apps/cli@2 build --debug --bundles app \
+  --config '{"productName":"ReelSignal Rust Fixture","identifier":"org.valhalladev.ReelSignal.RustFixture","plugins":{"deep-link":{"desktop":{"schemes":[]}}}}' \
+  -- --locked
+```
+
+Open **ReelSignal Rust Fixture.app**, then click its menu-bar symbol. The packaged fixture uses sample data by default. Passing `--demo-idle` selects the idle state. The local signed test copy is `target/macos-parity/ReelSignal Rust Fixture.app`.
+
+On the MacBook's Retina display, native mouse clicks opened and toggled the Rust popover and opened the Swift reference at the same menu-bar location. The Rust icon and the already open popover moved together from x=909 to x=823 points when the menu bar reflowed. The popover stayed at y=28 points, just under the icon. A click on a verified blank test window dismissed the popover. Settings and Connections showed the expected fixture statuses. The test used isolated data and the Mac's current dark appearance.
+
+The side-by-side evidence is in `target/macos-parity/retina-comparison.png`. It includes the status items and equivalent idle, playback and Connections states. The Mac formatting and strict Clippy checks, Rust tests, and both UI contract tests passed. The Debian ARM64 build, tests and X11 panel smoke passed. Windows x64 cross-compilation passed. Native Windows and Wayland runtime tests were outside this follow-up.
+
+The native status item and popover are in `d0c8867`. The Mac appearance, fixture and service-status changes are in `faca0ec`.
