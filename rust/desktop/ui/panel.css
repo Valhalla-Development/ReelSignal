@@ -116,3 +116,45 @@ label input:not([type=checkbox]), label select { width: 56%; }
 .home-error { margin: 0 13px 8px; }
 #quick-code { font-size: 20px; letter-spacing: .12em; }
 #log-text { min-height: 150px; max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+
+/* AppKit paints the popover material, outline and arrow on macOS. */
+body[data-os=macos] {
+  padding: 0;
+  --text: CanvasText;
+  --secondary: color-mix(in srgb, CanvasText 61%, transparent);
+  --line: color-mix(in srgb, CanvasText 17%, transparent);
+  --surface: color-mix(in srgb, CanvasText 8%, transparent);
+  --card: color-mix(in srgb, CanvasText 6%, transparent);
+  --accent: AccentColor;
+  --track: color-mix(in srgb, CanvasText 15%, transparent);
+  --green: #30b853;
+  --red: #e44a40;
+  --amber: #e99022;
+}
+body[data-os=macos] #shell { background: transparent; border: none; border-radius: 0; }
+body[data-os=macos] #shell::before { display: none; }
+body[data-os=macos] #shell:focus { outline: none; }
+body[data-os=macos] .toolbar { height: 44px; padding: 0 14px 0 16px; }
+body[data-os=macos] .toolbar h1 { font-size: 13px; font-weight: 600; }
+body[data-os=macos] .wordmark { width: 17px; height: 17px; }
+body[data-os=macos] #home { gap: 0; padding-bottom: 10px; }
+body[data-os=macos] #home:has(#connect-source:not([hidden])) { padding-bottom: 0; }
+body[data-os=macos] .card { margin: 0 12px; padding: 13.5px; border-color: color-mix(in srgb, var(--line) 55%, transparent); }
+body[data-os=macos] .media-title { font-size: 15px; font-weight: 600; }
+body[data-os=macos] .subtitle { font-size: 12px; white-space: normal; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+body[data-os=macos] .idle { min-height: 48px; }
+body[data-os=macos] .idle svg { width: 44px; height: 22px; }
+body[data-os=macos] .progress { margin-top: 13px; font-size: 10px; font-weight: 400; }
+body[data-os=macos] progress { height: 6px; }
+body[data-os=macos] #connect-source { height: 45px; padding: 0 16px; }
+body[data-os=macos] footer { height: 33px; padding: 0 13px 0 16px; gap: 12px; font-size: 11px; color: var(--secondary); }
+body[data-os=macos] footer .status { gap: 4px; font-weight: 400; }
+body[data-os=macos] footer .status i { width: 11px; height: 11px; }
+body[data-os=macos] footer .status[data-status=Connected] i::before { color: #fff; }
+body[data-os=macos] footer .status[data-status=SignedOut] i::before { content: "−"; font-size: 8px; line-height: 1; }
+body[data-os=macos] footer .status[data-status=Unavailable] i::before { content: "!"; font-size: 7px; line-height: 1; }
+body[data-os=macos] footer .status[data-status=Checking] i::before { content: "…"; font-size: 7px; line-height: 1; }
+body[data-os=macos] footer[data-page]:not([data-page=home]) .status { display: none; }
+body[data-os=macos] #settings, body[data-os=macos] #log-viewer { max-height: 410px; overflow-y: auto; scrollbar-width: thin; padding: 10px 16px 12px; border-top: 1px solid var(--line); }
+body[data-os=macos] #settings > details:first-of-type { border-top: 0; padding-top: 0; }
+body[data-os=macos] .switch:checked { background: AccentColor; }

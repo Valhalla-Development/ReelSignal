@@ -13,6 +13,15 @@ const rows = new Map([...document.querySelectorAll("[data-service]")].map((row) 
 
 document.body.dataset.os = /Windows/i.test(navigator.userAgent) ? "windows" :
   /Macintosh/i.test(navigator.userAgent) ? "macos" : "linux";
+const macos = document.body.dataset.os === "macos";
+
+if (macos) {
+  $("shell").tabIndex = -1;
+  $("home").append($("connect-source"));
+  $("connect-source").textContent = "Connect a service…";
+  $("shell").append($("panel-footer"));
+  void invoke("app_version").then((version) => text("footer-version", "Version " + version));
+}
 
 function send(action, values = {}) {
   return invoke("perform", { action: { action, ...values } });
@@ -33,7 +42,7 @@ function values(form) {
 }
 
 function sizePanel() {
-  const next = Math.ceil($("shell").getBoundingClientRect().bottom + 1);
+  const next = Math.ceil($("shell").getBoundingClientRect().bottom + (macos ? 0 : 1));
   if (next !== height) {
     height = next;
     void invoke("resize_panel", { height }).catch(console.error);
@@ -49,6 +58,10 @@ function navigate(view, connections = false) {
   $("settings-button").hidden = view !== "home";
   $("back-button").hidden = view === "home";
   text("heading", { home: "ReelSignal", settings: "Settings", log: "Diagnostic Log" }[view]);
+  if (macos) {
+    $("panel-footer").dataset.page = view;
+    $("footer-version").hidden = view !== "settings";
+  }
   if (connections) $("connections").open = true;
   notice("home-error", "");
   notice("settings-error", "");
@@ -83,7 +96,19 @@ function playback() {
   text("idle-text", message);
   const source = item?.source ?? (services[settings.source]?.connected ? settings.source :
     ["Plex", "Jellyfin", "Trakt"].find((service) => services[service].connected));
-  status($("source-status"), source ? services[source].status : "SignedOut", source || "Playback");
+  if (macos) {
+    status($("source-status"), services.Trakt.status, "Trakt");
+    for (const name of ["Plex", "Jellyfin"]) {
+      const button = $(name.toLowerCase() + "-status");
+      button.hidden = !services[name].connected;
+      status(button, services[name].status, name);
+    }
+    const state = source ? services[source].status : "SignedOut";
+    const symbols = { Connected: "tv-outline", Checking: "status-clock", Unavailable: "status-offline", SignedOut: "link" };
+    $("idle-icon").setAttribute("href", "#" + symbols[state]);
+  } else {
+    status($("source-status"), source ? services[source].status : "SignedOut", source || "Playback");
+  }
   status($("discord-status"), snapshot.discord, settings.sharing ? "Discord" : "Discord paused");
 
   if (item) {
@@ -292,7 +317,9 @@ $("poster-image").addEventListener("error", () => { $("poster-image").hidden = t
 $("settings-button").addEventListener("click", () => navigate("settings"));
 $("back-button").addEventListener("click", () => navigate(page === "log" ? "settings" : "home"));
 $("connect-source").addEventListener("click", () => navigate("settings", true));
-$("source-status").addEventListener("click", () => navigate("settings", true));
+for (const provider of ["source-status", "plex-status", "jellyfin-status"]) {
+  $(provider).addEventListener("click", () => navigate("settings", true));
+}
 $("quit").addEventListener("click", () => void invoke("quit"));
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {

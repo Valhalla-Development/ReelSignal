@@ -24,6 +24,7 @@ struct Controls {
     button: Retained<NSStatusBarButton>,
     popover: Retained<NSPopover>,
     fixture: bool,
+    webview: WebviewWindow,
 }
 
 define_class!(
@@ -55,6 +56,12 @@ define_class!(
     }
 
     unsafe impl NSPopoverDelegate for PopoverController {
+        #[unsafe(method(popoverDidShow:))]
+        fn popover_did_show(&self, _notification: &NSNotification) {
+            // Enter the document at its root. Tab can still reach the first real control.
+            let _ = self.ivars().webview.eval("document.getElementById('shell')?.focus({ preventScroll: true })");
+        }
+
         #[unsafe(method(popoverWillClose:))]
         fn popover_will_close(&self, _notification: &NSNotification) {
             self.ivars().button.highlight(false);
@@ -115,6 +122,7 @@ impl PopoverController {
 }
 
 pub fn install(window: &WebviewWindow, fixture: bool) -> tauri::Result<()> {
+    let webview_window = window.clone();
     window.with_webview(move |webview| {
         let mtm = MainThreadMarker::new().expect("Tauri calls with_webview on the main thread");
         // Tauri owns this WKWebView and guarantees its lifetime here. Retaining the NSView
@@ -147,6 +155,7 @@ pub fn install(window: &WebviewWindow, fixture: bool) -> tauri::Result<()> {
             button,
             popover,
             fixture,
+            webview: webview_window,
         });
         // NSObject's init returns the initialized instance with the ivars above.
         let controller: Retained<PopoverController> = unsafe { msg_send![super(controller), init] };

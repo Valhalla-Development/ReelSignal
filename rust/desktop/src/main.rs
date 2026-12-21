@@ -32,8 +32,22 @@ struct Panel {
 }
 
 #[tauri::command]
-fn snapshot(engine: tauri::State<'_, Handle>) -> Snapshot {
-    engine.snapshot()
+fn snapshot(engine: tauri::State<'_, Handle>, fixture: tauri::State<'_, Fixture>) -> Snapshot {
+    let mut snapshot = engine.snapshot();
+    if fixture.idle {
+        snapshot.playback = None;
+        snapshot.message = "Nothing playing".into();
+    }
+    snapshot
+}
+
+struct Fixture {
+    idle: bool,
+}
+
+#[tauri::command]
+fn app_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
 }
 
 #[tauri::command]
@@ -281,7 +295,11 @@ fn callback(app: AppHandle, url: Url) {
 }
 
 fn main() {
-    let demo = std::env::args().any(|value| value == "--demo");
+    let context = tauri::generate_context!();
+    let fixture_bundle = cfg!(all(debug_assertions, target_os = "macos"))
+        && context.config().identifier == "org.valhalladev.ReelSignal.RustFixture";
+    let idle = std::env::args().any(|value| value == "--demo-idle");
+    let demo = fixture_bundle || idle || std::env::args().any(|value| value == "--demo");
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
             if !argv.iter().any(|arg| arg.starts_with("reelsignal:")) {
@@ -298,6 +316,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            app_version,
             perform,
             active_link,
             autostart,
@@ -318,6 +337,7 @@ fn main() {
                 .to_owned();
             let (engine, handle) = Engine::new(demo, language, key);
             app.manage(handle);
+            app.manage(Fixture { idle });
             #[cfg(not(target_os = "macos"))]
             app.manage(Panel::default());
             app.manage(updates::Updates::default());
@@ -389,7 +409,7 @@ fn main() {
             }
             Ok(())
         })
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("initialize ReelSignal desktop")
         .run(|app, event| {
             if let tauri::RunEvent::ExitRequested {
