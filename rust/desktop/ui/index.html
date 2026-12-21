@@ -1,0 +1,157 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light dark">
+  <title>ReelSignal</title>
+  <link rel="stylesheet" href="panel.css">
+  <script src="panel.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="tv" viewBox="0 0 24 24"><rect x="2.5" y="4" width="19" height="13" rx="2" fill="currentColor" opacity=".35"/><path d="M9 18.5h6m-4-11 5 3-5 3Z" fill="currentColor"/></symbol>
+    <symbol id="settings" viewBox="0 0 24 24"><path d="m9.7 3-.5 2.1-1.8 1-2-.6-2.3 4 1.6 1.5v2l-1.6 1.5 2.3 4 2-.6 1.8 1 .5 2.1h4.6l.5-2.1 1.8-1 2 .6 2.3-4-1.6-1.5v-2l1.6-1.5-2.3-4-2 .6-1.8-1-.5-2.1Z"/><circle cx="12" cy="12" r="3"/></symbol>
+    <symbol id="back" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+    <symbol id="power" viewBox="0 0 24 24"><path d="M12 2v10M7 5a9 9 0 1 0 10 0"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M6 18 18 6M8 6h10v10"/></symbol>
+    <symbol id="film" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 3v18M16 3v18M4 8h4m-4 8h4m8-8h4m-4 8h4"/></symbol>
+    <symbol id="link" viewBox="0 0 24 24"><path d="m10 14 4-4m-6 6-1 1a3.5 3.5 0 0 1-5-5l4-4a3.5 3.5 0 0 1 5 0m2 8a3.5 3.5 0 0 0 5 0l4-4a3.5 3.5 0 0 0-5-5l-1 1"/></symbol>
+    <symbol id="photo" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1"/><path d="m4 17 5-4 3 2 3-4 6 5"/></symbol>
+    <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 12h10m4 0h4M3 18h5m4 0h9"/><circle cx="10" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></symbol>
+    <symbol id="file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6ZM14 3v5h4M9 12h6m-6 4h6"/></symbol>
+  </svg>
+  <main id="shell">
+    <header class="toolbar">
+      <button id="back-button" class="icon-button" aria-label="Back" hidden><svg><use href="#back"/></svg></button>
+      <svg id="wordmark" class="icon wordmark"><use href="#tv"/></svg>
+      <h1 id="heading">ReelSignal</h1>
+      <button id="settings-button" class="icon-button" aria-label="Settings" title="Settings"><svg><use href="#settings"/></svg></button>
+    </header>
+
+    <section id="home" aria-label="Playback">
+      <div class="card">
+        <div id="playing" hidden>
+          <button id="active-link" class="title-link">
+            <span class="poster">
+              <svg><use href="#film"/></svg>
+              <img id="poster-image" alt="" hidden>
+            </span>
+            <span class="description">
+              <span class="eyebrow">Now watching</span>
+              <span id="title" class="media-title"></span>
+              <span id="subtitle" class="subtitle"></span>
+            </span>
+            <svg class="open-icon"><use href="#external"/></svg>
+          </button>
+          <div class="progress">
+            <progress id="played" aria-label="Playback progress" max="1" value="0"></progress>
+            <span id="remaining" aria-label="Time remaining"></span>
+          </div>
+        </div>
+        <div id="idle" class="idle">
+          <svg><use href="#link"/></svg>
+          <div><strong id="idle-text">Checking playback…</strong>
+            <button id="connect-source" class="text-button" hidden>Connect a playback service</button>
+          </div>
+        </div>
+      </div>
+      <footer>
+        <button id="source-status" class="status" data-status="Checking" title="Connections"><i></i><span>Playback</span></button>
+        <button id="discord-status" class="status" data-status="Checking" title="Discord"><i></i><span>Discord</span></button>
+        <button id="quit" class="icon-button" aria-label="Quit ReelSignal" title="Quit ReelSignal"><svg><use href="#power"/></svg></button>
+      </footer>
+    </section>
+
+    <section id="settings" hidden aria-label="Preferences">
+      <p id="app-issue" class="error" role="alert" hidden></p>
+      <details id="connections">
+        <summary><svg><use href="#link"/></svg>Connections</summary>
+        <div class="stack">
+          <article class="service" data-service="Trakt">
+            <img src="assets/trakt.svg" alt=""><div><strong>Trakt</strong><small class="provider-status">Signed out</small></div>
+            <button class="connection">Connect</button>
+          </article>
+          <details id="trakt-advanced" class="advanced">
+            <summary>Advanced</summary>
+            <label>Client ID <input id="trakt-client" placeholder="Use ReelSignal’s default" autocomplete="off"></label>
+            <div class="field"><span>Redirect URI</span><code>reelsignal://trakt</code></div>
+          </details>
+          <p id="trakt-error" class="error" role="alert" hidden></p>
+          <article class="service" data-service="Plex">
+            <img src="assets/plex.svg" alt=""><div><strong>Plex</strong><small class="provider-status">Signed out</small></div>
+            <button class="connection">Connect</button>
+          </article>
+          <form id="plex-form" hidden>
+            <label>Server URL <input name="server" placeholder="http://plex.local:32400" required></label>
+            <label>Plex username <input name="username" autocomplete="username" required></label>
+            <label>Plex token <input name="token" type="password" autocomplete="off" required></label>
+            <button type="submit">Save Plex Connection</button>
+          </form>
+          <p id="plex-error" class="error" role="alert" hidden></p>
+          <article class="service" data-service="Jellyfin">
+            <img src="assets/jellyfin.svg" alt=""><div><strong>Jellyfin</strong><small class="provider-status">Signed out</small></div>
+            <button class="connection">Connect</button>
+          </article>
+          <form id="jellyfin-form" hidden>
+            <label>Server URL <input name="server" placeholder="https://jellyfin.example.com" required></label>
+            <label>Sign-in method <select id="jellyfin-method" name="method"><option value="quick">Quick Connect</option><option value="password">Username and password</option></select></label>
+            <div id="jellyfin-password" class="stack" hidden>
+              <label>Username <input name="username" autocomplete="username"></label>
+              <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+            </div>
+            <button id="jellyfin-submit" type="submit">Get Quick Connect Code</button>
+          </form>
+          <div id="quick-instructions" class="stack" hidden>
+            <strong id="quick-code"></strong>
+            <small>Enter this code in a signed-in Jellyfin client under Quick Connect.</small>
+          </div>
+          <p id="jellyfin-error" class="error" role="alert" hidden></p>
+          <label id="source-picker" hidden>Presence Source
+            <select id="select-source"><option value="">Automatic</option><option>Plex</option><option>Jellyfin</option><option>Trakt</option></select>
+          </label>
+        </div>
+      </details>
+      <details id="artwork">
+        <summary><svg><use href="#photo"/></svg>Artwork and Ratings</summary>
+        <form id="metadata-form">
+          <label>OMDb API key <input name="omdb" type="password" autocomplete="off"></label>
+          <label id="clear-omdb-label" class="check-row" hidden><span>Remove saved OMDb key</span><input id="clear-omdb" type="checkbox"></label>
+          <label>TMDB API key <input name="tmdb" type="password" autocomplete="off"></label>
+          <label id="clear-tmdb-label" class="check-row" hidden><span>Remove saved TMDB key</span><input id="clear-tmdb" type="checkbox"></label>
+          <button type="submit">Save Metadata Keys</button>
+          <small id="artwork-issue" hidden></small>
+        </form>
+      </details>
+      <details id="application-ids">
+        <summary><svg><use href="#sliders"/></svg>Discord Application IDs</summary>
+        <form id="ids-form">
+          <label>Movies <input name="movie" inputmode="numeric" pattern="[0-9]*"></label>
+          <label>TV shows <input name="series" inputmode="numeric" pattern="[0-9]*"></label>
+          <button type="submit">Save Application IDs</button>
+        </form>
+      </details>
+      <label class="check-row preference"><span>Share on Discord</span><input id="sharing" class="switch" type="checkbox"></label>
+      <div class="preference action-row">
+        <button id="update-check">Check for Updates</button>
+        <button id="update-install" class="text-button" hidden>Update available</button>
+        <small id="update-message"></small>
+      </div>
+      <div class="preference">
+        <button id="view-log" class="button-with-icon"><svg><use href="#file"/></svg>View Log</button>
+        <label class="check-row"><span>Launch at Login</span><input id="login" class="switch" type="checkbox"></label>
+      </div>
+      <p id="settings-error" class="error" role="alert" hidden></p>
+    </section>
+
+    <section id="log-viewer" hidden>
+      <div class="action-row">
+        <select id="log-file" aria-label="Log file"><option value="current">Current log</option><option value="previous">Previous log</option></select>
+        <button id="reload-log">Reload</button>
+      </div>
+      <pre id="log-text" tabindex="0"></pre>
+    </section>
+    <p id="home-error" class="error home-error" role="alert" hidden></p>
+  </main>
+</body>
+</html>

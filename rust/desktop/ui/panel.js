@@ -1,0 +1,310 @@
+"use strict";
+
+const { invoke } = window.__TAURI__.core;
+const $ = (id) => document.getElementById(id);
+let snapshot;
+let page = "home";
+let height;
+let quickWasVisible = false;
+const pending = new Set();
+const errors = { Trakt: "trakt-error", Plex: "plex-error", Jellyfin: "jellyfin-error" };
+const localErrors = {};
+const rows = new Map([...document.querySelectorAll("[data-service]")].map((row) => [row.dataset.service, row]));
+
+document.body.dataset.os = /Windows/i.test(navigator.userAgent) ? "windows" :
+  /Macintosh/i.test(navigator.userAgent) ? "macos" : "linux";
+
+function send(action, values = {}) {
+  return invoke("perform", { action: { action, ...values } });
+}
+
+function text(id, value) {
+  const element = $(id);
+  if (element.textContent !== value) element.textContent = value;
+}
+
+function notice(id, content) {
+  text(id, content || "");
+  $(id).hidden = !content;
+}
+
+function values(form) {
+  return Object.fromEntries(new FormData(form));
+}
+
+function sizePanel() {
+  const next = Math.ceil($("shell").getBoundingClientRect().bottom + 1);
+  if (next !== height) {
+    height = next;
+    void invoke("resize_panel", { height }).catch(console.error);
+  }
+}
+
+function navigate(view, connections = false) {
+  page = view;
+  $("home").hidden = view !== "home";
+  $("settings").hidden = view !== "settings";
+  $("log-viewer").hidden = view !== "log";
+  $("wordmark").hidden = view !== "home";
+  $("settings-button").hidden = view !== "home";
+  $("back-button").hidden = view === "home";
+  text("heading", { home: "ReelSignal", settings: "Settings", log: "Diagnostic Log" }[view]);
+  if (connections) $("connections").open = true;
+  notice("home-error", "");
+  notice("settings-error", "");
+  if (view === "settings") {
+    invoke("autostart", { enabled: null }).then((enabled) => { $("login").checked = enabled; })
+      .catch((error) => notice("settings-error", String(error)));
+    if (snapshot) {
+      $("ids-form").elements.movie.value = snapshot.settings.movie_id;
+      $("ids-form").elements.series.value = snapshot.settings.series_id;
+      $("trakt-client").value = snapshot.settings.trakt_client;
+    }
+  }
+  sizePanel();
+}
+
+function status(button, service, label) {
+  button.dataset.status = service;
+  button.querySelector("span").textContent = label;
+  const state = service.replace("SignedOut", "Signed out");
+  button.setAttribute("aria-label", label + statusSuffix(state));
+}
+
+function statusSuffix(state) {
+  return state ? " · " + state : "";
+}
+
+function playback() {
+  const { playback: item, metadata, message, services, settings, demo } = snapshot;
+  $("playing").hidden = !item;
+  $("idle").hidden = Boolean(item);
+  $("connect-source").hidden = Object.values(services).some((service) => service.connected);
+  text("idle-text", message);
+  const source = item?.source ?? (services[settings.source]?.connected ? settings.source :
+    ["Plex", "Jellyfin", "Trakt"].find((service) => services[service].connected));
+  status($("source-status"), source ? services[source].status : "SignedOut", source || "Playback");
+  status($("discord-status"), snapshot.discord, settings.sharing ? "Discord" : "Discord paused");
+
+  if (item) {
+    const { content } = item;
+    text("title", item.title);
+    const subtitle = content.kind === "episode" ?
+      ["S" + content.season + " E" + content.number, content.title].filter(Boolean).join(" · ") :
+      [item.year || "Movie", metadata.rating && ("★ " + metadata.rating.value.toFixed(1) + (metadata.rating.tmdb ? " TMDB" : ""))]
+        .filter(Boolean).join("   ·   ");
+    text("subtitle", subtitle);
+    $("active-link").setAttribute("aria-label", "Open " + item.title + " on " + item.source);
+    const poster = $("poster-image");
+    const path = demo ? "assets/fixture-poster.png" : metadata.poster;
+    if (path && poster.getAttribute("src") !== path) {
+      poster.hidden = true;
+      poster.src = path;
+    } else if (!path) {
+      poster.hidden = true;
+      poster.removeAttribute("src");
+    }
+    clock();
+  }
+}
+
+function clock() {
+  const current = snapshot?.playback;
+  if (!current) return;
+  const now = Date.now() / 1000;
+  const remaining = Math.max(0, Math.ceil(current.end - now));
+  const seconds = String(remaining % 60).padStart(2, "0");
+  const minutes = Math.floor(remaining / 60);
+  const elapsed = Math.max(0, now - current.start);
+  $("played").value = Math.min(1, elapsed / Math.max(1, current.end - current.start));
+  const time = minutes >= 60 ? Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0") : String(minutes);
+  text("remaining", "−" + time + ":" + seconds);
+}
+
+function preferences() {
+  const { services, settings, keys, quick_code: quick, startup_issue: issue, demo } = snapshot;
+  const connected = Object.keys(services).filter((source) => services[source].connected);
+  $("source-picker").hidden = connected.length < 2;
+  $("select-source").value = connected.includes(settings.source) ? settings.source : "";
+  for (const option of $("select-source").options) {
+    option.hidden = Boolean(option.value && !connected.includes(option.value));
+  }
+  $("sharing").checked = settings.sharing;
+  $("sharing").disabled = !connected.length;
+  $("clear-omdb-label").hidden = !keys[0];
+  $("clear-tmdb-label").hidden = !keys[1];
+  $("metadata-form").elements.omdb.placeholder = keys[0] ? "Saved in credential store" : "OMDb API key";
+  $("metadata-form").elements.tmdb.placeholder = keys[1] ? "Saved in credential store" : "TMDB API key";
+  $("trakt-advanced").hidden = services.Trakt.connected;
+  $("quick-instructions").hidden = !quick;
+  text("quick-code", quick || "");
+  if (quick && !quickWasVisible) $("jellyfin-form").hidden = true;
+  quickWasVisible = Boolean(quick);
+  notice("app-issue", issue);
+  notice("artwork-issue", snapshot.metadata.artwork_issue);
+  for (const [name, row] of rows) {
+    const service = services[name];
+    const waiting = name === "Trakt" && snapshot.signing_in;
+    const status = row.querySelector(".provider-status");
+    status.dataset.status = service.status;
+    status.textContent = waiting ? "Waiting for browser" : service.status.replace("SignedOut", "Signed out");
+    const button = row.querySelector(".connection");
+    const editing = name === "Jellyfin" && quick ||
+      (name === "Plex" || name === "Jellyfin") && !$(name.toLowerCase() + "-form").hidden;
+    button.textContent = pending.has(name) ? "Connecting…" :
+      service.connected ? "Disconnect" : editing || waiting ? "Cancel" : "Connect";
+    button.disabled = pending.has(name) || demo;
+    const issue = name === "Trakt" ? snapshot.trakt_issue : name === "Jellyfin" ? snapshot.jellyfin_issue : null;
+    notice(errors[name], localErrors[name] || issue || service.issue);
+  }
+}
+
+async function refresh() {
+  try {
+    snapshot = await invoke("snapshot");
+    playback();
+    preferences();
+    const update = await invoke("status");
+    $("update-check").disabled = update.checking || update.installing || snapshot.demo;
+    $("update-install").hidden = !update.available;
+    $("update-install").disabled = update.installing;
+    text("update-check", update.checking ? "Checking…" : "Check for Updates");
+    text("update-install", update.installing ? "Installing…" : "Update available");
+    text("update-message", update.message);
+  } catch (error) {
+    notice(page === "home" ? "home-error" : "settings-error", String(error));
+  }
+}
+
+async function act(work, provider) {
+  if (provider) {
+    pending.add(provider);
+    delete localErrors[provider];
+    preferences();
+  } else {
+    notice("settings-error", "");
+  }
+  let succeeded = false;
+  try {
+    await work();
+    succeeded = true;
+  } catch (error) {
+    if (provider) localErrors[provider] = String(error);
+    else notice(page === "home" ? "home-error" : "settings-error", String(error));
+  } finally {
+    pending.delete(provider);
+    await refresh();
+  }
+  return succeeded;
+}
+
+for (const [source, row] of rows) {
+  row.querySelector(".connection").addEventListener("click", () => {
+    if (snapshot.services[source].connected) {
+      void act(() => send("disconnect", { source }), source);
+      return;
+    }
+    if (source === "Trakt") {
+      void act(() => snapshot.signing_in ? send("cancel_trakt") :
+        send("trakt", { client: $("trakt-client").value }), source);
+      return;
+    }
+    const form = $(source.toLowerCase() + "-form");
+    delete localErrors[source];
+    if (source === "Jellyfin" && snapshot.quick_code) {
+      void act(() => send("cancel_jellyfin"), source);
+      return;
+    }
+    form.hidden = !form.hidden;
+    if (form.hidden) form.querySelector("[type=password]").value = "";
+    else form.elements.server.focus();
+    preferences();
+  });
+}
+
+$("plex-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (await act(() => send("plex", values(form)), "Plex")) {
+    form.reset();
+    form.hidden = true;
+    preferences();
+  }
+});
+
+$("jellyfin-method").addEventListener("change", () => {
+  const usePassword = $("jellyfin-method").value === "password";
+  $("jellyfin-password").hidden = !usePassword;
+  text("jellyfin-submit", usePassword ? "Sign In to Jellyfin" : "Get Quick Connect Code");
+});
+
+$("jellyfin-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const { server, method, username, password } = values(form);
+  if (method === "quick") {
+    await act(() => send("jellyfin_quick", { server }), "Jellyfin");
+  } else if (await act(() => send("jellyfin_password", { server, username, password }), "Jellyfin")) {
+    form.elements.password.value = "";
+    form.hidden = true;
+    preferences();
+  }
+});
+
+$("metadata-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const { omdb, tmdb } = values(form);
+  if (await act(() => send("metadata", {
+    omdb: $("clear-omdb").checked ? "" : omdb.trim() || null,
+    tmdb: $("clear-tmdb").checked ? "" : tmdb.trim() || null,
+  }))) form.reset();
+});
+
+$("ids-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void act(() => send("discord_ids", values(event.currentTarget)));
+});
+
+async function loadLog() {
+  try {
+    const log = await send("read_log", { previous: $("log-file").value === "previous" });
+    text("log-text", log || "No entries");
+  } catch (error) {
+    text("log-text", String(error));
+  }
+}
+$("view-log").addEventListener("click", () => { navigate("log"); void loadLog(); });
+$("log-file").addEventListener("change", loadLog);
+$("reload-log").addEventListener("click", loadLog);
+$("select-source").addEventListener("change", () => void act(() => send("source", { source: $("select-source").value || null })));
+$("sharing").addEventListener("change", () => void act(() => send("share", { enabled: $("sharing").checked })));
+$("login").addEventListener("change", async () => {
+  const desired = $("login").checked;
+  const succeeded = await act(() => invoke("autostart", { enabled: desired }));
+  $("login").checked = succeeded ? desired : !desired;
+});
+$("update-check").addEventListener("click", () => void act(() => invoke("check")));
+$("update-install").addEventListener("click", () => void act(() => invoke("install")));
+$("active-link").addEventListener("click", () => void act(() => invoke("active_link")));
+$("poster-image").addEventListener("load", () => { $("poster-image").hidden = false; });
+$("poster-image").addEventListener("error", () => { $("poster-image").hidden = true; });
+$("settings-button").addEventListener("click", () => navigate("settings"));
+$("back-button").addEventListener("click", () => navigate(page === "log" ? "settings" : "home"));
+$("connect-source").addEventListener("click", () => navigate("settings", true));
+$("source-status").addEventListener("click", () => navigate("settings", true));
+$("quit").addEventListener("click", () => void invoke("quit"));
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") {
+    if (page === "home") void invoke("hide_panel");
+    else navigate(page === "log" ? "settings" : "home");
+  }
+  if (event.key === "," && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    navigate("settings");
+  }
+});
+new ResizeObserver(sizePanel).observe($("shell"));
+void refresh();
+setInterval(refresh, 850);
+setInterval(clock, 1000);
