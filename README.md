@@ -123,11 +123,19 @@ ReelSignal checks for updates automatically and notifies you when one is availab
 
 ## 💻 Build from Source
 
-### macOS
+The Rust desktop app targets macOS, Windows and Linux. See the [Rust build and verification guide](docs/rust-rewrite.md) for dependencies, platform bundles and the account-free fixture. To launch the Rust tray app from this checkout:
+
+```sh
+cargo run --locked -p reelsignal --features custom-protocol
+```
+
+The Swift/Xcode app and Python/GTK launcher below remain available as references for comparing the Rust version. The release installation instructions above describe the existing published builds.
+
+### Swift macOS reference
 
 Open `ReelSignal.xcodeproj` in Xcode, select the **ReelSignal** scheme and **My Mac**, then run the project. The app appears in the menu bar. A local build can use your own TMDB key in Settings.
 
-### Linux
+### Swift and GTK Linux reference
 
 Build the engine with Swift 6.1 or later:
 
