@@ -1,0 +1,273 @@
+use super::{Failure, append, cache_put, decode, server_url, status_error, valid_server};
+use crate::{Content, Playback, Source, now};
+use reqwest::{Client, StatusCode};
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+use url::Url;
+
+const NAME: &str = "Plex";
+
+#[derive(Clone, Deserialize, Serialize)]
+pub struct Credentials {
+    pub server: Url,
+    token: String,
+    username: String,
+}
+
+impl Credentials {
+    pub fn new(server: &str, token: &str, username: &str) -> Result<Self, Failure> {
+        let server =
+            server_url(server).ok_or(Failure::Input("Enter an HTTP or HTTPS Plex server URL."))?;
+        let (token, username) = (token.trim(), username.trim());
+        if token.is_empty() || username.is_empty() {
+            return Err(Failure::Input("Enter a Plex token and playback username."));
+        }
+        Ok(Self {
+            server,
+            token: token.into(),
+            username: username.into(),
+        })
+    }
+}
+
+#[derive(Deserialize)]
+struct Response {
+    #[serde(rename = "MediaContainer")]
+    container: Container,
+}
+
+#[derive(Deserialize)]
+struct Container {
+    #[serde(rename = "Metadata")]
+    items: Option<Vec<Item>>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Item {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    title: Option<String>,
+    year: Option<i64>,
+    rating_key: Option<String>,
+    grandparent_rating_key: Option<String>,
+    grandparent_title: Option<String>,
+    parent_index: Option<i64>,
+    index: Option<i64>,
+    duration: Option<i64>,
+    view_offset: Option<i64>,
+    #[serde(rename = "User")]
+    user: Option<User>,
+    #[serde(rename = "Player")]
+    player: Option<Player>,
+    #[serde(rename = "Guid")]
+    guids: Option<Vec<Guid>>,
+}
+
+#[derive(Deserialize)]
+struct User {
+    title: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Player {
+    state: String,
+}
+
+#[derive(Deserialize)]
+struct Guid {
+    id: String,
+}
+
+pub struct Plex {
+    http: Client,
+    credential: Credentials,
+    ids: HashMap<String, Vec<String>>,
+}
+
+impl Plex {
+    pub fn new(http: Client, credential: Credentials) -> Self {
+        Self {
+            http,
+            credential,
+            ids: HashMap::new(),
+        }
+    }
+
+    pub async fn watching(&mut self) -> Result<Option<Playback>, Failure> {
+        let response = self.fetch(&["status", "sessions"], &[]).await?;
+        for item in response.container.items.unwrap_or_default() {
+            if let Some(playback) = self.item(item).await {
+                return Ok(Some(playback));
+            }
+        }
+        Ok(None)
+    }
+
+    async fn item(&mut self, item: Item) -> Option<Playback> {
+        if item.player?.state != "playing"
+            || item.user?.title?.to_lowercase() != self.credential.username.to_lowercase()
+        {
+            return None;
+        }
+        let (duration, offset) = (item.duration?, item.view_offset?);
+        if offset < 0 || offset >= duration {
+            return None;
+        }
+        let name = item.title?;
+        let (title, content, key, inline, year) = match item.kind.as_deref()? {
+            "movie" => (
+                name,
+                Content::Movie,
+                item.rating_key.as_deref(),
+                item.guids,
+                item.year,
+            ),
+            "episode" => (
+                item.grandparent_title?,
+                Content::Episode {
+                    season: item.parent_index?,
+                    number: item.index?,
+                    title: Some(name),
+                },
+                item.grandparent_rating_key.as_deref(),
+                None,
+                None,
+            ),
+            _ => return None,
+        };
+        let sampled = now();
+        let ids = self.external_ids(key, inline).await;
+        let imdb = ids
+            .iter()
+            .find_map(|id| id.strip_prefix("imdb://"))
+            .map(str::to_owned);
+        let tmdb = ids
+            .iter()
+            .find_map(|id| id.strip_prefix("tmdb://"))
+            .and_then(|id| id.parse().ok());
+        Some(Playback {
+            source: Source::Plex,
+            title,
+            year,
+            imdb,
+            tmdb,
+            content,
+            link: append(&self.credential.server, &["web", "index.html"]),
+            start: sampled - offset / 1000,
+            end: sampled + (duration - offset - 1) / 1000 + 1,
+            item_id: item.rating_key,
+        })
+    }
+
+    async fn external_ids(&mut self, key: Option<&str>, inline: Option<Vec<Guid>>) -> Vec<String> {
+        let mut ids: Vec<_> = inline
+            .unwrap_or_default()
+            .into_iter()
+            .map(|guid| guid.id)
+            .collect();
+        let Some(key) =
+            key.filter(|key| !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()))
+        else {
+            return ids;
+        };
+        if let Some(saved) = self.ids.get(key) {
+            return saved.clone();
+        }
+        if let Ok(detail) = self
+            .fetch(&["library", "metadata", key], &[("includeGuids", "1")])
+            .await
+        {
+            if let Some(item) = detail
+                .container
+                .items
+                .and_then(|items| items.into_iter().next())
+            {
+                ids.extend(
+                    item.guids
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|guid| guid.id),
+                );
+            }
+            cache_put(&mut self.ids, key.to_owned(), ids.clone());
+        }
+        ids
+    }
+
+    async fn fetch(&self, path: &[&str], query: &[(&str, &str)]) -> Result<Response, Failure> {
+        if !valid_server(&self.credential.server) {
+            return Err(Failure::Input("Enter an HTTP or HTTPS Plex server URL."));
+        }
+        let response = self
+            .http
+            .get(append(&self.credential.server, path))
+            .query(query)
+            .header("Accept", "application/json")
+            .header("X-Plex-Token", &self.credential.token)
+            .header("X-Plex-Product", "ReelSignal")
+            .header("X-Plex-Client-Identifier", "org.valhalladev.ReelSignal")
+            .send()
+            .await
+            .map_err(|_| Failure::Network(NAME))?;
+        if response.status() == StatusCode::OK {
+            decode(response, NAME).await
+        } else {
+            Err(status_error(&response, NAME))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::{fixture::serve, http_client};
+
+    #[tokio::test]
+    async fn filters_sessions_and_looks_up_parent_guids_without_query_tokens() {
+        let (base, server) = serve(&[
+            (
+                "200 OK",
+                r#"{"MediaContainer":{"Metadata":[
+                {"Player":{"state":"paused"},"User":{"title":"viewer"},"title":"Ignore"},
+                {"Player":{"state":"playing"},"User":{"title":"Other"},"title":"Ignore"},
+                {"type":"episode","Player":{"state":"playing"},"User":{"title":"VIEWER"},
+                 "title":"Episode","grandparentTitle":"Show","grandparentRatingKey":"22",
+                 "ratingKey":"25","parentIndex":1,"index":2,"duration":100000,"viewOffset":5000}
+            ]}}"#,
+            ),
+            (
+                "200 OK",
+                r#"{"MediaContainer":{"Metadata":[{"Guid":[{"id":"tmdb://100"},{"id":"imdb://tt100"}]}]}}"#,
+            ),
+        ]);
+        let credentials = Credentials::new(base.as_str(), "fixture-token", "viewer").unwrap();
+        let playback = Plex::new(http_client(), credentials)
+            .watching()
+            .await
+            .unwrap()
+            .unwrap();
+        let requests = server.join().unwrap();
+        assert!(requests[0].starts_with("GET /proxy/status/sessions HTTP"));
+        assert!(requests[0].contains("x-plex-token: fixture-token"));
+        assert!(requests[1].starts_with("GET /proxy/library/metadata/22?includeGuids=1 HTTP"));
+        assert_eq!(playback.title, "Show");
+        assert_eq!(playback.tmdb, Some(100));
+        assert_eq!(playback.link.as_str(), format!("{base}/web/index.html"));
+        assert_eq!(playback.end - playback.start, 100);
+    }
+
+    #[tokio::test]
+    async fn rejects_redirects_on_credentialed_requests() {
+        let (base, server) = serve(&[("302 Found\r\nLocation: https://example.invalid/", "{}")]);
+        let credentials = Credentials::new(base.as_str(), "fixture-token", "viewer").unwrap();
+        assert!(matches!(
+            Plex::new(http_client(), credentials).watching().await,
+            Err(Failure::Http {
+                status: StatusCode::FOUND,
+                ..
+            })
+        ));
+        server.join().unwrap();
+    }
+}

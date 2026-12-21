@@ -1,0 +1,139 @@
+pub mod jellyfin;
+pub mod plex;
+pub mod trakt;
+
+use reqwest::{Client, Response, StatusCode};
+use serde::de::DeserializeOwned;
+use std::{collections::HashMap, hash::Hash, time::Duration};
+use thiserror::Error;
+use url::Url;
+
+#[derive(Debug, Error)]
+pub enum Failure {
+    #[error("{0}")]
+    Input(&'static str),
+    #[error("{0} did not authorize access. Check the connection in Settings.")]
+    Unauthorized(&'static str),
+    #[error("Trakt authorization expired. Sign in again.")]
+    ExpiredTrakt,
+    #[error("The Jellyfin Quick Connect code expired. Start again to get a new one.")]
+    ExpiredQuickConnect,
+    #[error("{provider} returned HTTP {status}.")]
+    Http {
+        provider: &'static str,
+        status: StatusCode,
+        retry_after: Option<Duration>,
+    },
+    #[error("Could not reach {0}.")]
+    Network(&'static str),
+    #[error("{0} did not return a valid response.")]
+    Response(&'static str),
+}
+
+pub fn http_client() -> Client {
+    Client::builder()
+        .user_agent(concat!("ReelSignal/", env!("CARGO_PKG_VERSION")))
+        .timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("Rustls HTTP client configuration")
+}
+
+fn server_url(value: &str) -> Option<Url> {
+    let url = Url::parse(value.trim()).ok()?;
+    valid_server(&url).then_some(url)
+}
+
+fn valid_server(url: &Url) -> bool {
+    matches!(url.scheme(), "http" | "https")
+        && url.host().is_some()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.query().is_none()
+        && url.fragment().is_none()
+}
+
+pub(crate) fn append(url: &Url, segments: &[&str]) -> Url {
+    let mut url = url.clone();
+    url.path_segments_mut()
+        .expect("validated HTTP URL")
+        .pop_if_empty()
+        .extend(segments);
+    url
+}
+
+pub(crate) async fn decode<T: DeserializeOwned>(
+    response: Response,
+    provider: &'static str,
+) -> Result<T, Failure> {
+    response
+        .json()
+        .await
+        .map_err(|_| Failure::Response(provider))
+}
+
+pub(crate) fn status_error(response: &Response, provider: &'static str) -> Failure {
+    let status = response.status();
+    if matches!(status, StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN) {
+        return Failure::Unauthorized(provider);
+    }
+    let retry_after = response
+        .headers()
+        .get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse().ok())
+        .map(Duration::from_secs);
+    Failure::Http {
+        provider,
+        status,
+        retry_after,
+    }
+}
+
+fn cache_put<K: Eq + Hash, V>(cache: &mut HashMap<K, V>, key: K, value: V) {
+    if cache.len() >= 64 {
+        cache.clear();
+    }
+    cache.insert(key, value);
+}
+
+#[cfg(test)]
+pub(crate) mod fixture {
+    use std::{
+        io::{BufRead, BufReader, Write},
+        net::TcpListener,
+        thread,
+    };
+    use url::Url;
+
+    pub fn serve(responses: &[(&str, &str)]) -> (Url, thread::JoinHandle<Vec<String>>) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = Url::parse(&format!("http://{}/proxy", listener.local_addr().unwrap())).unwrap();
+        let responses: Vec<_> = responses
+            .iter()
+            .map(|(status, body)| (status.to_string(), body.to_string()))
+            .collect();
+        let server = thread::spawn(move || {
+            let mut requests = Vec::new();
+            for (status, body) in responses {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(std::time::Duration::from_secs(3)))
+                    .unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut request = String::new();
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                    request.push_str(&line);
+                }
+                requests.push(request);
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+            requests
+        });
+        (url, server)
+    }
+}

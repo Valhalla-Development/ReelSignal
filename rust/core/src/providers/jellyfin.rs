@@ -1,0 +1,398 @@
+use super::{Failure, append, cache_put, decode, server_url, status_error, valid_server};
+use crate::{Content, Playback, Source, now};
+use reqwest::{Client, Method, StatusCode};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::{Value, json};
+use std::collections::HashMap;
+use url::Url;
+use uuid::Uuid;
+
+const NAME: &str = "Jellyfin";
+type Ids = HashMap<String, String>;
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Credentials {
+    pub server: Url,
+    #[serde(rename = "deviceID")]
+    device_id: String,
+    access_token: String,
+    #[serde(rename = "userID")]
+    user_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+pub struct Challenge {
+    pub code: String,
+    secret: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Authorization {
+    authenticated: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Login {
+    access_token: String,
+    user: User,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct User {
+    id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Session {
+    user_id: Option<String>,
+    now_playing_item: Option<Item>,
+    play_state: Option<PlayerState>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct PlayerState {
+    position_ticks: Option<i64>,
+    is_paused: Option<bool>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Item {
+    id: Option<String>,
+    name: Option<String>,
+    #[serde(rename = "Type")]
+    kind: Option<String>,
+    series_id: Option<String>,
+    series_name: Option<String>,
+    index_number: Option<i64>,
+    parent_index_number: Option<i64>,
+    production_year: Option<i64>,
+    run_time_ticks: Option<i64>,
+    provider_ids: Option<Ids>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct Items {
+    items: Vec<Item>,
+}
+
+pub struct Jellyfin {
+    http: Client,
+    server: Url,
+    device_id: String,
+    credential: Option<Credentials>,
+    ids: HashMap<String, Ids>,
+}
+
+impl Jellyfin {
+    pub fn sign_in(http: Client, address: &str) -> Result<Self, Failure> {
+        let address = address.trim();
+        let address = if address.contains("://") {
+            address.to_owned()
+        } else {
+            format!("https://{address}")
+        };
+        let server = server_url(&address).ok_or(Failure::Input(
+            "Enter an HTTP or HTTPS Jellyfin server URL.",
+        ))?;
+        Ok(Self {
+            http,
+            server,
+            device_id: Uuid::new_v4().to_string(),
+            credential: None,
+            ids: HashMap::new(),
+        })
+    }
+
+    pub fn new(http: Client, credential: Credentials) -> Self {
+        Self {
+            http,
+            server: credential.server.clone(),
+            device_id: credential.device_id.clone(),
+            credential: Some(credential),
+            ids: HashMap::new(),
+        }
+    }
+
+    pub async fn initiate(&self) -> Result<Challenge, Failure> {
+        let path = &["QuickConnect", "Initiate"];
+        let challenge: Challenge = match self.fetch(path, &[], Some(json!({}))).await {
+            Err(Failure::Http {
+                status: StatusCode::METHOD_NOT_ALLOWED,
+                ..
+            }) => self.fetch(path, &[], None).await?,
+            result => result?,
+        };
+        if challenge.code.is_empty() || challenge.secret.is_empty() {
+            return Err(Failure::Response(NAME));
+        }
+        Ok(challenge)
+    }
+
+    pub async fn check(&self, challenge: &Challenge) -> Result<bool, Failure> {
+        let result: Authorization = self
+            .fetch(
+                &["QuickConnect", "Connect"],
+                &[("Secret", &challenge.secret)],
+                None,
+            )
+            .await?;
+        Ok(result.authenticated)
+    }
+
+    pub async fn authenticate_quick(&self, challenge: &Challenge) -> Result<Credentials, Failure> {
+        self.authenticate(
+            "AuthenticateWithQuickConnect",
+            json!({"Secret": challenge.secret}),
+        )
+        .await
+    }
+
+    pub async fn authenticate_password(
+        &self,
+        username: &str,
+        password: &str,
+    ) -> Result<Credentials, Failure> {
+        if username.trim().is_empty() || password.is_empty() {
+            return Err(Failure::Input("Enter your Jellyfin username and password."));
+        }
+        self.authenticate(
+            "AuthenticateByName",
+            json!({"Username": username.trim(), "Pw": password}),
+        )
+        .await
+    }
+
+    async fn authenticate(&self, method: &str, body: Value) -> Result<Credentials, Failure> {
+        let login: Login = self.fetch(&["Users", method], &[], Some(body)).await?;
+        if login.access_token.is_empty() || login.user.id.is_empty() {
+            return Err(Failure::Response(NAME));
+        }
+        Ok(Credentials {
+            server: self.server.clone(),
+            device_id: self.device_id.clone(),
+            access_token: login.access_token,
+            user_id: login.user.id,
+        })
+    }
+
+    pub async fn watching(&mut self) -> Result<Option<Playback>, Failure> {
+        let user = self
+            .credential
+            .as_ref()
+            .ok_or(Failure::Unauthorized(NAME))?
+            .user_id
+            .clone();
+        let sessions: Vec<Session> = self.fetch(&["Sessions"], &[], None).await?;
+        for session in sessions
+            .into_iter()
+            .filter(|session| session.user_id.as_deref() == Some(&user))
+        {
+            if let Some(playback) = self.item(session).await {
+                return Ok(Some(playback));
+            }
+        }
+        Ok(None)
+    }
+
+    async fn item(&mut self, session: Session) -> Option<Playback> {
+        let (item, player) = (session.now_playing_item?, session.play_state?);
+        let (duration, offset) = (item.run_time_ticks?, player.position_ticks?);
+        if player.is_paused != Some(false) || offset < 0 || offset >= duration {
+            return None;
+        }
+        let item_name = item.name?;
+        let (title, content, provider_item, inline, year) = match item.kind.as_deref()? {
+            "Movie" => (
+                item_name,
+                Content::Movie,
+                item.id.as_deref(),
+                item.provider_ids.unwrap_or_default(),
+                item.production_year,
+            ),
+            "Episode" => (
+                item.series_name?,
+                Content::Episode {
+                    season: item.parent_index_number?,
+                    number: item.index_number?,
+                    title: Some(item_name),
+                },
+                item.series_id.as_deref(),
+                Ids::new(),
+                None,
+            ),
+            _ => return None,
+        };
+        let sampled = now();
+        let ids = self.external_ids(provider_item, inline).await;
+        let mut link = append(&self.server, &["web", "index.html"]);
+        if let Some(id) = item.id.as_ref().filter(|id| {
+            !id.is_empty()
+                && (Uuid::parse_str(id).is_ok() || id.bytes().all(|b| b.is_ascii_hexdigit()))
+        }) {
+            link.set_fragment(Some(&format!("/details?id={id}")));
+        }
+        Some(Playback {
+            source: Source::Jellyfin,
+            title,
+            year,
+            imdb: ids.get("Imdb").cloned(),
+            tmdb: ids.get("Tmdb").and_then(|id| id.parse().ok()),
+            content,
+            link,
+            start: sampled - offset / 10_000_000,
+            end: sampled + (duration - offset - 1) / 10_000_000 + 1,
+            item_id: item.id,
+        })
+    }
+
+    async fn external_ids(&mut self, item: Option<&str>, mut inline: Ids) -> Ids {
+        let Some(item) =
+            item.filter(|_| !(inline.contains_key("Imdb") && inline.contains_key("Tmdb")))
+        else {
+            return inline;
+        };
+        if let Some(saved) = self.ids.get(item) {
+            return saved.clone();
+        }
+        let result: Result<Items, _> = self
+            .fetch(
+                &["Items"],
+                &[("ids", item), ("fields", "ProviderIds")],
+                None,
+            )
+            .await;
+        if let Ok(result) = result {
+            let detail = result
+                .items
+                .into_iter()
+                .next()
+                .and_then(|item| item.provider_ids)
+                .unwrap_or_default();
+            for (key, value) in detail {
+                inline.entry(key).or_insert(value);
+            }
+            cache_put(&mut self.ids, item.to_owned(), inline.clone());
+        }
+        inline
+    }
+
+    async fn fetch<T: DeserializeOwned>(
+        &self,
+        path: &[&str],
+        query: &[(&str, &str)],
+        post: Option<Value>,
+    ) -> Result<T, Failure> {
+        if !valid_server(&self.server) {
+            return Err(Failure::Input(
+                "Enter an HTTP or HTTPS Jellyfin server URL.",
+            ));
+        }
+        let token = self
+            .credential
+            .as_ref()
+            .map(|credential| credential.access_token.as_str());
+        if [&self.device_id[..], token.unwrap_or_default()]
+            .into_iter()
+            .any(|value| {
+                value
+                    .chars()
+                    .any(|c| c.is_control() || matches!(c, '"' | '\\' | ','))
+            })
+        {
+            return Err(Failure::Response(NAME));
+        }
+        let mut auth = format!(
+            "MediaBrowser Client=\"ReelSignal\", Device=\"{}\", DeviceId=\"{}\", Version=\"{}\"",
+            std::env::consts::OS,
+            self.device_id,
+            env!("CARGO_PKG_VERSION")
+        );
+        if let Some(token) = token {
+            auth.push_str(&format!(", Token=\"{token}\""));
+        }
+        let method = if post.is_some() {
+            Method::POST
+        } else {
+            Method::GET
+        };
+        let mut request = self
+            .http
+            .request(method, append(&self.server, path))
+            .query(query)
+            .header("Accept", "application/json")
+            .header("Authorization", auth);
+        if let Some(body) = post {
+            request = request.json(&body);
+        }
+        let response = request.send().await.map_err(|_| Failure::Network(NAME))?;
+        match (path, response.status()) {
+            (_, StatusCode::OK) => decode(response, NAME).await,
+            (["QuickConnect", "Connect"], StatusCode::NOT_FOUND | StatusCode::GONE) => {
+                Err(Failure::ExpiredQuickConnect)
+            }
+            (
+                ["QuickConnect", "Initiate"],
+                StatusCode::BAD_REQUEST
+                | StatusCode::UNAUTHORIZED
+                | StatusCode::FORBIDDEN
+                | StatusCode::NOT_FOUND,
+            ) => Err(Failure::Input(
+                "Quick Connect is unavailable. Check that it is enabled on the server.",
+            )),
+            _ => Err(status_error(&response, NAME)),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::providers::{fixture::serve, http_client};
+
+    #[tokio::test]
+    async fn quick_connect_supports_old_servers_and_keeps_the_signed_in_user() {
+        let (base, server) = serve(&[
+            ("405 Method Not Allowed", "{}"),
+            ("200 OK", r#"{"Code":"123456","Secret":"fixture-secret"}"#),
+            ("200 OK", r#"{"Authenticated":true}"#),
+            (
+                "200 OK",
+                r#"{"AccessToken":"fixture-access","User":{"Id":"viewer"}}"#,
+            ),
+            (
+                "200 OK",
+                r#"[
+              {"UserId":"other","NowPlayingItem":{"Name":"Ignore"}},
+              {"UserId":"viewer","NowPlayingItem":{"Type":"Movie","Name":"Film","Id":"a0","RunTimeTicks":900000000,
+                "ProviderIds":{"Tmdb":"23","Imdb":"tt23"}},"PlayState":{"IsPaused":false,"PositionTicks":100000000}}
+            ]"#,
+            ),
+        ]);
+        let client = Jellyfin::sign_in(http_client(), base.as_str()).unwrap();
+        let challenge = client.initiate().await.unwrap();
+        assert_eq!(challenge.code, "123456");
+        assert!(client.check(&challenge).await.unwrap());
+        let credential = client.authenticate_quick(&challenge).await.unwrap();
+        let playback = Jellyfin::new(http_client(), credential)
+            .watching()
+            .await
+            .unwrap()
+            .unwrap();
+        let requests = server.join().unwrap();
+        assert!(requests[0].starts_with("POST /proxy/QuickConnect/Initiate HTTP"));
+        assert!(requests[1].starts_with("GET /proxy/QuickConnect/Initiate HTTP"));
+        assert!(requests[4].contains("Token=\"fixture-access\""));
+        assert_eq!(playback.title, "Film");
+        assert_eq!(playback.end - playback.start, 90);
+        assert_eq!(playback.link.fragment(), Some("/details?id=a0"));
+    }
+}
