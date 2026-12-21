@@ -22,6 +22,92 @@ use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_opener::OpenerExt;
 use url::Url;
 
+#[derive(Default)]
+struct Presentation {
+    generation: u32,
+    pending: Option<u32>,
+}
+
+fn prepare_panel(window: &tauri::WebviewWindow, toggle: bool) {
+    let state = window.state::<std::sync::Mutex<Presentation>>();
+    let mut state = state.lock().unwrap();
+    if state.pending.is_some() {
+        if toggle {
+            state.pending = None;
+        }
+        return;
+    }
+    state.generation = state.generation.wrapping_add(1);
+    state.pending = Some(state.generation);
+    drop(state);
+    send_open_request(window);
+}
+
+fn send_open_request(window: &tauri::WebviewWindow) {
+    let request = window
+        .state::<std::sync::Mutex<Presentation>>()
+        .lock()
+        .unwrap()
+        .pending;
+    if let Some(request) = request {
+        let _ = window.eval(format!("window.reelSignalPrepareOpen?.({request})"));
+    }
+}
+
+fn cancel_open(window: &tauri::WebviewWindow) {
+    window
+        .state::<std::sync::Mutex<Presentation>>()
+        .lock()
+        .unwrap()
+        .pending = None;
+}
+
+#[tauri::command]
+fn panel_ready(window: tauri::WebviewWindow) {
+    send_open_request(&window);
+}
+
+#[tauri::command]
+fn present_panel(window: tauri::WebviewWindow, request: u32, height: u32) {
+    let app = window.app_handle().clone();
+    let _ = app.run_on_main_thread(move || {
+        let state = window.state::<std::sync::Mutex<Presentation>>();
+        let mut state = state.lock().unwrap();
+        if state.pending != Some(request) {
+            return;
+        }
+        state.pending = None;
+        drop(state);
+        let height = height.clamp(125, 560);
+        #[cfg(target_os = "macos")]
+        macos::present(height);
+        #[cfg(target_os = "linux")]
+        {
+            use gtk::prelude::*;
+            let panel = window.state::<Panel>();
+            if let Ok(gtk) = window.gtk_window() {
+                let anchor = *panel.anchor.lock().unwrap();
+                linux::panel::place(&gtk, linux_point(anchor), height as i32);
+                gtk.show_all();
+                gtk.present();
+            }
+        }
+        #[cfg(windows)]
+        {
+            let _ = window.set_size(LogicalSize::new(360, height));
+            let anchor = *window.state::<Panel>().anchor.lock().unwrap();
+            match anchor {
+                Some(anchor) => position(&window, anchor, height),
+                None => {
+                    let _ = window.center();
+                }
+            }
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
+    });
+}
+
 const PANEL: &str = "panel";
 #[cfg(windows)]
 const TRAY: &str = "reelsignal";
@@ -31,8 +117,6 @@ const TRAY: &str = "reelsignal";
 struct Panel {
     blurred: std::sync::Mutex<Option<Instant>>,
     anchor: std::sync::Mutex<Option<PhysicalPosition<f64>>>,
-    #[cfg(target_os = "linux")]
-    height: std::sync::Mutex<Option<i32>>,
 }
 
 #[tauri::command]
@@ -103,6 +187,9 @@ fn autostart(
 
 #[tauri::command]
 fn hide_panel(app: AppHandle) {
+    if let Some(window) = app.get_webview_window(PANEL) {
+        cancel_open(&window);
+    }
     #[cfg(target_os = "macos")]
     macos::hide(&app);
     #[cfg(not(target_os = "macos"))]
@@ -121,7 +208,6 @@ fn resize_panel(app: AppHandle, height: u32) {
         let handle = app.clone();
         let _ = app.run_on_main_thread(move || {
             let panel = handle.state::<Panel>();
-            *panel.height.lock().unwrap() = Some(height as i32);
             if let Some(window) = handle.get_webview_window(PANEL)
                 && let Ok(gtk) = window.gtk_window()
             {
@@ -135,7 +221,7 @@ fn resize_panel(app: AppHandle, height: u32) {
         let _ = window.set_size(LogicalSize::new(360, height));
         let panel = app.state::<Panel>();
         if let Some(anchor) = *panel.anchor.lock().unwrap() {
-            position(&window, anchor);
+            position(&window, anchor, height);
         }
     }
 }
@@ -147,13 +233,12 @@ async fn quit(app: AppHandle) {
 }
 
 #[cfg(windows)]
-fn position(window: &WebviewWindow, point: PhysicalPosition<f64>) {
+fn position(window: &WebviewWindow, point: PhysicalPosition<f64>, height: u32) {
     let Ok(Some(monitor)) = window.monitor_from_point(point.x, point.y) else {
         return;
     };
-    let Ok(size) = window.outer_size() else {
-        return;
-    };
+    let size: tauri::PhysicalSize<u32> =
+        LogicalSize::new(360, height).to_physical(monitor.scale_factor());
     let work = monitor.work_area();
     let margin = 4;
     let left = work.position.x + margin;
@@ -171,8 +256,10 @@ fn show(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>, toggle: bool) {
         return;
     };
     let panel = app.state::<Panel>();
-    if toggle && window.is_visible().unwrap_or(false) {
-        let _ = window.hide();
+    if window.is_visible().unwrap_or(false) {
+        if toggle {
+            let _ = window.hide();
+        }
         return;
     }
     if toggle
@@ -185,14 +272,7 @@ fn show(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>, toggle: bool) {
         return;
     }
     *panel.anchor.lock().unwrap() = anchor;
-    match anchor {
-        Some(anchor) => position(&window, anchor),
-        None => {
-            let _ = window.center();
-        }
-    }
-    let _ = window.show();
-    let _ = window.set_focus();
+    prepare_panel(&window, toggle);
 }
 
 #[cfg(target_os = "linux")]
@@ -210,8 +290,10 @@ fn show(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>, toggle: bool) {
         };
         let Ok(gtk) = window.gtk_window() else { return };
         let panel = handle.state::<Panel>();
-        if toggle && gtk.is_visible() {
-            gtk.hide();
+        if gtk.is_visible() {
+            if toggle {
+                gtk.hide();
+            }
             return;
         }
         if toggle
@@ -225,10 +307,8 @@ fn show(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>, toggle: bool) {
         }
         let mut previous = panel.anchor.lock().unwrap();
         *previous = if toggle { anchor } else { anchor.or(*previous) };
-        let height = panel.height.lock().unwrap().unwrap_or(265);
-        linux::panel::place(&gtk, linux_point(*previous), height);
-        gtk.show_all();
-        gtk.present();
+        drop(previous);
+        prepare_panel(&window, toggle);
     });
 }
 
@@ -358,6 +438,8 @@ fn main() {
             active_link,
             autostart,
             hide_panel,
+            panel_ready,
+            present_panel,
             resize_panel,
             quit,
             updates::status,
@@ -375,6 +457,7 @@ fn main() {
             let (engine, handle) = Engine::new(demo, language, key);
             app.manage(handle);
             app.manage(Fixture { idle });
+            app.manage(std::sync::Mutex::new(Presentation::default()));
             #[cfg(not(target_os = "macos"))]
             app.manage(Panel::default());
             app.manage(updates::Updates::default());
@@ -413,10 +496,12 @@ fn main() {
                             && events.is_visible().unwrap_or(false) =>
                     {
                         *events.state::<Panel>().blurred.lock().unwrap() = Some(Instant::now());
+                        cancel_open(&events);
                         let _ = events.hide();
                     }
                     WindowEvent::CloseRequested { api, .. } => {
                         api.prevent_close();
+                        cancel_open(&events);
                         let _ = events.hide();
                     }
                     _ => {}

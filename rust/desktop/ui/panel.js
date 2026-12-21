@@ -46,8 +46,12 @@ function values(form) {
   return Object.fromEntries(new FormData(form));
 }
 
+function panelHeight() {
+  return Math.ceil($("shell").getBoundingClientRect().bottom + (macos ? 0 : 1));
+}
+
 function sizePanel() {
-  const next = Math.ceil($("shell").getBoundingClientRect().bottom + (macos ? 0 : 1));
+  const next = panelHeight();
   if (next !== height) {
     height = next;
     void invoke("resize_panel", { height }).catch(console.error);
@@ -362,7 +366,20 @@ document.addEventListener("keydown", (event) => {
     navigate("settings");
   }
 });
+let lastOpenRequest;
+window.reelSignalPrepareOpen = (request) => {
+  if (request === lastOpenRequest) return;
+  lastOpenRequest = request;
+  // Finish the view change while hidden. Native code waits for this measured height before showing.
+  $("settings").scrollTop = 0;
+  $("log-viewer").scrollTop = 0;
+  for (const section of $("settings").querySelectorAll("details[open]")) section.open = false;
+  if (page !== "home") navigate("home");
+  height = panelHeight();
+  void invoke("present_panel", { request, height }).catch(console.error);
+};
 new ResizeObserver(sizePanel).observe($("shell"));
+void invoke("panel_ready");
 void refresh();
 setInterval(refresh, 850);
 setInterval(clock, 1000);

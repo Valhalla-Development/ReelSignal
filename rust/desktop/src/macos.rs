@@ -42,7 +42,7 @@ define_class!(
             if self.ivars().popover.isShown() {
                 self.hide();
             } else {
-                self.show();
+                crate::prepare_panel(&self.ivars().webview, true);
             }
         }
 
@@ -86,6 +86,7 @@ impl PopoverController {
     }
 
     fn hide(&self) {
+        crate::cancel_open(&self.ivars().webview);
         let popover = &self.ivars().popover;
         if popover.isShown() {
             popover.close();
@@ -192,7 +193,23 @@ fn on_panel(app: &AppHandle, action: impl FnOnce(&PopoverController) + Send + 's
 }
 
 pub fn show(app: &AppHandle) {
-    on_panel(app, PopoverController::show);
+    on_panel(app, |controller| {
+        if !controller.ivars().popover.isShown() {
+            crate::prepare_panel(&controller.ivars().webview, false);
+        }
+    });
+}
+
+pub fn present(height: u32) {
+    PANEL.with(|panel| {
+        if let Some(controller) = panel.get() {
+            controller
+                .ivars()
+                .popover
+                .setContentSize(NSSize::new(WIDTH, f64::from(height)));
+            controller.show();
+        }
+    });
 }
 
 pub fn hide(app: &AppHandle) {

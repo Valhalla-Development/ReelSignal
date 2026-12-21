@@ -56,6 +56,7 @@ test("metadata edits preserve untouched keys and allow clearing an edited field"
     ResizeObserver: class { observe() {} },
     setInterval() {},
     window: { __TAURI__: { core: { invoke(action, parameters) {
+      if (action === "panel_ready") return;
       if (action === "snapshot") return new Promise(() => {});
       const values = { ...parameters.action };
       submitted.push(values);
@@ -87,4 +88,62 @@ test("metadata edits preserve untouched keys and allow clearing an edited field"
   assert.deepEqual(submitted[1], { action: "metadata", omdb: "", tmdb: null });
   assert.equal(omdb.value, "");
   assert.match(tmdb.value, /^•+$/);
+});
+
+test("a new native presentation resets navigation before reporting the Home size", async () => {
+  const sections = [{ open: true }, { open: true }];
+  const elements = new Map();
+  const messages = [];
+  const element = (id) => {
+    if (!elements.has(id)) {
+      elements.set(id, {
+        hidden: id !== "home",
+        value: "fixture",
+        handlers: {},
+        addEventListener(name, listener) { this.handlers[name] = listener; },
+        toggleAttribute() {},
+        querySelector: () => ({}),
+        querySelectorAll: () => sections,
+      });
+    }
+    return elements.get(id);
+  };
+  element("metadata-form").elements = { omdb: element("omdb"), tmdb: element("tmdb") };
+  element("shell").getBoundingClientRect = () => ({ bottom: element("home").hidden ? 470 : 243 });
+  const context = createContext({
+    document: {
+      body: { dataset: {} },
+      getElementById: element,
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    navigator: { userAgent: "Linux" },
+    ResizeObserver: class { observe() {} },
+    setInterval() {},
+    window: { __TAURI__: { core: { async invoke(command, args) {
+      if (command === "snapshot") return new Promise(() => {});
+      if (command === "present_panel") {
+        assert.equal(element("home").hidden, false);
+        assert.equal(element("settings").hidden, true);
+        assert.equal(element("log-viewer").hidden, true);
+      }
+      messages.push([command, args]);
+    } } } },
+  });
+  runInContext(script, context);
+  runInContext("navigate('settings', true)", context);
+  assert.equal(element("settings").hidden, false);
+  assert.equal(element("connections").open, true);
+
+  runInContext("window.reelSignalPrepareOpen(1)", context);
+  assert.ok(sections.every((section) => !section.open));
+  assert.equal(element("tmdb").value, "fixture");
+  assert.equal(messages.at(-1)[0], "present_panel");
+  assert.equal(messages.at(-1)[1].height, 244);
+
+  runInContext("navigate('log'); window.reelSignalPrepareOpen(1)", context);
+  assert.equal(element("log-viewer").hidden, false);
+  runInContext("window.reelSignalPrepareOpen(2)", context);
+  assert.equal(messages.at(-1)[1].request, 2);
+  assert.equal(messages.at(-1)[1].height, 244);
 });
