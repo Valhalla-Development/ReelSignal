@@ -112,14 +112,26 @@ async fn limit<T>(future: impl Future<Output = Result<T, Error>>) -> Result<T, E
 
 #[cfg(unix)]
 async fn open() -> Result<Ipc, Error> {
-    use std::{collections::HashSet, path::PathBuf};
-    let mut directories: Vec<_> = ["XDG_RUNTIME_DIR", "TMPDIR", "TMP", "TEMP"]
+    use std::path::PathBuf;
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from);
+    let temporary = ["TMPDIR", "TMP", "TEMP"]
         .into_iter()
         .filter_map(std::env::var_os)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-        .chain([std::env::temp_dir(), PathBuf::from("/tmp")])
-        .collect();
+        .chain([std::env::temp_dir(), PathBuf::from("/tmp")]);
+    open_unix(runtime, temporary).await
+}
+
+#[cfg(unix)]
+async fn open_unix(
+    runtime: Option<std::path::PathBuf>,
+    temporary: impl IntoIterator<Item = std::path::PathBuf>,
+) -> Result<Ipc, Error> {
+    use std::collections::HashSet;
+    let mut directories: Vec<_> = runtime.iter().cloned().chain(temporary).collect();
     if cfg!(target_os = "linux") {
         let sandboxed: Vec<_> = directories
             .iter()
@@ -131,6 +143,8 @@ async fn open() -> Result<Ipc, Error> {
             })
             .collect();
         directories.extend(sandboxed);
+        // Vesktop exposes its Flatpak socket inside the host runtime directory.
+        directories.extend(runtime.map(|dir| dir.join(".flatpak/dev.vencord.Vesktop/xdg-run")));
     }
     let mut visited = HashSet::new();
     for directory in directories
@@ -283,6 +297,66 @@ async fn read_frame(stream: &mut (impl AsyncRead + Unpin)) -> Result<(u32, Vec<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(target_os = "linux")]
+    fn bind_socket(runtime: &std::path::Path, relative: &str) -> tokio::net::UnixListener {
+        let path = runtime.join(relative);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        tokio::net::UnixListener::bind(path).unwrap()
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn finds_vesktop_flatpak_without_a_compatibility_symlink() {
+        let runtime = tempfile::tempdir().unwrap();
+        let socket = bind_socket(
+            runtime.path(),
+            ".flatpak/dev.vencord.Vesktop/xdg-run/discord-ipc-7",
+        );
+
+        let stream = open_unix(Some(runtime.path().to_owned()), [])
+            .await
+            .unwrap();
+        let reply = async {
+            let (mut peer, _) = socket.accept().await.unwrap();
+            assert_eq!(read_frame(&mut peer).await.unwrap().0, 0);
+            write_frame(&mut peer, 1, br#"{"cmd":"DISPATCH","evt":"READY"}"#)
+                .await
+                .unwrap();
+        };
+        let (session, ()) = tokio::time::timeout(DEADLINE, async {
+            tokio::join!(Session::handshake(stream, MOVIE_ID), reply)
+        })
+        .await
+        .unwrap();
+        assert!(session.is_ok());
+        assert!(!runtime.path().join("discord-ipc-0").exists());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn prefers_existing_discord_sockets_over_vesktop_flatpak() {
+        for path in [
+            "discord-ipc-8",
+            "app/com.discordapp.Discord/discord-ipc-4",
+            "snap.discord/discord-ipc-5",
+        ] {
+            let runtime = tempfile::tempdir().unwrap();
+            let _official = bind_socket(runtime.path(), path);
+            let _vesktop = bind_socket(
+                runtime.path(),
+                ".flatpak/dev.vencord.Vesktop/xdg-run/discord-ipc-0",
+            );
+
+            let stream = open_unix(Some(runtime.path().to_owned()), [])
+                .await
+                .unwrap();
+            assert_eq!(
+                stream.peer_addr().unwrap().as_pathname(),
+                Some(runtime.path().join(path).as_path()),
+            );
+        }
+    }
 
     #[tokio::test]
     async fn handshake_ping_publish_deduplicate_and_clear() {
