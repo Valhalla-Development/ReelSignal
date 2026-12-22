@@ -787,6 +787,7 @@ function renderStremio() {
   $("stremio-pairing").hidden = !paired;
   $("stremio-link").value = stremio.link ?? "";
   $("stremio-copy").disabled = !stremio.link;
+  $("stremio-install").disabled = !stremio.link || stremio.phase === "unavailable";
   $("stremio-state").dataset.status = stremio.phase === "connected" ? "Connected" :
     stremio.phase === "unavailable" ? "Unavailable" : paired ? "Checking" : "SignedOut";
 }
@@ -823,6 +824,13 @@ $("stremio-stop").addEventListener("click", () => {
     feedback("stremio-copy-result", "");
     stremioOpen = false;
   });
+});
+$("stremio-install").addEventListener("click", async () => {
+  try {
+    await invoke("open_stremio_install");
+  } catch (error) {
+    feedback("stremio-copy-result", String(error), "error");
+  }
 });
 $("stremio-copy").addEventListener("click", async () => {
   try {

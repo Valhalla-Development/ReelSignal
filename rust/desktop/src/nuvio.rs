@@ -374,7 +374,11 @@ fn request(bytes: &[u8], pair: &str) -> Option<Request> {
     scoped_request(bytes, pair, Endpoint::Nuvio).map(|(request, _)| request)
 }
 
-fn scoped_request(bytes: &[u8], pair: &str, endpoint: Endpoint) -> Option<(Request, bool)> {
+fn scoped_request(
+    bytes: &[u8],
+    pair: &str,
+    endpoint: Endpoint,
+) -> Option<(Request, Option<&'static str>)> {
     let mut headers = [httparse::EMPTY_HEADER; 32];
     let mut request = httparse::Request::new(&mut headers);
     let consumed = match request.parse(bytes).ok()? {
@@ -395,7 +399,7 @@ fn scoped_request(bytes: &[u8], pair: &str, endpoint: Endpoint) -> Option<(Reque
         return None;
     }
     let cors = match endpoint {
-        Endpoint::Nuvio => false,
+        Endpoint::Nuvio => None,
         Endpoint::Stremio(port) => {
             let header = |name: &str| {
                 let mut values = request
@@ -411,22 +415,30 @@ fn scoped_request(bytes: &[u8], pair: &str, endpoint: Endpoint) -> Option<(Reque
                 return None;
             }
             let origin = header("Origin");
-            if request
-                .headers
-                .iter()
-                .any(|header| header.name.eq_ignore_ascii_case("Origin"))
-                && origin != Some(b"https://web.stremio.com".as_slice())
-            {
-                return None;
-            }
+            // Known official web clients and local Stremio shell proxy only.
+            // No wildcard; duplicate headers and any other origin fail closed.
+            let cors = match origin {
+                Some(b"https://web.stremio.com") => Some("https://web.stremio.com"),
+                Some(b"https://app.strem.io") => Some("https://app.strem.io"),
+                Some(b"http://127.0.0.1:11470") => Some("http://127.0.0.1:11470"),
+                Some(b"http://localhost:11470") => Some("http://localhost:11470"),
+                None if !request
+                    .headers
+                    .iter()
+                    .any(|header| header.name.eq_ignore_ascii_case("Origin")) =>
+                {
+                    None
+                }
+                _ => return None,
+            };
             if request.method == Some("OPTIONS")
-                && origin.is_some()
+                && cors.is_some()
                 && header("Access-Control-Request-Method") == Some(b"GET")
                 && (path == "manifest.json" || path.starts_with("player/"))
             {
-                return Some((Request::Preflight, true));
+                return Some((Request::Preflight, cors));
             }
-            origin.is_some()
+            cors
         }
     };
     if request.method != Some("GET") {
@@ -477,13 +489,11 @@ async fn respond(
             };
             (status, "{}", false, cors)
         }
-        _ => ("404 Not Found", "{}", false, false),
+        _ => ("404 Not Found", "{}", false, None),
     };
-    let cors_headers = if cors {
-        "Access-Control-Allow-Origin: https://web.stremio.com\r\nAccess-Control-Allow-Methods: GET\r\nAccess-Control-Allow-Private-Network: true\r\nVary: Origin\r\n"
-    } else {
-        ""
-    };
+    let cors_headers = cors.map(|origin| format!(
+        "Access-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Methods: GET\r\nAccess-Control-Allow-Private-Network: true\r\nVary: Origin\r\n"
+    )).unwrap_or_default();
     let response = format!(
         "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nConnection: close\r\n{cors_headers}Content-Length: {}\r\n\r\n{body}",
         body.len()
@@ -565,6 +575,37 @@ mod tests {
             .send().await.unwrap();
         assert_eq!(event.status(), 200);
         worker.await.unwrap();
+    }
+
+    #[test]
+    fn stremio_scopes_web_and_shell_origins_without_wildcard() {
+        let endpoint = Endpoint::Stremio(53123);
+        let request = |origin: &str| {
+            format!(
+                "GET /token/manifest.json HTTP/1.1\r\nHost: 127.0.0.1:53123\r\nOrigin: {origin}\r\n\r\n"
+            )
+        };
+        for origin in [
+            "https://web.stremio.com",
+            "https://app.strem.io",
+            "http://127.0.0.1:11470",
+            "http://localhost:11470",
+        ] {
+            assert!(
+                matches!(scoped_request(request(origin).as_bytes(), "token", endpoint),
+                Some((Request::Manifest, Some(allowed))) if allowed == origin)
+            );
+        }
+        for invalid in [
+            "https://untrusted.test",
+            "http://127.0.0.1:55555",
+            "http://localhost:11470.evil.test",
+            "null",
+        ] {
+            assert!(scoped_request(request(invalid).as_bytes(), "token", endpoint).is_none());
+        }
+        let duplicate = "GET /token/manifest.json HTTP/1.1\r\nHost: 127.0.0.1:53123\r\nOrigin: https://web.stremio.com\r\nOrigin: https://app.strem.io\r\n\r\n";
+        assert!(scoped_request(duplicate.as_bytes(), "token", endpoint).is_none());
     }
 
     #[test]

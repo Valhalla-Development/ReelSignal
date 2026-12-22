@@ -2,6 +2,7 @@ use super::{Endpoint, Pairing, PairingStatus, Receiver, receiver_status, start_l
 use reelsignal_core::{Source, engine::Handle};
 use std::{net::Ipv4Addr, path::PathBuf};
 use tauri::{AppHandle, Manager, State};
+use tauri_plugin_opener::OpenerExt;
 use tokio::net::TcpListener;
 
 pub(super) const MANIFEST: &str = r#"{"id":"org.valhalladev.reelsignal.stremio","version":"0.0.1","name":"ReelSignal for Stremio","description":"Share this computer’s playback with ReelSignal.","resources":["player"],"types":["movie","series"],"idPrefixes":["tt"],"catalogs":[]}"#;
@@ -104,6 +105,65 @@ pub async fn restore(app: AppHandle) {
         Endpoint::Stremio(port),
         true,
     ));
+}
+
+fn install_url(pairing: &Pairing) -> Option<String> {
+    // Official Stremio SDK opens a loopback manifest with the stremio scheme.
+    // Supply no arbitrary URL from the webview, and never open a LAN Nuvio link.
+    if pairing.local != Ipv4Addr::LOCALHOST
+        || pairing.tv != Ipv4Addr::LOCALHOST
+        || pairing.port == 0
+        || pairing.local_host.is_some()
+        || pairing.peer_host.is_some()
+        || pairing.token.len() != 32
+        || !pairing.token.bytes().all(|byte| byte.is_ascii_hexdigit())
+    {
+        return None;
+    }
+    Some(format!(
+        "stremio://127.0.0.1:{}/{}/manifest.json",
+        pairing.port, pairing.token
+    ))
+}
+
+#[tauri::command]
+pub async fn open_stremio_install(
+    app: AppHandle,
+    stremio: State<'_, Stremio>,
+) -> Result<(), String> {
+    let state = stremio.inner().0.0.lock().await;
+    if !state
+        .session
+        .as_ref()
+        .is_some_and(|session| !session.task.is_finished())
+    {
+        return Err("Connect Stremio first.".into());
+    }
+    let pairing = Pairing::load_loopback(&pairing_path(&app)?)
+        .map_err(|_| "Could not read the private Stremio link.")?
+        .ok_or("Connect Stremio first.")?;
+    let link = install_url(&pairing).ok_or("Invalid private Stremio link.")?;
+    if state.session.as_ref().map(|session| session.link.as_str()) != Some(pairing.link().as_str())
+    {
+        return Err("The saved Stremio link is not active.".into());
+    }
+    app.opener()
+        .open_url(link, None::<&str>)
+        .map_err(|_| "Could not open Stremio. Use Copy Link and install it in Stremio.".into())
+}
+
+#[cfg(test)]
+#[test]
+fn install_url_only_opens_the_saved_loopback_manifest() {
+    let loopback = Pairing::new(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, 53123);
+    let url = install_url(&loopback).unwrap();
+    assert_eq!(url, loopback.link().replacen("http://", "stremio://", 1));
+    let remote = Pairing::new(
+        "10.42.0.10".parse().unwrap(),
+        "10.42.0.20".parse().unwrap(),
+        53123,
+    );
+    assert!(install_url(&remote).is_none());
 }
 
 #[tauri::command]

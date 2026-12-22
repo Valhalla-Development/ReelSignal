@@ -563,6 +563,7 @@ fn main() {
             nuvio::stop_nuvio,
             nuvio::stremio::stremio_status,
             nuvio::stremio::start_stremio,
+            nuvio::stremio::open_stremio_install,
             nuvio::stremio::stop_stremio,
             updates::status,
             updates::check,
