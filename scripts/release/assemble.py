@@ -76,7 +76,14 @@ def configure(args):
 
 
 def selection(root, folder, suffix):
-    candidates = sorted((root / folder).glob(f"*.{suffix}"))
+    current = version()
+    pattern = {
+        "nsis": f"ReelSignal_{current}_*-setup.exe",
+        "deb": f"ReelSignal_{current}_*.deb",
+        "rpm": f"ReelSignal-{current}-*.rpm",
+        "dmg": f"ReelSignal_{current}_*.dmg",
+    }.get(folder, f"*.{suffix}")
+    candidates = sorted((root / folder).glob(pattern))
     if len(candidates) != 1:
         raise ValueError(f"Expected one .{suffix} under {root / folder}, found {len(candidates)}")
     return candidates[0]
