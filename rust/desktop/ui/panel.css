@@ -41,6 +41,7 @@ body[data-os=windows] { font-family: "Segoe UI", system-ui, sans-serif; }
 button, input, select { font: inherit; color: inherit; }
 button { cursor: pointer; }
 button:disabled { opacity: .53; cursor: default; }
+input::placeholder { color: var(--secondary); opacity: 1; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 button:not(.icon-button, .title-link, .status, .text-button), input:not([type=checkbox]), select {
   min-width: 0;
@@ -119,6 +120,7 @@ small { color: var(--secondary); font-size: 11px; }
 .advanced summary { font-size: 11px; font-weight: 500; }
 label, .field { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 label input:not([type=checkbox]), label select { width: 56%; }
+#jellyfin-method { width: 64%; }
 .check-row { justify-content: space-between; cursor: pointer; }
 .switch { appearance: none; -webkit-appearance: none; width: 29px; height: 16px; border-radius: 12px; border: 1px solid var(--line); background: var(--track); padding: 0; margin: 0; cursor: pointer; }
 .switch::before { content: ""; display: block; width: 12px; height: 12px; border-radius: 50%; margin: 1px; background: #fff; }
