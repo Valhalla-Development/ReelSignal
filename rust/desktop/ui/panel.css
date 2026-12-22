@@ -137,4 +137,27 @@ body[data-os=macos] { padding: 0; }
 body[data-os=macos] #shell { border: none; border-radius: 0; }
 body[data-os=macos] #shell::before { display: none; }
 body[data-os=macos] #shell:focus { outline: none; }
-body[data-os=macos] footer[data-page]:not([data-page=home]) .status { display: none; }
+footer[data-page]:not([data-page=home]) .status { display: none; }
+
+#footer-version { color: var(--secondary); font-size: 11px; }
+#settings, #log-viewer { scrollbar-width: thin; }
+.settings-tabs {
+  position: sticky; top: 0; z-index: 2; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px; background: var(--panel); padding: 3px 1px 7px;
+}
+.settings-tabs [role=tab] { min-height: 27px; font-size: 11px; font-weight: 650; padding-inline: 3px; }
+.settings-tabs [aria-selected=true] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+.tab-content { display: grid; gap: 8px; min-width: 0; padding: 6px 0; }
+.tab-content > .stack { margin-top: 0; }
+.setting-card, .connection-card {
+  min-width: 0; background: var(--surface); border: 1px solid var(--line);
+  border-radius: 8px; padding: 9px;
+}
+.toggle-list, .connection-card { display: grid; gap: 7px; }
+.connection-card[data-status=Unavailable] { background: var(--warning); }
+.connection-card[data-status=Unavailable] small { color: var(--amber); }
+.service { border: 1px solid var(--line); }
+.service > div, .field > code { min-width: 0; overflow-wrap: anywhere; }
+#settings .button-with-icon { margin-bottom: 0; }
+#update-check { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+#log-text { margin-bottom: 2px; }

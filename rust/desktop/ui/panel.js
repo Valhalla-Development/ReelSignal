@@ -4,6 +4,8 @@ const { invoke } = window.__TAURI__.core;
 const $ = (id) => document.getElementById(id);
 let snapshot;
 let page = "home";
+let activeTab = "general";
+const tabs = [...document.querySelectorAll('[role="tab"]')];
 let height;
 let quickWasVisible = false;
 const pending = new Set();
@@ -22,9 +24,9 @@ const macos = document.body.dataset.os === "macos";
 
 if (macos) {
   $("shell").tabIndex = -1;
-  $("shell").append($("panel-footer"));
-  void invoke("app_version").then((version) => text("footer-version", "Version " + version));
 }
+
+void invoke("app_version").then((version) => text("footer-version", "Version " + version));
 
 function send(action, values = {}) {
   return invoke("perform", { action: { action, ...values } });
@@ -58,7 +60,20 @@ function sizePanel() {
   }
 }
 
-function navigate(view, connections = false) {
+function selectTab(name, focus = false) {
+  activeTab = name;
+  for (const tab of tabs) {
+    const panel = tab.getAttribute("aria-controls");
+    const selected = panel === name;
+    tab.setAttribute("aria-selected", selected ? "true" : "false");
+    tab.tabIndex = selected ? 0 : -1;
+    $(panel).hidden = !selected;
+    if (selected && focus) tab.focus({ preventScroll: true });
+  }
+  $("settings").scrollTop = 0;
+}
+
+function navigate(view, tab = "general") {
   page = view;
   $("home").hidden = view !== "home";
   $("settings").hidden = view !== "settings";
@@ -67,11 +82,9 @@ function navigate(view, connections = false) {
   $("settings-button").hidden = view !== "home";
   $("back-button").hidden = view === "home";
   text("heading", { home: "ReelSignal", settings: "Settings", log: "Diagnostic Log" }[view]);
-  if (macos) {
-    $("panel-footer").dataset.page = view;
-    $("footer-version").hidden = view !== "settings";
-  }
-  if (connections) $("connections").open = true;
+  $("panel-footer").dataset.page = view;
+  $("footer-version").hidden = view === "home";
+  if (view === "settings") selectTab(tab, true);
   notice("home-error", "");
   notice("settings-error", "");
   if (view === "settings") {
@@ -120,7 +133,8 @@ function renderDiscord() {
   const label = [...new Set(description)].join(" · ");
   if (badge.title !== label) badge.title = label;
   if (badge.getAttribute("aria-label") !== label) badge.setAttribute("aria-label", label);
-  text("discord-connection-state", warning ? label : "Discord · " + detail);
+  $("discord-connection-card").dataset.status = snapshot.discord;
+  text("discord-connection-state", warning ? label : title + " · " + detail);
 }
 
 function playback() {
@@ -396,21 +410,35 @@ $("poster-image").addEventListener("load", refreshPoster);
 $("poster-image").addEventListener("error", refreshPoster);
 new ResizeObserver(refreshPoster).observe($("poster-image").parentElement);
 $("settings-button").addEventListener("click", () => navigate("settings"));
-$("back-button").addEventListener("click", () => navigate(page === "log" ? "settings" : "home"));
-$("connect-source").addEventListener("click", () => navigate("settings", true));
-$("source-status").addEventListener("click", () => navigate("settings", true));
-$("discord-status").addEventListener("click", () => navigate("settings", true));
+$("back-button").addEventListener("click", () => navigate(page === "log" ? "settings" : "home", page === "log" ? "advanced" : "general"));
+$("connect-source").addEventListener("click", () => navigate("settings", "connections"));
+$("source-status").addEventListener("click", () => navigate("settings", "connections"));
+$("discord-status").addEventListener("click", () => navigate("settings", "connections"));
 $("quit").addEventListener("click", () => void invoke("quit"));
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (page === "home") void invoke("hide_panel");
-    else navigate(page === "log" ? "settings" : "home");
+    else navigate(page === "log" ? "settings" : "home", page === "log" ? "advanced" : "general");
   }
   if (event.key === "," && (event.metaKey || event.ctrlKey)) {
     event.preventDefault();
-    navigate("settings");
+    navigate("settings", page === "settings" ? activeTab : "general");
   }
 });
+for (const [index, tab] of tabs.entries()) {
+  tab.addEventListener("click", () => selectTab(tab.getAttribute("aria-controls")));
+  tab.addEventListener("keydown", (event) => {
+    const target = {
+      ArrowLeft: (index + tabs.length - 1) % tabs.length,
+      ArrowRight: (index + 1) % tabs.length,
+      Home: 0,
+      End: tabs.length - 1,
+    }[event.key];
+    if (target === undefined) return;
+    event.preventDefault();
+    selectTab(tabs[target].getAttribute("aria-controls"), true);
+  });
+}
 let lastOpenRequest;
 window.reelSignalPrepareOpen = (request) => {
   if (request === lastOpenRequest) return;
@@ -421,6 +449,7 @@ window.reelSignalPrepareOpen = (request) => {
   $("log-viewer").scrollTop = 0;
   for (const section of $("settings").querySelectorAll("details[open]")) section.open = false;
   if (page !== "home") navigate("home");
+  selectTab("general");
   height = panelHeight();
   void invoke("present_panel", { request, height }).catch(console.error);
 };

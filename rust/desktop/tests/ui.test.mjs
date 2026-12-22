@@ -57,6 +57,7 @@ test("metadata edits preserve untouched keys and allow clearing an edited field"
     setInterval() {},
     window: { __TAURI__: { core: { invoke(action, parameters) {
       if (action === "panel_ready") return;
+      if (action === "app_version") return Promise.resolve("test");
       if (action === "snapshot") return new Promise(() => {});
       const values = { ...parameters.action };
       submitted.push(values);
@@ -98,6 +99,11 @@ test("a new native presentation resets navigation before reporting the Home size
     if (!elements.has(id)) {
       elements.set(id, {
         hidden: id !== "home",
+        dataset: {},
+        focus() {},
+        attributes: {},
+        setAttribute(name, value) { this.attributes[name] = value; },
+        getAttribute(name) { return this.attributes[name]; },
         value: "fixture",
         handlers: {},
         addEventListener(name, listener) { this.handlers[name] = listener; },
@@ -109,12 +115,17 @@ test("a new native presentation resets navigation before reporting the Home size
     return elements.get(id);
   };
   element("metadata-form").elements = { omdb: element("omdb"), tmdb: element("tmdb") };
+  const tabs = ["general", "connections", "advanced"].map((id) => {
+    const tab = element("tab-" + id);
+    tab.setAttribute("aria-controls", id);
+    return tab;
+  });
   element("shell").getBoundingClientRect = () => ({ height: element("home").hidden ? 470 : 243 });
   const context = createContext({
     document: {
       body: { dataset: {} },
       getElementById: element,
-      querySelectorAll: () => [],
+      querySelectorAll: (selector) => selector === '[role="tab"]' ? tabs : [],
       addEventListener() {},
     },
     navigator: { userAgent: "Linux" },
@@ -131,11 +142,15 @@ test("a new native presentation resets navigation before reporting the Home size
     } } } },
   });
   runInContext(script, context);
-  runInContext("navigate('settings', true)", context);
+  runInContext("navigate('settings', 'connections')", context);
   assert.equal(element("settings").hidden, false);
-  assert.equal(element("connections").open, true);
+  assert.equal(element("connections").hidden, false);
+  tabs[1].handlers.keydown({ key: "ArrowRight", preventDefault() {} });
+  assert.equal(element("advanced").hidden, false);
+  assert.equal(tabs[2].getAttribute("aria-selected"), "true");
 
   runInContext("window.reelSignalPrepareOpen(1)", context);
+  assert.equal(tabs[0].getAttribute("aria-selected"), "true");
   assert.ok(sections.every((section) => !section.open));
   assert.equal(element("tmdb").value, "fixture");
   assert.equal(messages.at(-1)[0], "present_panel");
@@ -188,7 +203,7 @@ test("movie subtitle displays the rating the same way for OMDb and TMDB", () => 
 });
 
 test("Credits displays the bundled TMDB logo and API notice", async () => {
-  const credits = html.match(/<details id="credits">([\s\S]*?)<\/details>/)[1];
+  const credits = html.match(/<details id="credits"[^>]*>([\s\S]*?)<\/details>/)[1];
   assert.match(credits, /src="assets\/tmdb\.svg"[^>]*alt="The Movie Database"/);
   assert.match(credits, /This product uses the TMDB API but is not endorsed or certified by TMDB\./);
   const logo = await readFile(new URL("../ui/assets/tmdb.svg", import.meta.url), "utf8");

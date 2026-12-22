@@ -62,20 +62,32 @@
           </div>
         </div>
       </div>
-      <footer id="panel-footer">
-        <span id="footer-version" hidden></span>
-        <button id="source-status" class="status" data-status="Checking" title="Connections"><i></i><span>Playback</span></button>
-        <button id="discord-status" class="status" data-status="Checking" title="Discord"><i></i><span>Discord</span></button>
-        <button id="quit" class="text-button" aria-label="Quit ReelSignal">Quit</button>
-      </footer>
     </section>
 
     <section id="settings" hidden aria-label="Preferences">
       <p id="app-issue" class="error" role="alert" hidden></p>
-      <details id="connections">
-        <summary><svg><use href="#link"/></svg>Connections</summary>
+      <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+        <button id="tab-general" role="tab" aria-selected="true" aria-controls="general">General</button>
+        <button id="tab-connections" role="tab" aria-selected="false" aria-controls="connections" tabindex="-1">Connections</button>
+        <button id="tab-advanced" role="tab" aria-selected="false" aria-controls="advanced" tabindex="-1">Advanced</button>
+      </div>
+      <div id="general" class="tab-content" role="tabpanel" aria-labelledby="tab-general">
+        <details id="artwork" class="setting-card">
+          <summary><svg><use href="#photo"/></svg>Artwork and Ratings</summary>
+          <form id="metadata-form">
+            <label>OMDb API key <input name="omdb" type="password" autocomplete="off"></label>
+            <label>TMDB API key <input name="tmdb" type="password" autocomplete="off"></label>
+            <button type="submit" disabled>Save Metadata Keys</button>
+            <small id="artwork-issue" hidden></small>
+          </form>
+        </details>
+        <div class="setting-card toggle-list">
+          <label class="check-row"><span>Share on Discord</span><input id="sharing" class="switch" type="checkbox"></label>
+          <label class="check-row"><span>Launch at Login</span><input id="login" class="switch" type="checkbox"></label>
+        </div>
+      </div>
+      <div id="connections" class="tab-content" role="tabpanel" aria-labelledby="tab-connections" hidden>
         <div class="stack">
-          <small id="discord-connection-state">Discord · Checking</small>
           <article class="service" data-service="Trakt">
             <img src="assets/trakt.svg" alt=""><div><strong>Trakt</strong><small class="provider-status">Signed out</small></div>
             <button class="connection">Connect</button>
@@ -118,42 +130,40 @@
           <label id="source-picker" hidden>Presence Source
             <select id="select-source"><option value="">Automatic</option><option>Plex</option><option>Jellyfin</option><option>Trakt</option></select>
           </label>
+          <div id="discord-connection-card" class="connection-card" data-status="Checking">
+            <strong>Discord</strong>
+            <small id="discord-connection-state">Checking</small>
+          </div>
         </div>
-      </details>
-      <details id="artwork">
-        <summary><svg><use href="#photo"/></svg>Artwork and Ratings</summary>
-        <form id="metadata-form">
-          <label>OMDb API key <input name="omdb" type="password" autocomplete="off"></label>
-          <label>TMDB API key <input name="tmdb" type="password" autocomplete="off"></label>
-          <button type="submit" disabled>Save Metadata Keys</button>
-          <small id="artwork-issue" hidden></small>
-        </form>
-      </details>
-      <details id="application-ids">
-        <summary><svg><use href="#sliders"/></svg>Discord Application IDs</summary>
-        <form id="ids-form">
-          <label>Movies <input name="movie" inputmode="numeric" pattern="[0-9]*"></label>
-          <label>TV shows <input name="series" inputmode="numeric" pattern="[0-9]*"></label>
-          <button type="submit">Save Application IDs</button>
-        </form>
-      </details>
-      <label class="check-row preference"><span>Share on Discord</span><input id="sharing" class="switch" type="checkbox"></label>
-      <div class="preference action-row">
-        <button id="update-check">Check for Updates</button>
-        <button id="update-install" class="text-button" hidden>Update available</button>
-        <small id="update-message"></small>
       </div>
-      <div class="preference">
-        <button id="view-log" class="button-with-icon"><svg><use href="#file"/></svg>View Log</button>
-        <label class="check-row"><span>Launch at Login</span><input id="login" class="switch" type="checkbox"></label>
-      </div>
-      <details id="credits">
-        <summary>Credits</summary>
-        <div class="stack">
-          <img src="assets/tmdb.svg" width="92" alt="The Movie Database">
-          <small>This product uses the TMDB API but is not endorsed or certified by TMDB.</small>
+      <div id="advanced" class="tab-content" role="tabpanel" aria-labelledby="tab-advanced" hidden>
+        <details id="application-ids" class="setting-card">
+          <summary><svg><use href="#sliders"/></svg>Discord Application IDs</summary>
+          <form id="ids-form">
+            <label>Movies <input name="movie" inputmode="numeric" pattern="[0-9]*"></label>
+            <label>TV shows <input name="series" inputmode="numeric" pattern="[0-9]*"></label>
+            <button type="submit">Save Application IDs</button>
+          </form>
+        </details>
+        <div class="setting-card stack">
+          <strong>Updates</strong>
+          <div class="action-row">
+            <button id="update-check">Check for Updates</button>
+            <button id="update-install" class="text-button" hidden>Update available</button>
+          </div>
+          <small id="update-message"></small>
         </div>
-      </details>
+        <div class="setting-card">
+          <button id="view-log" class="button-with-icon"><svg aria-hidden="true"><use href="#file"/></svg>Diagnostic Log</button>
+        </div>
+        <details id="credits" class="setting-card">
+          <summary>Credits</summary>
+          <div class="stack">
+            <img src="assets/tmdb.svg" width="92" alt="The Movie Database">
+            <small>This product uses the TMDB API but is not endorsed or certified by TMDB.</small>
+          </div>
+        </details>
+      </div>
       <p id="settings-error" class="error" role="alert" hidden></p>
     </section>
 
@@ -164,6 +174,12 @@
       </div>
       <pre id="log-text" tabindex="0"></pre>
     </section>
+    <footer id="panel-footer">
+        <span id="footer-version" hidden></span>
+        <button id="source-status" class="status" data-status="Checking" title="Connections"><i></i><span>Playback</span></button>
+        <button id="discord-status" class="status" data-status="Checking" title="Discord"><i></i><span>Discord</span></button>
+        <button id="quit" class="text-button" aria-label="Quit ReelSignal">Quit</button>
+    </footer>
     <p id="home-error" class="error home-error" role="alert" hidden></p>
   </main>
 </body>
