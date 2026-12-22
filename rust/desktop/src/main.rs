@@ -5,6 +5,8 @@ mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
 mod updates;
+#[cfg(any(windows, test))]
+mod windows_panel;
 
 use reelsignal_core::engine::{Action, Engine, Handle, Snapshot};
 use std::time::Duration;
@@ -13,8 +15,6 @@ use std::time::Instant;
 #[cfg(windows)]
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder};
-#[cfg(windows)]
-use tauri::{LogicalSize, WebviewWindow};
 #[cfg(not(target_os = "macos"))]
 use tauri::{PhysicalPosition, WindowEvent, image::Image};
 use tauri_plugin_autostart::ManagerExt as AutostartExt;
@@ -91,14 +91,8 @@ fn present_panel(window: tauri::WebviewWindow, request: u32, height: u32) {
         }
         #[cfg(windows)]
         {
-            let _ = window.set_size(LogicalSize::new(360, height));
             let anchor = *window.state::<Panel>().anchor.lock().unwrap();
-            match anchor {
-                Some(anchor) => position(&window, anchor, height),
-                None => {
-                    let _ = window.center();
-                }
-            }
+            windows_panel::place(&window, anchor, height);
             let _ = window.show();
             let _ = window.set_focus();
         }
@@ -226,11 +220,8 @@ fn resize_panel(app: AppHandle, height: u32) {
     }
     #[cfg(windows)]
     if let Some(window) = app.get_webview_window(PANEL) {
-        let _ = window.set_size(LogicalSize::new(360, height));
-        let panel = app.state::<Panel>();
-        if let Some(anchor) = *panel.anchor.lock().unwrap() {
-            position(&window, anchor, height);
-        }
+        let anchor = *window.state::<Panel>().anchor.lock().unwrap();
+        windows_panel::place(&window, anchor, height);
     }
 }
 
@@ -238,24 +229,6 @@ fn resize_panel(app: AppHandle, height: u32) {
 async fn quit(app: AppHandle) {
     let _ = app.state::<Handle>().action(Action::Quit).await;
     app.exit(0);
-}
-
-#[cfg(windows)]
-fn position(window: &WebviewWindow, point: PhysicalPosition<f64>, height: u32) {
-    let Ok(Some(monitor)) = window.monitor_from_point(point.x, point.y) else {
-        return;
-    };
-    let size: tauri::PhysicalSize<u32> =
-        LogicalSize::new(360, height).to_physical(monitor.scale_factor());
-    let work = monitor.work_area();
-    let margin = 4;
-    let left = work.position.x + margin;
-    let top = work.position.y + margin;
-    let right = (work.position.x + work.size.width as i32 - size.width as i32 - margin).max(left);
-    let bottom = (work.position.y + work.size.height as i32 - size.height as i32 - margin).max(top);
-    let x = (point.x.round() as i32 - size.width as i32 / 2).clamp(left, right);
-    let y = (point.y.round() as i32 - size.height as i32 - 16).clamp(top, bottom);
-    let _ = window.set_position(PhysicalPosition::new(x, y));
 }
 
 #[cfg(windows)]
