@@ -1,4 +1,7 @@
-use super::{Failure, append, cache_put, decode, server_url, status_error, valid_server};
+use super::{
+    Failure, PlaybackDevice, append, cache_put, decode, remember_device, server_url, status_error,
+    valid_server,
+};
 use crate::{Content, Playback, Source, now};
 use reqwest::{Client, Method, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -50,6 +53,8 @@ struct User {
 #[serde(rename_all = "PascalCase")]
 struct Session {
     user_id: Option<String>,
+    device_id: Option<String>,
+    device_name: Option<String>,
     now_playing_item: Option<Item>,
     play_state: Option<PlayerState>,
 }
@@ -90,6 +95,7 @@ pub struct Jellyfin {
     device_id: String,
     credential: Option<Credentials>,
     ids: HashMap<String, Ids>,
+    devices: Vec<PlaybackDevice>,
 }
 
 impl Jellyfin {
@@ -127,6 +133,7 @@ impl Jellyfin {
             device_id: Uuid::new_v4().to_string(),
             credential: None,
             ids: HashMap::new(),
+            devices: Vec::new(),
         })
     }
 
@@ -146,6 +153,7 @@ impl Jellyfin {
             device_id: credential.device_id.clone(),
             credential: Some(credential),
             ids: HashMap::new(),
+            devices: Vec::new(),
         }
     }
 
@@ -212,6 +220,17 @@ impl Jellyfin {
     }
 
     pub async fn watching(&mut self) -> Result<Option<Playback>, Failure> {
+        self.watching_filtered(None).await
+    }
+
+    pub fn devices(&self) -> &[PlaybackDevice] {
+        &self.devices
+    }
+
+    pub async fn watching_filtered(
+        &mut self,
+        selected: Option<&str>,
+    ) -> Result<Option<Playback>, Failure> {
         let user = self
             .credential
             .as_ref()
@@ -219,10 +238,28 @@ impl Jellyfin {
             .user_id
             .clone();
         let sessions: Vec<Session> = self.fetch(&["Sessions"], &[], None).await?;
-        for session in sessions
+        let mut sessions: Vec<_> = sessions
             .into_iter()
             .filter(|session| session.user_id.as_deref() == Some(&user))
-        {
+            .collect();
+        for session in &sessions {
+            remember_device(
+                &mut self.devices,
+                session.device_id.as_deref(),
+                session.device_name.as_deref(),
+            );
+        }
+        sessions.sort_by_key(|session| {
+            session
+                .play_state
+                .as_ref()
+                .and_then(|state| state.is_paused)
+                != Some(false)
+        });
+        for session in sessions {
+            if selected.is_some_and(|id| session.device_id.as_deref() != Some(id)) {
+                continue;
+            }
             if let Some(playback) = self.item(session).await {
                 return Ok(Some(playback));
             }
@@ -475,5 +512,48 @@ mod tests {
         assert_eq!(playback.title, "Film");
         assert_eq!(playback.end - playback.start, 90);
         assert_eq!(playback.link.fragment(), Some("/details?id=a0"));
+    }
+    #[tokio::test]
+    async fn playback_device_filter_uses_stable_id_and_never_offers_other_users_devices() {
+        let sessions = r#"[
+          {"UserId":"viewer","DeviceId":"tv","DeviceName":"TV","NowPlayingItem":{"Name":"Paused on TV","Type":"Movie","RunTimeTicks":900000000},"PlayState":{"IsPaused":true,"PositionTicks":100000000}},
+          {"UserId":"viewer","DeviceId":"laptop","DeviceName":"Laptop","NowPlayingItem":{"Name":"Playing on Laptop","Type":"Movie","RunTimeTicks":900000000},"PlayState":{"IsPaused":false,"PositionTicks":100000000}},
+          {"UserId":"other","DeviceId":"other","DeviceName":"Private device","NowPlayingItem":{"Name":"Private","Type":"Movie","RunTimeTicks":900000000},"PlayState":{"IsPaused":false,"PositionTicks":100000000}}
+        ]"#;
+        let (base, worker) = serve(&[
+            ("200 OK", sessions),
+            ("200 OK", sessions),
+            ("200 OK", sessions),
+        ]);
+        let credential = Credentials {
+            server: base,
+            device_id: "fixture-client".into(),
+            access_token: "fixture-token".into(),
+            user_id: "viewer".into(),
+        };
+        let mut client = Jellyfin::new(http_client(), credential);
+        assert_eq!(
+            client.watching().await.unwrap().unwrap().title,
+            "Playing on Laptop"
+        );
+        assert_eq!(
+            client
+                .watching_filtered(Some("tv"))
+                .await
+                .unwrap()
+                .unwrap()
+                .title,
+            "Paused on TV"
+        );
+        assert!(
+            client
+                .watching_filtered(Some("other"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(client.devices().len(), 2);
+        assert!(!client.devices().iter().any(|device| device.id == "other"));
+        worker.join().unwrap();
     }
 }

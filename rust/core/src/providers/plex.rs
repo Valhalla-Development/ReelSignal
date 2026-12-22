@@ -1,4 +1,7 @@
-use super::{Failure, append, cache_put, decode, server_url, status_error, valid_server};
+use super::{
+    Failure, PlaybackDevice, append, cache_put, decode, remember_device, server_url, status_error,
+    valid_server,
+};
 use crate::{Content, Playback, Source, now};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -73,8 +76,11 @@ struct User {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Player {
     state: String,
+    machine_identifier: Option<String>,
+    title: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -86,6 +92,7 @@ pub struct Plex {
     http: Client,
     credential: Credentials,
     ids: HashMap<String, Vec<String>>,
+    devices: Vec<PlaybackDevice>,
 }
 
 impl Plex {
@@ -94,12 +101,62 @@ impl Plex {
             http,
             credential,
             ids: HashMap::new(),
+            devices: Vec::new(),
         }
     }
 
     pub async fn watching(&mut self) -> Result<Option<Playback>, Failure> {
+        self.watching_filtered(None).await
+    }
+
+    pub fn devices(&self) -> &[PlaybackDevice] {
+        &self.devices
+    }
+
+    pub async fn watching_filtered(
+        &mut self,
+        selected: Option<&str>,
+    ) -> Result<Option<Playback>, Failure> {
         let response = self.fetch(&["status", "sessions"], &[]).await?;
-        for item in response.container.items.unwrap_or_default() {
+        let mut items: Vec<_> = response
+            .container
+            .items
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|item| {
+                item.user
+                    .as_ref()
+                    .and_then(|user| user.title.as_deref())
+                    .is_some_and(|user| {
+                        user.to_lowercase() == self.credential.username.to_lowercase()
+                    })
+            })
+            .collect();
+        for item in &items {
+            if let Some(player) = &item.player {
+                remember_device(
+                    &mut self.devices,
+                    player.machine_identifier.as_deref(),
+                    player.title.as_deref(),
+                );
+            }
+        }
+        // If several devices play at once, prefer active playback over an old paused session.
+        items.sort_by_key(|item| {
+            !item
+                .player
+                .as_ref()
+                .is_some_and(|player| player.state == "playing")
+        });
+        for item in items {
+            if selected.is_some_and(|id| {
+                item.player
+                    .as_ref()
+                    .and_then(|player| player.machine_identifier.as_deref())
+                    != Some(id)
+            }) {
+                continue;
+            }
             if let Some(playback) = self.item(item).await {
                 return Ok(Some(playback));
             }
@@ -276,5 +333,43 @@ mod tests {
             })
         ));
         server.join().unwrap();
+    }
+    #[tokio::test]
+    async fn playback_device_filter_keeps_other_users_out_and_prefers_playing() {
+        let sessions = r#"{"MediaContainer":{"Metadata":[
+          {"type":"movie","Player":{"state":"paused","machineIdentifier":"tv","title":"TV"},"User":{"title":"viewer"},"title":"Paused on TV","duration":100000,"viewOffset":1000},
+          {"type":"movie","Player":{"state":"playing","machineIdentifier":"laptop","title":"Laptop"},"User":{"title":"viewer"},"title":"Playing on Laptop","duration":100000,"viewOffset":1000},
+          {"type":"movie","Player":{"state":"playing","machineIdentifier":"other","title":"Private device"},"User":{"title":"other"},"title":"Private","duration":100000,"viewOffset":1000}
+        ]}}"#;
+        let (base, worker) = serve(&[
+            ("200 OK", sessions),
+            ("200 OK", sessions),
+            ("200 OK", sessions),
+        ]);
+        let credential = Credentials::new(base.as_str(), "fixture-token", "viewer").unwrap();
+        let mut client = Plex::new(http_client(), credential);
+        assert_eq!(
+            client.watching().await.unwrap().unwrap().title,
+            "Playing on Laptop"
+        );
+        assert_eq!(
+            client
+                .watching_filtered(Some("tv"))
+                .await
+                .unwrap()
+                .unwrap()
+                .title,
+            "Paused on TV"
+        );
+        assert!(
+            client
+                .watching_filtered(Some("other"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+        assert_eq!(client.devices().len(), 2);
+        assert!(!client.devices().iter().any(|device| device.id == "other"));
+        worker.join().unwrap();
     }
 }

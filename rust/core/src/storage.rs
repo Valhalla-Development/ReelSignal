@@ -42,6 +42,7 @@ pub enum Error {
 #[serde(default)]
 pub struct Settings {
     pub source: Option<Source>,
+    pub device_filters: std::collections::HashMap<Source, String>,
     pub appearance: Appearance,
     pub sharing: bool,
     #[serde(default = "existing_setup_dismissed")]
@@ -64,6 +65,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             source: None,
+            device_filters: std::collections::HashMap::new(),
             appearance: Appearance::System,
             sharing: true,
             setup_dismissed: false,

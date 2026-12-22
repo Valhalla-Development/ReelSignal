@@ -74,6 +74,7 @@ pub struct Snapshot {
     pub jellyfin_issue: Option<String>,
     pub plex_signing_in: bool,
     pub plex_servers: Vec<plex::account::ServerChoice>,
+    pub playback_devices: HashMap<Source, Vec<crate::providers::PlaybackDevice>>,
     pub trakt_issue: Option<String>,
     pub startup_issue: Option<String>,
     pub demo: bool,
@@ -102,6 +103,7 @@ impl Default for Snapshot {
             jellyfin_issue: None,
             plex_signing_in: false,
             plex_servers: Vec::new(),
+            playback_devices: HashMap::new(),
             trakt_issue: None,
             startup_issue: None,
             demo: false,
@@ -150,6 +152,10 @@ pub enum Action {
     },
     Source {
         source: Option<Source>,
+    },
+    PlaybackDevice {
+        source: Source,
+        device: Option<String>,
     },
     Share {
         enabled: bool,
@@ -750,6 +756,36 @@ impl Engine {
                 self.connection(source, false);
                 self.reports.remove(&source);
                 self.outage_deadlines.remove(&source);
+                self.state.playback_devices.remove(&source);
+                if self.state.settings.device_filters.contains_key(&source) {
+                    self.preferences(|settings| {
+                        settings.device_filters.remove(&source);
+                    })?;
+                }
+                self.restart().await;
+            }
+            Action::PlaybackDevice { source, device } => {
+                if !matches!(source, Source::Plex | Source::Jellyfin | Source::Emby) {
+                    return Err("This service does not support playback device filtering.".into());
+                }
+                if let Some(id) = device.as_ref()
+                    && !self
+                        .state
+                        .playback_devices
+                        .get(&source)
+                        .is_some_and(|choices| choices.iter().any(|choice| &choice.id == id))
+                {
+                    return Err("Choose a discovered playback device.".into());
+                }
+                self.preferences(|settings| {
+                    if let Some(id) = device {
+                        settings.device_filters.insert(source, id);
+                    } else {
+                        settings.device_filters.remove(&source);
+                    }
+                })?;
+                self.reports.remove(&source);
+                self.outage_deadlines.remove(&source);
                 self.restart().await;
             }
             Action::Source { source } => {
@@ -1099,22 +1135,37 @@ impl Engine {
     async fn poll(&mut self) {
         let instant = Instant::now();
         if self.next_local <= instant {
+            let filters = &self.state.settings.device_filters;
             let (plex, jellyfin, emby, kodi) = tokio::join!(
                 async {
                     match &mut self.plex {
-                        Some(client) => Some(client.watching().await),
+                        Some(client) => Some(
+                            client
+                                .watching_filtered(filters.get(&Source::Plex).map(String::as_str))
+                                .await,
+                        ),
                         None => None,
                     }
                 },
                 async {
                     match &mut self.jellyfin {
-                        Some(client) => Some(client.watching().await),
+                        Some(client) => Some(
+                            client
+                                .watching_filtered(
+                                    filters.get(&Source::Jellyfin).map(String::as_str),
+                                )
+                                .await,
+                        ),
                         None => None,
                     }
                 },
                 async {
                     match &mut self.emby {
-                        Some(client) => Some(client.watching().await),
+                        Some(client) => Some(
+                            client
+                                .watching_filtered(filters.get(&Source::Emby).map(String::as_str))
+                                .await,
+                        ),
                         None => None,
                     }
                 },
@@ -1125,6 +1176,21 @@ impl Engine {
                     }
                 },
             );
+            if let Some(client) = &self.plex {
+                self.state
+                    .playback_devices
+                    .insert(Source::Plex, client.devices().to_vec());
+            }
+            if let Some(client) = &self.jellyfin {
+                self.state
+                    .playback_devices
+                    .insert(Source::Jellyfin, client.devices().to_vec());
+            }
+            if let Some(client) = &self.emby {
+                self.state
+                    .playback_devices
+                    .insert(Source::Emby, client.devices().to_vec());
+            }
             if let Some(plex) = plex {
                 self.store_report(Source::Plex, plex);
             }

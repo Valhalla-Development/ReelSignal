@@ -4,7 +4,7 @@ pub mod plex;
 pub mod trakt;
 
 use reqwest::{Client, Response, StatusCode};
-use serde::de::DeserializeOwned;
+use serde::{Serialize, de::DeserializeOwned};
 use std::{collections::HashMap, hash::Hash, time::Duration};
 use thiserror::Error;
 use url::Url;
@@ -29,6 +29,39 @@ pub enum Failure {
     Network(&'static str),
     #[error("{0} did not return a valid response.")]
     Response(&'static str),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct PlaybackDevice {
+    pub id: String,
+    pub name: String,
+}
+
+pub(crate) fn remember_device(
+    devices: &mut Vec<PlaybackDevice>,
+    id: Option<&str>,
+    name: Option<&str>,
+) {
+    let Some(id) =
+        id.filter(|id| !id.is_empty() && id.len() <= 128 && !id.chars().any(char::is_control))
+    else {
+        return;
+    };
+    let name = name
+        .filter(|name| !name.trim().is_empty())
+        .unwrap_or("Playback device")
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(100)
+        .collect::<String>();
+    devices.retain(|device| device.id != id);
+    devices.push(PlaybackDevice {
+        id: id.to_owned(),
+        name,
+    });
+    if devices.len() > 32 {
+        devices.remove(0);
+    }
 }
 
 pub fn http_client() -> Client {

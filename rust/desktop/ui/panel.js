@@ -381,6 +381,25 @@ function preferences() {
     const issue = name === "Trakt" ? snapshot.trakt_issue : name === "Jellyfin" ? snapshot.jellyfin_issue : null;
     notice(errors[name], localErrors[name] || issue || service.issue);
   }
+  for (const name of ["Plex", "Jellyfin", "Emby"]) {
+    const id = name.toLowerCase();
+    const filter = $(id + "-device-filter");
+    const select = $(id + "-device");
+    const selected = settings.device_filters?.[name] || "";
+    const choices = snapshot.playback_devices?.[name] || [];
+    filter.hidden = !services[name].connected;
+    const options = [{id: "", name: "Any device"}, ...choices];
+    if (selected && !choices.some((choice) => choice.id === selected)) {
+      options.push({id: selected, name: "Selected device (offline)"});
+    }
+    const signature = JSON.stringify(options);
+    if (select.dataset.options !== signature) {
+      select.dataset.options = signature;
+      select.replaceChildren(...options.map((choice) => new Option(choice.name, choice.id)));
+    }
+    if (select.value !== selected) select.value = selected;
+    select.disabled = demo;
+  }
 }
 
 let discordTesting = false;
@@ -887,6 +906,11 @@ $("copy-diagnostics").addEventListener("click", async () => {
   }
 });
 $("select-source").addEventListener("change", () => void act(() => send("source", { source: $("select-source").value || null })));
+for (const source of ["Plex", "Jellyfin", "Emby"]) {
+  const select = $(source.toLowerCase() + "-device");
+  select.addEventListener("change", () => void act(() =>
+    send("playback_device", { source, device: select.value || null })));
+}
 for (const id of ["discord-hide-episode", "discord-hide-rating", "discord-hide-progress"]) {
   $(id).addEventListener("change", () => void act(() => send("discord_visibility", {
     visibility: {

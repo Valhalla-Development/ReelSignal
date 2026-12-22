@@ -199,6 +199,7 @@
               <strong id="quick-code"></strong>
               <small>Enter this code in a signed-in Jellyfin client under Quick Connect.</small>
             </div>
+            <label id="jellyfin-device-filter" hidden>Playback device <select id="jellyfin-device"><option value="">Any device</option></select></label>
             <p id="jellyfin-error" class="error" role="alert" hidden></p>
           </article>
           <article class="provider-card" aria-label="Plex">
@@ -222,6 +223,7 @@
                 </form>
               </details>
             </div>
+            <label id="plex-device-filter" hidden>Playback device <select id="plex-device"><option value="">Any device</option></select></label>
             <p id="plex-error" class="error" role="alert" hidden></p>
           </article>
           <article class="provider-card" aria-label="Emby">
@@ -235,6 +237,7 @@
               <label>Password <input name="password" type="password" autocomplete="current-password"></label>
               <button type="submit">Sign In to Emby</button>
             </form>
+            <label id="emby-device-filter" hidden>Playback device <select id="emby-device"><option value="">Any device</option></select></label>
             <p id="emby-error" class="error" role="alert" hidden></p>
           </article>
           <article class="provider-card" aria-label="Kodi">
