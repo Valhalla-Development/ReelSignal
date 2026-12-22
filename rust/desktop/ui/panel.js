@@ -201,7 +201,8 @@ async function refresh() {
     $("update-install").hidden = !update.available;
     $("update-install").disabled = update.installing;
     text("update-check", update.checking ? "Checking…" : "Check for Updates");
-    text("update-install", update.installing ? "Installing…" : "Update available");
+    text("update-install", update.installing ? "Working…" :
+      update.manual ? "Download Verified Package" : "Install and Relaunch");
     text("update-message", update.message);
   } catch (error) {
     notice(page === "home" ? "home-error" : "settings-error", String(error));

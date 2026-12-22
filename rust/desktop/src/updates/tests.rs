@@ -1,0 +1,214 @@
+use super::*;
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use serde_json::{Value, json};
+use std::{
+    io::{Cursor, Read, Write},
+    net::{SocketAddr, TcpListener},
+};
+use tauri::test::{mock_builder, mock_context, noop_assets};
+
+fn fixture_server(body: String) -> SocketAddr {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        let (mut client, _) = listener.accept().unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        while !request.ends_with(b"\r\n\r\n") {
+            let mut byte = [0; 1];
+            client.read_exact(&mut byte).unwrap();
+            request.push(byte[0]);
+        }
+        write!(
+            client,
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    address
+}
+
+fn updater(
+    public_key: &str,
+    endpoint: SocketAddr,
+    package: Package,
+    arch: &str,
+) -> (tauri::App<tauri::test::MockRuntime>, Updater) {
+    let mut context = mock_context(noop_assets());
+    context.package_info_mut().version = "0.1.12".parse().unwrap();
+    context.config_mut().plugins.0.insert(
+        "updater".into(),
+        json!({
+            "pubkey": public_key,
+            "requireSignedVersion": true,
+            "dangerousInsecureTransportProtocol": true,
+        }),
+    );
+    let app = mock_builder()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .build(context)
+        .unwrap();
+    let updater = app
+        .updater_builder()
+        .target(package.target(arch))
+        .no_proxy()
+        .timeout(Duration::from_secs(3))
+        .endpoints(vec![
+            Url::parse(&format!("http://{endpoint}/latest.json")).unwrap(),
+        ])
+        .unwrap()
+        .build()
+        .unwrap();
+    (app, updater)
+}
+
+fn fixture_manifest(package: Package, arch: &str, version: &str, signature: &str) -> Value {
+    let name = package.filename(version, arch);
+    json!({
+        "version": version,
+        "platforms": {
+            package.target(arch): {
+                "url": format!("{RELEASES}/download/v{version}/{name}"),
+                "signature": signature
+            }
+        }
+    })
+}
+
+#[tokio::test]
+async fn picks_each_package_and_architecture_with_a_version_bound_signature() {
+    let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
+    let public_key = STANDARD.encode(pair.pk.to_box().unwrap().to_string());
+    let version = "1.0.0-rc.1";
+    assert!(semver::Version::parse(version).unwrap() > semver::Version::parse("0.1.12").unwrap());
+    let payload = b"staged ReelSignal updater fixture";
+    let signature = minisign::sign(
+        Some(&pair.pk),
+        &pair.sk,
+        Cursor::new(payload),
+        Some("version:1.0.0-rc.1"),
+        None,
+    )
+    .unwrap();
+    let signature = STANDARD.encode(signature.to_string());
+    for (package, arch) in [
+        (Package::Mac, "aarch64"),
+        (Package::Nsis, "aarch64"),
+        (Package::Nsis, "x86_64"),
+        (Package::Deb, "aarch64"),
+        (Package::Deb, "x86_64"),
+        (Package::Rpm, "aarch64"),
+        (Package::Rpm, "x86_64"),
+    ] {
+        let data = fixture_manifest(package, arch, version, &signature);
+        let endpoint = fixture_server(data.to_string());
+        let (_app, updater) = updater(&public_key, endpoint, package, arch);
+        let mut update = check_package(&updater, package, arch)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(update.version, version);
+        assert_eq!(
+            update
+                .download_url
+                .path_segments()
+                .unwrap()
+                .next_back()
+                .unwrap(),
+            package.filename(version, arch)
+        );
+        update.verify(payload).unwrap();
+        assert!(update.verify(b"wrong package bytes").is_err());
+        update.signature = "invalid".into();
+        assert!(update.verify(payload).is_err());
+    }
+}
+
+#[tokio::test]
+async fn distinguishes_current_incompatible_missing_and_network_errors() {
+    let package = Package::Rpm;
+    let arch = "aarch64";
+    let mut mismatch = fixture_manifest(package, arch, "1.0.0-rc.1", "unused");
+    mismatch["platforms"][package.target(arch)]["url"] =
+        fixture_manifest(Package::Deb, arch, "1.0.0-rc.1", "unused")["platforms"]
+            [Package::Deb.target(arch)]["url"]
+            .clone();
+    let cases = [
+        (json!({"version": "0.1.12", "platforms": {}}), None),
+        (
+            fixture_manifest(Package::Deb, arch, "1.0.0-rc.1", "unused"),
+            Some("A newer release has no package for this installation."),
+        ),
+        (
+            mismatch,
+            Some("The update feed lists an unexpected package for this installation."),
+        ),
+    ];
+    for (data, message) in cases {
+        let endpoint = fixture_server(data.to_string());
+        let (_app, updater) = updater("unused", endpoint, package, arch);
+        match message {
+            Some(message) => assert_eq!(
+                check_package(&updater, package, arch).await.err(),
+                Some(message)
+            ),
+            None => assert!(
+                check_package(&updater, package, arch)
+                    .await
+                    .unwrap()
+                    .is_none()
+            ),
+        }
+    }
+    let socket = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = socket.local_addr().unwrap();
+    drop(socket);
+    let (_app, updater) = updater("unused", endpoint, package, arch);
+    assert_eq!(
+        check_package(&updater, package, arch).await.err(),
+        Some("Could not check for updates. Try again later.")
+    );
+}
+
+#[test]
+fn verifies_staged_release_assets_when_supplied() {
+    let Some(directory) = std::env::var_os("REELSIGNAL_STAGED_UPDATES") else {
+        return;
+    };
+    let dir = std::path::PathBuf::from(directory);
+    let manifest: Value =
+        serde_json::from_slice(&std::fs::read(dir.join("latest.json")).unwrap()).unwrap();
+    let key = std::fs::read_to_string(dir.join("test-pubkey")).unwrap();
+    for (target, asset) in manifest["platforms"].as_object().unwrap() {
+        let (package, arch) = if let Some(arch) = target.strip_prefix("darwin-") {
+            (Package::Mac, arch)
+        } else if let Some(arch) = target
+            .strip_prefix("windows-")
+            .and_then(|target| target.strip_suffix("-nsis"))
+        {
+            (Package::Nsis, arch)
+        } else if let Some(arch) = target
+            .strip_prefix("linux-")
+            .and_then(|target| target.strip_suffix("-deb"))
+        {
+            (Package::Deb, arch)
+        } else if let Some(arch) = target
+            .strip_prefix("linux-")
+            .and_then(|target| target.strip_suffix("-rpm"))
+        {
+            (Package::Rpm, arch)
+        } else {
+            panic!("Unexpected fixture target: {target}");
+        };
+        let address = "127.0.0.1:1".parse().unwrap();
+        let (_app, updater) = updater(key.trim(), address, package, arch);
+        let update = updater.restore_update(manifest.clone()).unwrap().unwrap();
+        let url = Url::parse(asset["url"].as_str().unwrap()).unwrap();
+        assert!(package.accepts(&update.version, arch, &url));
+        let bytes = std::fs::read(dir.join(package.filename(&update.version, arch))).unwrap();
+        update.verify(&bytes).unwrap();
+    }
+}

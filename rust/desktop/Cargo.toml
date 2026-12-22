@@ -20,7 +20,8 @@ tauri-plugin-deep-link = "2"
 tauri-plugin-notification = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
-tauri-plugin-updater = "2"
+tauri-plugin-updater = "=2.14.1"
+tempfile = "3"
 tokio = { version = "1", features = ["sync", "time"] }
 url = "2"
 
@@ -40,6 +41,11 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
     "NSWindow", "NSWorkspace",
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSNotification", "NSObject", "NSString"] }
+
+[dev-dependencies]
+base64 = "0.22"
+minisign = "0.9"
+tauri = { version = "2", features = ["test"] }
 
 [features]
 custom-protocol = ["tauri/custom-protocol"]

@@ -1,47 +1,86 @@
 use crate::{Handle, update_badge};
-use reelsignal_core::{engine::Action, providers::http_client};
-use semver::Version;
-use serde::{Deserialize, Serialize};
-use std::sync::Mutex;
-use tauri::{AppHandle, Manager, State};
+use reelsignal_core::engine::Action;
+use serde::Serialize;
+use std::{sync::Mutex, time::Duration};
+use tauri::{
+    AppHandle, Manager, State,
+    utils::{config::BundleType, platform::bundle_type},
+};
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Error, Update, Updater, UpdaterExt};
 use url::Url;
 
 const RELEASES: &str = "https://github.com/Valhalla-Development/ReelSignal/releases";
 const MANIFEST: &str =
     "https://github.com/Valhalla-Development/ReelSignal/releases/latest/download/latest.json";
-const API: &str = "https://api.github.com/repos/Valhalla-Development/ReelSignal/releases/latest";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Package {
+    Mac,
+    Nsis,
+    Deb,
+    Rpm,
+}
+
+impl Package {
+    fn current() -> Option<Self> {
+        match bundle_type()? {
+            BundleType::App => Some(Self::Mac),
+            BundleType::Nsis => Some(Self::Nsis),
+            BundleType::Deb => Some(Self::Deb),
+            BundleType::Rpm => Some(Self::Rpm),
+            _ => None,
+        }
+    }
+
+    fn target(self, arch: &str) -> String {
+        match self {
+            Self::Mac => format!("darwin-{arch}"),
+            Self::Nsis => format!("windows-{arch}-nsis"),
+            Self::Deb => format!("linux-{arch}-deb"),
+            Self::Rpm => format!("linux-{arch}-rpm"),
+        }
+    }
+
+    fn filename(self, version: &str, arch: &str) -> String {
+        let target = self.target(arch);
+        let extension = match self {
+            Self::Mac => "app.tar.gz",
+            Self::Nsis => "exe",
+            Self::Deb => "deb",
+            Self::Rpm => "rpm",
+        };
+        format!("ReelSignal-v{version}-{target}.{extension}")
+    }
+
+    fn manual(self) -> bool {
+        matches!(self, Self::Deb | Self::Rpm)
+    }
+
+    fn accepts(self, version: &str, arch: &str, url: &Url) -> bool {
+        let name = self.filename(version, arch);
+        url.as_str() == format!("{RELEASES}/download/v{version}/{name}")
+    }
+}
 
 #[derive(Clone, Default, Serialize)]
 pub struct Status {
     checking: bool,
     available: bool,
     installing: bool,
+    manual: bool,
     message: String,
 }
 
 #[derive(Default)]
 struct Inner {
     status: Status,
-    signed: Option<Update>,
-    tag: Option<String>,
+    update: Option<(Update, Package)>,
 }
 
 #[derive(Default)]
 pub struct Updates(Mutex<Inner>);
-
-#[derive(Deserialize)]
-struct Release {
-    tag_name: String,
-    assets: Vec<Asset>,
-}
-
-#[derive(Deserialize)]
-struct Asset {
-    name: String,
-}
 
 #[tauri::command]
 pub fn status(updates: State<'_, Updates>) -> Status {
@@ -68,33 +107,38 @@ pub async fn refresh(app: &AppHandle) {
     let result = available(app).await;
     let mut inner = state.0.lock().unwrap();
     inner.status.checking = false;
+    let previous = inner.update.take();
     match result {
-        Ok((signed, tag)) => {
-            let new_version = tag.as_ref().filter(|tag| Some(*tag) != inner.tag.as_ref());
-            if let Some(tag) = new_version {
+        Ok(Some((update, package))) => {
+            let message = format!("Version {} is available.", update.version);
+            if previous
+                .as_ref()
+                .is_none_or(|(last, _)| last.version != update.version)
+            {
                 let _ = app
                     .notification()
                     .builder()
                     .title("ReelSignal update available")
-                    .body(format!("{tag} is ready to download."))
+                    .body(&message)
                     .show();
             }
-            inner.signed = signed;
-            inner.status.available = tag.is_some();
-            inner.status.message = if tag.is_some() {
-                String::new()
-            } else {
-                "You’re up to date".into()
-            };
-            inner.tag = tag;
-            update_badge(app, inner.status.available);
+            inner.status.manual = package.manual();
+            inner.status.message = message;
+            inner.update = Some((update, package));
         }
-        Err(()) => inner.status.message = "Could not check for updates".into(),
+        Ok(None) => inner.status.message = "You’re up to date".into(),
+        Err(message) => inner.status.message = message.into(),
     }
+    inner.status.available = inner.update.is_some();
+    let available = inner.status.available;
+    drop(inner);
+    update_badge(app, available);
 }
 
-async fn available(app: &AppHandle) -> Result<(Option<Update>, Option<String>), ()> {
-    if let Some(key) = app
+async fn available(app: &AppHandle) -> Result<Option<(Update, Package)>, &'static str> {
+    let package = Package::current()
+        .ok_or("Use the package manager or installer that installed this build.")?;
+    let key = app
         .config()
         .plugins
         .0
@@ -102,87 +146,124 @@ async fn available(app: &AppHandle) -> Result<(Option<Update>, Option<String>), 
         .and_then(|config| config.get("pubkey"))
         .and_then(|key| key.as_str())
         .filter(|key| !key.trim().is_empty())
-        && let Ok(builder) = app
-            .updater_builder()
-            .pubkey(key)
-            .endpoints(vec![Url::parse(MANIFEST).unwrap()])
-        && let Ok(updater) = builder.build()
-        && let Ok(Some(update)) = updater.check().await
-    {
-        let version = format!("v{}", update.version);
-        return Ok((Some(update), Some(version)));
-    }
-    let response = http_client()
-        .get(API)
-        .header("Accept", "application/vnd.github+json")
-        .send()
+        .ok_or("Signed updates are unavailable in this build.")?;
+    let arch = std::env::consts::ARCH;
+    let updater = app
+        .updater_builder()
+        .pubkey(key)
+        .target(package.target(arch))
+        .timeout(Duration::from_secs(20))
+        .endpoints(vec![Url::parse(MANIFEST).expect("update endpoint")])
+        .and_then(|builder| builder.build())
+        .map_err(|_| "Could not configure signed updates.")?;
+    check_package(&updater, package, arch)
         .await
-        .map_err(|_| ())?;
-    if response.status() == reqwest::StatusCode::NOT_FOUND {
-        return Ok((None, None));
-    }
-    let release: Release = response
-        .error_for_status()
-        .map_err(|_| ())?
-        .json()
-        .await
-        .map_err(|_| ())?;
-    let current = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|_| ())?;
-    let latest = Version::parse(release.tag_name.strip_prefix('v').ok_or(())?).map_err(|_| ())?;
-    if latest > current && release.assets.iter().any(|asset| compatible(&asset.name)) {
-        Ok((None, Some(format!("v{latest}"))))
-    } else {
-        Ok((None, None))
-    }
+        .map(|update| update.map(|update| (update, package)))
 }
 
-fn compatible(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    if cfg!(target_os = "windows") {
-        let arch = if cfg!(target_arch = "aarch64") {
-            "arm64"
-        } else {
-            "x64"
-        };
-        (name.ends_with(".msi") || name.ends_with("-setup.exe")) && name.contains(arch)
-    } else if cfg!(target_os = "macos") {
-        name.ends_with(".dmg")
-    } else {
-        let arch = if cfg!(target_arch = "aarch64") {
-            ["aarch64", "arm64"]
-        } else {
-            ["x86_64", "amd64"]
-        };
-        (name.ends_with(".deb") || name.ends_with(".appimage"))
-            && arch.iter().any(|arch| name.contains(arch))
+async fn check_package(
+    updater: &Updater,
+    package: Package,
+    arch: &str,
+) -> Result<Option<Update>, &'static str> {
+    let update = updater.check().await.map_err(|error| match error {
+        Error::TargetNotFound(_) | Error::TargetsNotFound(_) => {
+            "A newer release has no package for this installation."
+        }
+        Error::ReleaseNotFound => "The signed update feed is unavailable.",
+        _ => "Could not check for updates. Try again later.",
+    })?;
+    if update
+        .as_ref()
+        .is_some_and(|update| !package.accepts(&update.version, arch, &update.download_url))
+    {
+        return Err("The update feed lists an unexpected package for this installation.");
     }
+    Ok(update)
 }
 
 #[tauri::command]
-pub async fn install(app: AppHandle) -> Result<(), String> {
+pub async fn install(app: AppHandle) {
     let state = app.state::<Updates>();
-    let (signed, tag) = {
+    let (update, package) = {
         let mut inner = state.0.lock().unwrap();
-        if inner.status.installing {
-            return Ok(());
+        if inner.status.installing || inner.status.checking {
+            return;
         }
-        let Some(tag) = inner.tag.clone() else {
-            return Ok(());
+        let Some(update) = inner.update.clone() else {
+            return;
         };
-        let signed = inner.signed.clone();
-        inner.status.installing = signed.is_some();
-        (signed, tag)
+        inner.status.installing = true;
+        inner.status.message = "Downloading and verifying the update…".into();
+        update
     };
-    if let Some(update) = signed {
-        if update.download_and_install(|_, _| {}, || {}).await.is_ok() {
-            let _ = app.state::<Handle>().action(Action::Quit).await;
-            app.restart();
-        }
-        state.0.lock().unwrap().status.installing = false;
-        state.0.lock().unwrap().status.message =
-            "Update verification or installation failed".into();
-    }
-    app.opener()
-        .open_url(format!("{RELEASES}/tag/{tag}"), None::<&str>)
-        .map_err(|_| "Could not open the release download.".into())
+    let result = deliver(&app, update, package).await;
+    let mut inner = state.0.lock().unwrap();
+    inner.status.installing = false;
+    inner.status.message = match result {
+        Ok(message) => message,
+        Err(error) => error.to_owned(),
+    };
 }
+
+async fn deliver(
+    app: &AppHandle,
+    update: Update,
+    package: Package,
+) -> Result<String, &'static str> {
+    let filename = package.filename(&update.version, std::env::consts::ARCH);
+    let bytes = update
+        .download(|_, _| {}, || {})
+        .await
+        .map_err(|error| match error {
+            Error::Network(_) | Error::Reqwest(_) => {
+                "Could not download the update. Try again later."
+            }
+            _ => "Could not verify the update. Check again before downloading another copy.",
+        })?;
+    if package.manual() {
+        return stage_verified_download(app, package, &filename, &bytes);
+    }
+    app.state::<Updates>().0.lock().unwrap().status.message =
+        "Installing the verified update…".into();
+    tauri::async_runtime::spawn_blocking(move || update.install(bytes))
+        .await
+        .map_err(|_| "Could not start the update installer.")?
+        .map_err(|_| "The verified update could not be installed.")?;
+    let _ = app.state::<Handle>().action(Action::Quit).await;
+    app.restart();
+}
+
+fn stage_verified_download(
+    app: &AppHandle,
+    package: Package,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<String, &'static str> {
+    use std::io::Write;
+    let failed = "Could not save the verified package in Downloads.";
+    let downloads = app.path().download_dir().map_err(|_| failed)?;
+    let destination = downloads.join(filename);
+    // Persist only a complete, verified file and preserve any existing file.
+    let mut staged = tempfile::NamedTempFile::new_in(&downloads).map_err(|_| failed)?;
+    staged.write_all(bytes).map_err(|_| failed)?;
+    staged.persist_noclobber(&destination).map_err(|error| {
+        if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+            "A package with this name is already in Downloads. Move it aside and try again."
+        } else {
+            failed
+        }
+    })?;
+    let _ = app.opener().reveal_item_in_dir(&destination);
+    let command = if package == Package::Deb {
+        "sudo apt install"
+    } else {
+        "sudo dnf install"
+    };
+    Ok(format!(
+        "Verified package saved in Downloads. Quit ReelSignal, run {command} ./{filename} from Downloads, then reopen ReelSignal."
+    ))
+}
+
+#[cfg(test)]
+mod tests;
