@@ -1896,6 +1896,67 @@ async fn provider_outage_grace_cannot_extend_and_stop_clears_immediately() {
     assert!(!engine.outage_deadlines.contains_key(&source));
 }
 
+#[cfg(test)]
+#[tokio::test]
+async fn trakt_recovers_after_outage_without_switching_the_manual_source() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    engine.state.settings.sharing = false;
+    engine.update_quiescent = true;
+    engine.state.settings.source = Some(Source::Trakt);
+    engine.connection(Source::Trakt, true);
+    let item = demo_snapshot().playback.unwrap();
+    let mut alternate = item.clone();
+    alternate.source = Source::Nuvio;
+    engine.store_report(Source::Nuvio, Ok(Some(alternate)));
+    engine.store_report(Source::Trakt, Ok(Some(item.clone())));
+    engine.refresh_presence().await;
+    assert_eq!(
+        engine.state.playback.as_ref().unwrap().source,
+        Source::Trakt
+    );
+    engine.store_report(Source::Trakt, Err(Failure::Network("Trakt")));
+    let expiry = engine.outage_deadlines[&Source::Trakt];
+    assert_eq!(
+        engine.state.services[&Source::Trakt].status,
+        Status::Unavailable
+    );
+    assert!(engine.state.services[&Source::Trakt].connected);
+    engine.store_report(
+        Source::Trakt,
+        Err(Failure::Http {
+            provider: "Trakt",
+            status: reqwest::StatusCode::TOO_MANY_REQUESTS,
+            retry_after: Some(Duration::from_secs(300)),
+        }),
+    );
+    assert_eq!(engine.outage_deadlines[&Source::Trakt], expiry);
+    engine.expire_outages(expiry);
+    engine.refresh_presence().await;
+    assert!(engine.state.playback.is_none());
+    assert_eq!(engine.state.settings.source, Some(Source::Trakt));
+    engine.store_report(Source::Trakt, Ok(Some(item)));
+    engine.refresh_presence().await;
+    assert_eq!(
+        engine.state.playback.as_ref().unwrap().source,
+        Source::Trakt
+    );
+    assert_eq!(
+        engine.state.services[&Source::Trakt].status,
+        Status::Connected
+    );
+    assert!(engine.outage_deadlines.is_empty());
+    engine.store_report(Source::Trakt, Ok(None));
+    engine.refresh_presence().await;
+    assert!(engine.state.playback.is_none());
+    assert_eq!(engine.state.settings.source, Some(Source::Trakt));
+    engine.state.settings.source = None;
+    engine.refresh_presence().await;
+    assert_eq!(
+        engine.state.playback.as_ref().unwrap().source,
+        Source::Nuvio
+    );
+}
+
 fn snooze_ended(
     snooze: Option<Snooze>,
     needs_resume: bool,
