@@ -44,6 +44,8 @@ fn pairing_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 struct Session {
     task: tokio::task::JoinHandle<()>,
     link: String,
+    local: Ipv4Addr,
+    peer: Ipv4Addr,
     manifest_fetched: Arc<AtomicBool>,
 }
 
@@ -122,10 +124,11 @@ pub async fn start_nuvio(
     local: String,
     tv: String,
 ) -> Result<String, String> {
-    let local = lan::resolve_private(&local, None)
+    let (local_name, peer_name) = (local, tv);
+    let local = lan::resolve_private(&local_name, None)
         .await
         .ok_or("Choose this computer’s private LAN address.")?;
-    let tv = lan::resolve_private(&tv, Some(local))
+    let tv = lan::resolve_private(&peer_name, Some(local))
         .await
         .ok_or("Choose a private playback device address on the same LAN.")?;
     if engine.snapshot().demo {
@@ -148,7 +151,7 @@ pub async fn start_nuvio(
         .local_addr()
         .map_err(|_| "Could not read the receiver address.")?
         .port();
-    let pairing = Pairing::new(local, tv, port);
+    let pairing = Pairing::new(local, tv, port).with_hosts(&local_name, &peer_name);
     pairing
         .save(&path)
         .map_err(|_| "Could not save the private Nuvio pairing.")?;
@@ -169,38 +172,89 @@ pub async fn start_nuvio(
 }
 
 pub async fn restore(app: AppHandle) {
+    let Ok(path) = pairing_path(&app) else {
+        return;
+    };
+    // Recover boundedly after sleep, temporary port conflicts, or DHCP changes.
+    // Unpaired installs do not perform LAN/DNS lookups.
+    loop {
+        let healthy = reconcile_saved(&app, &path).await;
+        tokio::time::sleep(Duration::from_secs(if healthy { 30 } else { 5 })).await;
+    }
+}
+
+async fn reconcile_saved(app: &AppHandle, path: &std::path::Path) -> bool {
     let receiver = app.state::<Receiver>();
     let engine = app.state::<Handle>();
-    let mut state = receiver.0.lock().await;
-    if state.session.is_some() {
-        return;
-    }
-    let path = match pairing_path(&app) {
-        Ok(path) => path,
-        Err(_) => return,
+    let saved = Pairing::load(path);
+    // DNS can take time. Resolve outside the mutex so the tray stays responsive.
+    let resolved = match &saved {
+        Ok(Some(pairing)) => pairing.resolved().await,
+        _ => None,
     };
-    let pairing = match Pairing::load(&path) {
+    let mut state = receiver.0.lock().await;
+    // Disconnect/reconnect may have occurred during resolution. Never start
+    // a revoked token or overwrite a newly paired receiver.
+    if let Ok(current) = &saved {
+        if Pairing::load(path).ok().as_ref() != Some(current) {
+            return true;
+        }
+    } else if Pairing::load(path).is_ok() {
+        return true;
+    }
+    let pairing = match saved {
         Ok(Some(pairing)) => pairing,
-        Ok(None) => return,
+        Ok(None) => {
+            if let Some(session) = state.session.take() {
+                session.task.abort();
+                let _ = session.task.await;
+                let _ = engine.tracking_receiver(Source::Nuvio, false).await;
+            }
+            state.saved_link = None;
+            state.issue = None;
+            return true;
+        }
         Err(_) => {
+            if let Some(session) = state.session.take() {
+                session.task.abort();
+                let _ = session.task.await;
+                let _ = engine.tracking_receiver(Source::Nuvio, false).await;
+            }
             state.issue = Some("Could not read the saved Nuvio pairing.");
-            return;
+            return false;
         }
     };
     state.saved_link = Some(pairing.link());
+    if let (Some(session), Some(resolved)) = (&state.session, &resolved)
+        && !session.task.is_finished()
+        && session.local == resolved.local
+        && session.peer == resolved.tv
+        && session.link == resolved.link()
+    {
+        return true;
+    }
+    if let Some(session) = state.session.take() {
+        session.task.abort();
+        let _ = session.task.await;
+        let _ = engine.tracking_receiver(Source::Nuvio, false).await;
+    }
+    let Some(pairing) = resolved else {
+        state.issue = Some("Saved network is unavailable. Retrying the same private link.");
+        return false;
+    };
     let listener = match TcpListener::bind((pairing.local, pairing.port)).await {
         Ok(listener) => listener,
         Err(_) => {
-            state.issue = Some(
-                "Saved address or port is unavailable. Reopen ReelSignal on the paired network to retry.",
-            );
-            return;
+            state.issue =
+                Some("Saved address or port is unavailable. Retrying the same private link.");
+            return false;
         }
     };
     if engine.tracking_receiver(Source::Nuvio, true).await.is_err() {
-        state.issue = Some("Could not start the saved Nuvio receiver.");
-        return;
+        state.issue = Some("Could not start the saved Nuvio receiver. Retrying.");
+        return false;
     }
+    state.issue = None;
     state.session = Some(start_listener(
         listener,
         pairing,
@@ -208,6 +262,7 @@ pub async fn restore(app: AppHandle) {
         Endpoint::Nuvio,
         true,
     ));
+    true
 }
 
 fn start_listener(
@@ -230,6 +285,8 @@ fn start_listener(
     Session {
         task,
         link,
+        local: pairing.local,
+        peer: pairing.tv,
         manifest_fetched,
     }
 }
@@ -248,8 +305,8 @@ pub async fn stop_nuvio(
     if let Some(session) = state.session.take() {
         session.task.abort();
         let _ = session.task.await;
-        engine.tracking_receiver(Source::Nuvio, false).await?;
     }
+    engine.tracking_receiver(Source::Nuvio, false).await?;
     Ok(())
 }
 
@@ -516,8 +573,8 @@ mod tests {
         let path = scratch.path().join("pairing.json");
         assert!(Pairing::load(&path).unwrap().is_none());
         let installed = Pairing::new(
-            Ipv4Addr::new(192, 168, 50, 51),
-            Ipv4Addr::new(192, 168, 50, 87),
+            Ipv4Addr::new(10, 42, 0, 10),
+            Ipv4Addr::new(10, 42, 0, 20),
             52704,
         );
         installed.save(&path).unwrap();
@@ -561,8 +618,8 @@ mod tests {
         let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
         let port = listener.local_addr().unwrap().port();
         let pairing = Pairing::new(
-            Ipv4Addr::new(192, 168, 50, 51),
-            Ipv4Addr::new(192, 168, 50, 87),
+            Ipv4Addr::new(10, 42, 0, 10),
+            Ipv4Addr::new(10, 42, 0, 20),
             port,
         );
         pairing.save(&path).unwrap();

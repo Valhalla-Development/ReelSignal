@@ -7,12 +7,16 @@ use std::{
 };
 use uuid::Uuid;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, PartialEq, Eq, Deserialize, Serialize)]
 pub(super) struct Pairing {
     pub local: Ipv4Addr,
     pub tv: Ipv4Addr,
     pub port: u16,
     pub token: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_host: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub peer_host: Option<String>,
 }
 
 impl Pairing {
@@ -22,23 +26,60 @@ impl Pairing {
             tv,
             port,
             token: Uuid::new_v4().simple().to_string(),
+            local_host: None,
+            peer_host: None,
         }
     }
 
     pub(super) fn link(&self) -> String {
-        format!(
-            "http://{}:{}/{}/manifest.json",
-            self.local, self.port, self.token
-        )
+        let host = self
+            .local_host
+            .clone()
+            .unwrap_or_else(|| self.local.to_string());
+        format!("http://{host}:{}/{}/manifest.json", self.port, self.token)
+    }
+
+    pub(super) fn with_hosts(mut self, local: &str, peer: &str) -> Self {
+        self.local_host = super::lan::local_hostname(local);
+        self.peer_host = super::lan::local_hostname(peer);
+        self
+    }
+
+    // Resolve an explicitly chosen .local name to private addresses without
+    // changing the saved token, fixed port, manifest URL, or legacy IP pairings.
+    pub(super) async fn resolved(&self) -> Option<Self> {
+        let local = match self.local_host.as_deref() {
+            Some(host) => super::lan::resolve_private(host, None).await?,
+            None => self.local,
+        };
+        let tv = match self.peer_host.as_deref() {
+            Some(host) => super::lan::resolve_private(host, Some(local)).await?,
+            None => self.tv,
+        };
+        if !super::lan::valid_route(local, tv) {
+            return None;
+        }
+        Some(Self {
+            local,
+            tv,
+            ..self.clone()
+        })
     }
 
     fn valid(&self, loopback: bool) -> bool {
         let addresses_valid = if loopback {
-            self.local == Ipv4Addr::LOCALHOST && self.tv == Ipv4Addr::LOCALHOST
+            self.local == Ipv4Addr::LOCALHOST
+                && self.tv == Ipv4Addr::LOCALHOST
+                && self.local_host.is_none()
+                && self.peer_host.is_none()
         } else {
             self.local.is_private() && self.tv.is_private() && self.local != self.tv
         };
         addresses_valid
+            && [&self.local_host, &self.peer_host].into_iter().all(|name| {
+                name.as_ref()
+                    .is_none_or(|name| super::lan::local_hostname(name).as_ref() == Some(name))
+            })
             && self.port != 0
             && self.token.len() == 32
             && self.token.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -59,7 +100,7 @@ impl Pairing {
             Err(error) => return Err(error),
         };
         let invalid = || io::Error::new(io::ErrorKind::InvalidData, "Invalid saved Nuvio pairing");
-        if !metadata.is_file() || metadata.len() > 512 {
+        if !metadata.is_file() || metadata.len() > 1024 {
             return Err(invalid());
         }
         #[cfg(unix)]
@@ -70,7 +111,7 @@ impl Pairing {
             }
         }
         let saved: Self =
-            serde_json::from_reader(fs::File::open(path)?.take(512)).map_err(|_| invalid())?;
+            serde_json::from_reader(fs::File::open(path)?.take(1024)).map_err(|_| invalid())?;
         saved
             .valid(loopback)
             .then_some(saved)
@@ -93,5 +134,93 @@ impl Pairing {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             result => result,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn explicit_host_link_remains_identical_when_addresses_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("pairing.json");
+        let pairing = Pairing::new(
+            "10.42.0.10".parse().unwrap(),
+            "10.42.0.20".parse().unwrap(),
+            52000,
+        )
+        .with_hosts("Test-Computer.LOCAL.", "Playback-Device.local");
+        pairing.save(&path).unwrap();
+        let original = fs::read(&path).unwrap();
+        let persisted = Pairing::load(&path).unwrap().unwrap();
+        assert!(persisted == pairing);
+        assert!(
+            persisted
+                .link()
+                .starts_with("http://test-computer.local:52000/")
+        );
+        assert_eq!(
+            persisted.peer_host.as_deref(),
+            Some("playback-device.local")
+        );
+        let rebound = Pairing {
+            local: "10.42.1.11".parse().unwrap(),
+            tv: "10.42.1.21".parse().unwrap(),
+            ..persisted.clone()
+        };
+        assert_eq!(rebound.link(), pairing.link());
+        assert!(rebound.token == pairing.token);
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert!(Pairing::load_loopback(&path).is_err());
+    }
+
+    #[test]
+    fn old_numeric_pairings_keep_identical_wire_link_and_format() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("pairing.json");
+        let pairing = Pairing::new(
+            "10.42.0.10".parse().unwrap(),
+            "10.42.0.20".parse().unwrap(),
+            52000,
+        );
+        pairing.save(&path).unwrap();
+        let bytes = fs::read(&path).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert!(json.get("local_host").is_none());
+        assert!(json.get("peer_host").is_none());
+        let restored = Pairing::load(&path).unwrap().unwrap();
+        assert_eq!(restored.link(), pairing.link());
+        assert_eq!(fs::read(&path).unwrap(), bytes);
+    }
+
+    #[test]
+    fn hostnames_are_canonical_local_dns_names_only() {
+        assert_eq!(
+            super::super::lan::local_hostname("Test-PC.LOCAL."),
+            Some("test-pc.local".to_owned())
+        );
+        for invalid in [
+            "http://example.local",
+            "external.example",
+            "a..local",
+            "-a.local",
+            "a-.local",
+            "a.local/path",
+            "127.0.0.1",
+            "local",
+        ] {
+            assert!(
+                super::super::lan::local_hostname(invalid).is_none(),
+                "{invalid}"
+            );
+        }
+        let mut pairing = Pairing::new(
+            "10.42.0.10".parse().unwrap(),
+            "10.42.0.20".parse().unwrap(),
+            52000,
+        );
+        pairing.local_host = Some("outside.example".to_owned());
+        assert!(!pairing.valid(false));
     }
 }

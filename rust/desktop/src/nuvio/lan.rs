@@ -104,29 +104,43 @@ fn interfaces() -> Vec<Lan> {
     interfaces
 }
 
+pub(super) fn local_hostname(input: &str) -> Option<String> {
+    let name = input.trim().trim_end_matches('.').to_ascii_lowercase();
+    if name.len() > 253
+        || !name.ends_with(".local")
+        || !name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
+    {
+        return None;
+    }
+    Some(name)
+}
+
 pub(super) async fn resolve_private(input: &str, local: Option<Ipv4Addr>) -> Option<Ipv4Addr> {
     let input = input.trim();
     let addresses = if let Ok(ip) = input.parse::<Ipv4Addr>() {
         vec![ip]
     } else {
-        let name = input.trim_end_matches('.');
-        if !name.ends_with(".local")
-            || name.len() > 253
-            || !name
-                .bytes()
-                .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
-        {
-            return None;
-        }
-        tokio::time::timeout(Duration::from_secs(3), tokio::net::lookup_host((name, 0)))
-            .await
-            .ok()?
-            .ok()?
-            .filter_map(|address| match address.ip() {
-                IpAddr::V4(ip) => Some(ip),
-                _ => None,
-            })
-            .collect()
+        let name = local_hostname(input)?;
+        tokio::time::timeout(
+            Duration::from_secs(3),
+            tokio::net::lookup_host((format!("{name}."), 0)),
+        )
+        .await
+        .ok()?
+        .ok()?
+        .filter_map(|address| match address.ip() {
+            IpAddr::V4(ip) => Some(ip),
+            _ => None,
+        })
+        .collect()
     };
     addresses.into_iter().find(|address| {
         address.is_private() && local.is_none_or(|local| valid_route(local, *address))
