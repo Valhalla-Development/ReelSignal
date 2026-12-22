@@ -363,3 +363,37 @@ test("timed Discord snooze shows seconds and survives panel reopening", () => {
   assert.equal(runInContext("snoozeDetail({ settings: { snooze: {kind: 'timed', until: 4000} } }, 401000)", context), "59:59 remaining");
   assert.equal(runInContext("snoozeDetail({ settings: { snooze: {kind: 'timed', until: 4000} } }, 4000000)", context), "Ending snooze…");
 });
+
+test("temporary feedback reuses the action button, then clears without leaving a visible row", () => {
+  const nodes = {
+    result: { textContent: "", dataset: { button: "action", defaultLabel: "Test Connection", successLabel: "✓ Connected" } },
+    action: { textContent: "Test Connection", dataset: {} },
+  };
+  const timers = new Map();
+  let next = 0;
+  const context = createContext({
+    $: (id) => nodes[id],
+    text: (id, value) => { nodes[id].textContent = value; },
+    clearTimeout: (id) => timers.delete(id),
+    setTimeout: (fn, delay) => { assert.equal(delay, 4500); timers.set(++next, fn); return next; },
+  });
+  const definition = script.match(/const feedbackTimers = new Map\(\);[\s\S]*?(?=\nfunction values\()/)[0];
+  runInContext(definition, context);
+  runInContext('feedback("result", "Checking Discord…", "pending")', context);
+  assert.equal(nodes.action.textContent, "Checking…");
+  assert.equal(nodes.result.dataset.visible, "false");
+  runInContext('feedback("result", "Discord desktop replied.", "success")', context);
+  assert.equal(nodes.action.textContent, "✓ Connected");
+  assert.equal(nodes.result.textContent, "Discord desktop replied.");
+  assert.equal(nodes.result.dataset.visible, "false");
+  assert.equal(timers.size, 1);
+  [...timers.values()][0]();
+  assert.equal(nodes.action.textContent, "Test Connection");
+  assert.equal(nodes.result.textContent, "");
+  assert.equal(nodes.result.dataset.visible, "false");
+  assert.equal(timers.size, 0);
+  runInContext('feedback("result", "Could not connect to Discord.", "error")', context);
+  assert.equal(nodes.result.dataset.visible, "true");
+  assert.equal(nodes.result.textContent, "Could not connect to Discord.");
+  assert.equal(timers.size, 0);
+});

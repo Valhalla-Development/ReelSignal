@@ -91,8 +91,16 @@ const feedbackTimers = new Map();
 function feedback(id, message = "", outcome = "") {
   clearTimeout(feedbackTimers.get(id));
   feedbackTimers.delete(id);
-  $(id).dataset.outcome = outcome;
+  const status = $(id);
+  const button = $(status.dataset.button);
+  status.dataset.outcome = outcome;
+  // Success and pending feedback reuse the existing button, so the popover
+  // keeps exactly the same height and the live region still announces details.
+  status.dataset.visible = String(Boolean(message) && outcome !== "success" && outcome !== "pending");
   text(id, message);
+  text(status.dataset.button, outcome === "success" ? status.dataset.successLabel :
+    outcome === "pending" ? "Checking…" : status.dataset.defaultLabel);
+  button.dataset.feedback = outcome;
   if (outcome === "success") {
     feedbackTimers.set(id, setTimeout(() => feedback(id), 4500));
   }
@@ -854,7 +862,7 @@ $("open-log-directory").addEventListener("click", async () => {
   try {
     await invoke("open_log_directory");
   } catch (error) {
-    feedback("diagnostics-result", String(error));
+    feedback("diagnostics-result", String(error), "error");
   }
 });
 $("copy-diagnostics").addEventListener("click", async () => {
@@ -875,7 +883,7 @@ $("copy-diagnostics").addEventListener("click", async () => {
       feedback("diagnostics-result", "Redacted diagnostics selected. Use your system Copy command.");
     }
   } catch (error) {
-    feedback("diagnostics-result", String(error));
+    feedback("diagnostics-result", String(error), "error");
   }
 });
 $("select-source").addEventListener("change", () => void act(() => send("source", { source: $("select-source").value || null })));
@@ -892,7 +900,7 @@ $("discord-test").addEventListener("click", async () => {
   if (discordTesting) return;
   discordTesting = true;
   $("discord-test").disabled = true;
-  feedback("discord-test-result", "Checking Discord…");
+  feedback("discord-test-result", "Checking Discord…", "pending");
   try {
     const message = await invoke("test_discord");
     feedback("discord-test-result", "✓ " + message, "success");

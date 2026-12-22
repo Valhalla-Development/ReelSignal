@@ -154,7 +154,7 @@
               <div class="action-row">
                 <button id="nuvio-copy" type="button">Copy Link</button>
               </div>
-              <small id="nuvio-copy-result" role="status" class="inline-feedback"></small>
+              <small id="nuvio-copy-result" role="status" class="inline-feedback" data-button="nuvio-copy" data-default-label="Copy Link" data-success-label="✓ Copied"></small>
               <small>Install the link as an add-on in Nuvio, then start playback.</small>
               <small id="nuvio-receiver-issue" class="error" hidden></small>
               <button id="nuvio-stop">Disconnect</button>
@@ -175,7 +175,7 @@
                 <label>Private add-on link <input id="stremio-link" readonly></label>
                 <button id="stremio-copy" type="button">Copy Link</button>
                 <small>Install the link as a Stremio add-on, then start playback.</small>
-                <small id="stremio-copy-result" role="status" class="inline-feedback"></small>
+                <small id="stremio-copy-result" role="status" class="inline-feedback" data-button="stremio-copy" data-default-label="Copy Link" data-success-label="✓ Copied"></small>
                 <button id="stremio-stop" type="button">Disconnect</button>
               </div>
               <small id="stremio-issue" class="error" role="alert" hidden></small>
@@ -279,7 +279,7 @@
             <label class="check-row"><span>Hide ratings</span><input id="discord-hide-rating" class="switch" type="checkbox"></label>
             <label class="check-row"><span>Hide playback time</span><input id="discord-hide-progress" class="switch" type="checkbox"></label>
             <button id="discord-test" type="button">Test Connection</button>
-            <small id="discord-test-result" role="status" class="inline-feedback"></small>
+            <small id="discord-test-result" role="status" class="inline-feedback" data-button="discord-test" data-default-label="Test Connection" data-success-label="✓ Connected"></small>
             <small id="discord-preview-status">Start playback to preview the Discord activity.</small>
             <div id="discord-preview-card" class="presence-preview" hidden>
               <div class="presence-artwork" id="discord-preview-artwork" hidden>
@@ -337,7 +337,7 @@
         <button id="open-log-directory" type="button">Open Log Folder</button>
         <button id="copy-diagnostics" type="button">Copy Diagnostics</button>
       </div>
-      <small id="diagnostics-result" role="status" class="inline-feedback"></small>
+      <small id="diagnostics-result" role="status" class="inline-feedback" data-button="copy-diagnostics" data-default-label="Copy Diagnostics" data-success-label="✓ Copied"></small>
       <pre id="log-text" tabindex="0"></pre>
     </section>
     <footer id="panel-footer">
