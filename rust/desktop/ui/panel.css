@@ -199,7 +199,8 @@ footer[data-page]:not([data-page=home]) .status { display: none; }
 :root:has(body[data-os=macos]) { overflow: hidden; }
 body[data-os=macos] #shell { display: flex; flex-direction: column; max-height: 100dvh; }
 body[data-os=macos] :is(.toolbar, footer) { flex-shrink: 0; }
-body[data-os=macos] :is(#settings, #log-viewer) { min-height: 0; max-height: none; }
+body[data-os=macos] :is(#home, #settings, #log-viewer) { min-height: 0; max-height: none; overflow: auto; }
+body[data-os=macos] #home { align-content: start; }
 body[data-os=macos] #log-text { max-height: none; overflow: visible; }
 :root[data-glass=true] .settings-tabs { background: transparent; backdrop-filter: blur(16px); }
 :root[data-glass=true] .settings-tabs [aria-selected=false] {

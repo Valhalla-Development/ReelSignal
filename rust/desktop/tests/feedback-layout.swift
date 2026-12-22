@@ -57,6 +57,42 @@ import WebKit
                 return tests.join('\\n');
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(result ?? "")
+                view.setFrameSize(NSSize(width: 360, height: 160))
+                let home = try await view.callAsyncJavaScript("""
+                navigate('home');
+                const section = document.getElementById('home');
+                const root = document.scrollingElement;
+                const footer = document.querySelector('footer');
+                const playing = document.getElementById('playing');
+                const warning = document.getElementById('home-artwork-issue');
+                document.getElementById('idle').hidden = true;
+                playing.hidden = false;
+                document.getElementById('title').textContent = 'Movie on Nuvio';
+                document.getElementById('subtitle').textContent = 'Movie · Nuvio';
+                document.getElementById('elapsed').textContent = '1:23';
+                document.getElementById('duration').textContent = '2:15:00';
+                const cases = [];
+                for (const language of ['en','es','fr']) {
+                  applyUiLanguage(language);
+                  for (const palette of ['light','dark']) {
+                    document.documentElement.dataset.palette = palette;
+                    warning.hidden = true;
+                    const compactHeight = panelHeight();
+                    warning.hidden = false;
+                    warning.textContent = t('Add a TMDB credential in Settings for title, artwork and ratings.');
+                    const desired = panelHeight();
+                    if (desired <= compactHeight || desired <= innerHeight) throw new Error(JSON.stringify({language,palette,desired,compactHeight,innerHeight}));
+                    if (section.scrollHeight <= section.clientHeight || footer.getBoundingClientRect().bottom > innerHeight + 1) throw new Error('Home has no usable scroll area or footer is clipped');
+                    section.scrollTop = section.scrollHeight;
+                    const progressBottom = document.querySelector('.progress').getBoundingClientRect().bottom;
+                    if (section.scrollTop === 0 || progressBottom > section.getBoundingClientRect().bottom + 1 || root.scrollTop !== 0) throw new Error('Playback progress cannot be reached without moving the document');
+                    section.scrollTop = 0;
+                    cases.push(language+' '+palette+' capped Home OK');
+                  }
+                }
+                return cases.join('\\n');
+                """, arguments: [:], in: nil, contentWorld: .page)
+                print(home ?? "")
                 exit(0)
             } catch { print(error); exit(1) }
         }

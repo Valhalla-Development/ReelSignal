@@ -137,8 +137,8 @@ function panelHeight() {
   const bounds = $("shell").getBoundingClientRect();
   if (document.body.dataset.os === "linux") return Math.ceil(bounds.height + 1);
   if (macos) {
-    const scroller = page === "settings" ? $("settings") : page === "log" ? $("log-viewer") : null;
-    const overflow = scroller ? Math.max(0, scroller.scrollHeight - scroller.clientHeight) : 0;
+    const scroller = $(page === "settings" ? "settings" : page === "log" ? "log-viewer" : "home");
+    const overflow = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
     return Math.min(560, Math.ceil(bounds.bottom + overflow));
   }
   return Math.ceil(bounds.bottom + 1);
@@ -1074,6 +1074,7 @@ window.reelSignalPrepareOpen = (request) => {
   refreshNativeGlass();
   // Finish the view change while hidden. Native code waits for this measured height before showing.
   if (document.body.dataset.os === "linux") window.scrollTo?.(0, 0);
+  $("home").scrollTop = 0;
   $("settings").scrollTop = 0;
   $("log-viewer").scrollTop = 0;
   for (const section of $("settings").querySelectorAll("details[open]")) section.open = false;
@@ -1087,7 +1088,8 @@ window.reelSignalPrepareOpen = (request) => {
 const panelSizeObserver = new ResizeObserver(sizePanel);
 panelSizeObserver.observe($("shell"));
 if (macos) {
-  for (const id of ["general", "connections", "advanced", "log-text"]) panelSizeObserver.observe($(id));
+  // Observe content, not only the viewport-capped shell, so playback/warnings can grow Home.
+  for (const id of ["playing", "idle", "first-run-setup", "home-discord-warning", "general", "connections", "advanced", "log-text"]) panelSizeObserver.observe($(id));
 }
 let refreshTimer;
 let visibilityGeneration = 0;
