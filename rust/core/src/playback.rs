@@ -101,11 +101,29 @@ impl Playback {
             "status_display_type": 2,
             "details": details,
             "timestamps": {"start": self.start, "end": self.end},
-            "assets": {
-                "small_image": metadata.still.as_deref().unwrap_or("play"),
-            },
-            "buttons": [{"label": format!("View on {}", self.source.name()), "url": self.link}],
+            "assets": {},
+
         });
+        if let Some(still) = metadata.still.as_deref() {
+            activity["assets"]["small_image"] = json!(still);
+        }
+        let public_link = match self.source {
+            Source::Plex | Source::Jellyfin => self.imdb.as_deref().and_then(|id| {
+                let digits = id.strip_prefix("tt")?;
+                (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())).then(
+                    || {
+                        (
+                            "View on IMDb".to_owned(),
+                            format!("https://www.imdb.com/title/{id}/"),
+                        )
+                    },
+                )
+            }),
+            Source::Trakt => Some(("View on Trakt".to_owned(), self.link.to_string())),
+        };
+        if let Some((label, url)) = public_link {
+            activity["buttons"] = json!([{"label": label, "url": url}]);
+        }
         let default_app = matches!(
             application_id,
             crate::discord::MOVIE_ID | crate::discord::SERIES_ID
@@ -216,7 +234,16 @@ mod tests {
         assert_eq!(activity["details"], "Arrival (2016)");
         assert_eq!(activity["state"], "⭐ 8.3");
         assert_eq!(activity["timestamps"], json!({"start": 500, "end": 700}));
-        assert_eq!(activity["buttons"][0]["label"], "View on Plex");
+        assert_eq!(activity["buttons"][0]["label"], "View on IMDb");
+        assert_eq!(
+            activity["buttons"][0]["url"],
+            "https://www.imdb.com/title/tt2543164/"
+        );
+        let mut private_item = movie(Source::Plex);
+        private_item.imdb = None;
+        let private_activity = private_item.activity(&metadata, crate::discord::MOVIE_ID);
+        assert!(private_activity.get("buttons").is_none());
+        assert!(private_activity["assets"].get("small_image").is_none());
         assert!(
             !movie(Source::Plex)
                 .activity(&Metadata::default(), crate::discord::MOVIE_ID)

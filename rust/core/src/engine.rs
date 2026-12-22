@@ -372,7 +372,7 @@ impl Engine {
                     .map_err(display)?;
                 self.plex = Some(client);
                 self.connection(Source::Plex, true);
-                self.enable_sharing().await?;
+                self.restart().await;
             }
             Action::JellyfinPassword {
                 server,
@@ -518,12 +518,6 @@ impl Engine {
         self.state.metadata = Metadata::default();
     }
 
-    async fn enable_sharing(&mut self) -> Result<(), String> {
-        let result = self.preferences(|prefs| prefs.sharing = true);
-        self.restart().await;
-        result
-    }
-
     fn record(&self, category: &str, text: &str) {
         if let Some(store) = &self.store {
             store.record(category, text);
@@ -566,7 +560,8 @@ impl Engine {
         self.jellyfin = Some(jellyfin::Jellyfin::new(self.http.clone(), credential));
         self.connection(Source::Jellyfin, true);
         self.state.jellyfin_issue = None;
-        self.enable_sharing().await
+        self.restart().await;
+        Ok(())
     }
 
     async fn check_quick(&mut self) {
@@ -616,7 +611,7 @@ impl Engine {
         self.trakt = Some(token);
         self.connection(Source::Trakt, true);
         self.state.trakt_issue = None;
-        self.enable_sharing().await?;
+        self.restart().await;
         Ok(None)
     }
 
@@ -727,11 +722,7 @@ impl Engine {
                 self.next_trakt = Instant::now() + delay;
             }
         }
-        let selected = self
-            .state
-            .settings
-            .source
-            .filter(|source| self.state.services[source].connected);
+        let selected = self.state.settings.source;
         let current = now();
         let item = preferred_playback(
             |source| {

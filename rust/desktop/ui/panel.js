@@ -218,14 +218,9 @@ function clock() {
 
 function preferences() {
   const { services, settings, keys, quick_code: quick, startup_issue: issue, demo } = snapshot;
-  const connected = Object.keys(services).filter((source) => services[source].connected);
-  $("source-picker").hidden = connected.length < 2;
-  $("select-source").value = connected.includes(settings.source) ? settings.source : "";
-  for (const option of $("select-source").options) {
-    option.hidden = Boolean(option.value && !connected.includes(option.value));
-  }
+  $("source-picker").hidden = false;
+  $("select-source").value = settings.source || "";
   $("sharing").checked = settings.sharing;
-  $("sharing").disabled = !connected.length;
   refreshMetadataFields(keys);
   $("trakt-advanced").hidden = services.Trakt.connected;
   $("quick-instructions").hidden = !quick;
