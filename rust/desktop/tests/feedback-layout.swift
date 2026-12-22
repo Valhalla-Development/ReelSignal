@@ -14,7 +14,7 @@ import WebKit
                   ['advanced', 'discord-test-result', null],
                   ['log', 'diagnostics-result', null]
                 ];
-                for (const language of ['en','es','fr']) {
+                for (const language of ['en','es','fr','vi']) {
                   applyUiLanguage(language);
                   if (document.documentElement.lang !== language) throw new Error('locale did not update');
                   for (const palette of ['light','dark']) {
@@ -72,7 +72,7 @@ import WebKit
                 document.getElementById('elapsed').textContent = '1:23';
                 document.getElementById('duration').textContent = '2:15:00';
                 const cases = [];
-                for (const language of ['en','es','fr']) {
+                for (const language of ['en','es','fr','vi']) {
                   applyUiLanguage(language);
                   for (const palette of ['light','dark']) {
                     document.documentElement.dataset.palette = palette;

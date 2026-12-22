@@ -107,11 +107,18 @@ pub enum UiLanguage {
     En,
     Es,
     Fr,
+    Vi,
 }
 
 #[cfg(test)]
 #[test]
 fn fresh_settings_show_paused_and_existing_preferences_are_preserved() {
+    assert!(matches!(
+        serde_json::from_str::<Settings>(r#"{"ui_language":"vi"}"#)
+            .unwrap()
+            .ui_language,
+        UiLanguage::Vi
+    ));
     assert!(Settings::default().show_paused);
     assert!(!Settings::default().setup_dismissed);
     assert!(

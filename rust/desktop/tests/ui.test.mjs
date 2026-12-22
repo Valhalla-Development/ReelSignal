@@ -404,6 +404,12 @@ test("language selection follows supported system preferences and falls back saf
   const context = createContext();
   runInContext(catalogue, context);
   assert.equal(runInContext('ReelI18n.resolve("system", ["es-ES", "en-GB"])', context), "es");
+  assert.equal(runInContext('ReelI18n.resolve("system", ["vi-VN", "en-US"])', context), "vi");
+  assert.equal(runInContext('ReelI18n.resolve("en", ["vi-VN"])', context), "en");
+  assert.equal(runInContext('ReelI18n.resolve("vi", ["en-US"])', context), "vi");
+  assert.equal(runInContext('ReelI18n.translate("vi", "Test Connection")', context), "Kiểm tra kết nối");
+  assert.equal(runInContext('ReelI18n.translate("vi", "Sign In with QR Code")', context), "Đăng nhập bằng mã QR");
+  assert.match(script, /snapshot\?\.system_locale/);
   assert.equal(runInContext('ReelI18n.resolve("system", ["ar-EG", "fr-FR"])', context), "fr");
   assert.equal(runInContext('ReelI18n.resolve("system", ["ja-JP"])', context), "en");
   assert.equal(runInContext('ReelI18n.resolve("en", ["fr-FR"])', context), "en");

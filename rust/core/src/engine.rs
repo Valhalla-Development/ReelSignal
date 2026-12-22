@@ -67,6 +67,7 @@ pub struct Snapshot {
     pub metadata: Metadata,
     pub message: String,
     pub settings: storage::Settings,
+    pub system_locale: String,
     pub keys: (bool, bool),
     pub tmdb_configured: bool,
     pub quick_code: Option<String>,
@@ -97,6 +98,7 @@ impl Default for Snapshot {
             metadata: Metadata::default(),
             message: "No playback service connected".into(),
             settings: storage::Settings::default(),
+            system_locale: String::new(),
             keys: (false, false),
             tmdb_configured: false,
             quick_code: None,
@@ -407,6 +409,7 @@ impl Engine {
         };
         let state = Snapshot {
             tmdb_configured: !bundled_tmdb.trim().is_empty(),
+            system_locale: language.clone(),
             ..state
         };
         let (output, snapshot) = watch::channel(state.clone());

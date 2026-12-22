@@ -43,7 +43,8 @@ const literalActivityIds = new Set(["title", "subtitle", "episode-detail", "disc
 const t = (value) => localizer?.translate(uiLanguage, value) ?? value;
 
 function applyUiLanguage(choice) {
-  const language = localizer?.resolve(choice, navigator.languages || [navigator.language || "en"]) || "en";
+  const preferred = [snapshot?.system_locale, ...(navigator.languages || [navigator.language || "en"])].filter(Boolean);
+  const language = localizer?.resolve(choice, preferred) || "en";
   if (uiLanguage === language) return;
   uiLanguage = language;
   document.documentElement.lang = language;
