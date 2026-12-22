@@ -1,6 +1,6 @@
 name: Checks
 
-'on':
+on:
   pull_request:
   push:
     branches: [main]
@@ -9,23 +9,31 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: checks-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  macos:
-    name: macOS build and tests
-    runs-on: xcode-27
-    timeout-minutes: 15
+  rust:
+    name: Rust checks (${{ matrix.runner }})
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-15, windows-2025, ubuntu-24.04]
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Build ReelSignal
-        run: |
-          xcodebuild -version
-          xcodebuild -scheme ReelSignal -configuration Debug \
-            -destination 'platform=macOS,arch=arm64' \
-            -derivedDataPath DerivedData CODE_SIGNING_ALLOWED=NO -quiet build
-      - name: Run fixture tests
-        run: Tests/run.sh
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+      - name: Install Linux build libraries
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev
+      - name: Install Rust tools
+        run: rustup toolchain install stable --profile minimal --component clippy,rustfmt
+      - run: cargo +stable fmt --all -- --check
+      - run: cargo +stable clippy --locked --workspace --all-targets -- -D warnings
+      - run: cargo +stable test --locked --workspace --all-targets
+      - run: node --test rust/desktop/tests/ui.test.mjs
