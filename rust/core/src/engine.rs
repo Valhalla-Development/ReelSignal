@@ -120,6 +120,9 @@ pub enum Action {
         duration: SnoozeDuration,
     },
     ResumeSharing,
+    Appearance {
+        appearance: storage::Appearance,
+    },
     ShowPaused {
         enabled: bool,
     },
@@ -441,6 +444,7 @@ impl Engine {
                     ));
                 }
                 Action::Share { enabled } => self.state.settings.sharing = enabled,
+                Action::Appearance { appearance } => self.state.settings.appearance = appearance,
                 _ => {}
             }
             return Ok(None);
@@ -552,6 +556,9 @@ impl Engine {
             Action::ResumeSharing => {
                 self.end_snooze()?;
                 self.refresh_presence().await;
+            }
+            Action::Appearance { appearance } => {
+                self.preferences(|settings| settings.appearance = appearance)?;
             }
             Action::ShowPaused { enabled } => {
                 self.preferences(|settings| settings.show_paused = enabled)?;

@@ -30,6 +30,7 @@ pub enum Error {
 #[serde(default)]
 pub struct Settings {
     pub source: Option<Source>,
+    pub appearance: Appearance,
     pub sharing: bool,
     pub show_paused: bool,
     pub snooze: Option<Snooze>,
@@ -42,6 +43,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             source: None,
+            appearance: Appearance::System,
             sharing: true,
             show_paused: false,
             snooze: None,
@@ -57,6 +59,16 @@ impl Default for Settings {
 pub enum Snooze {
     Timed { until: i64 },
     UntilNextTitle,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Appearance {
+    #[default]
+    System,
+    Midnight,
+    Daylight,
+    Glass,
 }
 
 pub struct Store {

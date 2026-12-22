@@ -63,6 +63,18 @@ fn cancel_open(window: &tauri::WebviewWindow) {
 }
 
 #[tauri::command]
+fn native_glass_available() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+        !workspace.accessibilityDisplayShouldReduceTransparency()
+            && !workspace.accessibilityDisplayShouldIncreaseContrast()
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
+}
+
+#[tauri::command]
 fn panel_ready(window: tauri::WebviewWindow) {
     send_open_request(&window);
 }
@@ -422,6 +434,7 @@ fn main() {
             active_link,
             autostart,
             hide_panel,
+            native_glass_available,
             panel_ready,
             present_panel,
             resize_panel,

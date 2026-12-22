@@ -48,6 +48,7 @@ test("metadata edits preserve untouched keys and allow clearing an edited field"
   const context = createContext({
     document: {
       body: { dataset: {} },
+      documentElement: { dataset: {} },
       getElementById: (id) => id === "metadata-form" ? form : element(),
       querySelectorAll: () => [],
       addEventListener() {},
@@ -55,7 +56,7 @@ test("metadata edits preserve untouched keys and allow clearing an edited field"
     navigator: { userAgent: "Linux" },
     ResizeObserver: class { observe() {} },
     setInterval() {},
-    window: { __TAURI__: { core: { invoke(action, parameters) {
+    window: { matchMedia: () => ({ matches: false, addEventListener() {} }), __TAURI__: { core: { invoke(action, parameters) {
       if (action === "panel_ready") return;
       if (action === "app_version") return Promise.resolve("test");
       if (action === "snapshot") return new Promise(() => {});
@@ -124,6 +125,7 @@ test("a new native presentation resets navigation before reporting the Home size
   const context = createContext({
     document: {
       body: { dataset: {} },
+      documentElement: { dataset: {} },
       getElementById: element,
       querySelectorAll: (selector) => selector === '[role="tab"]' ? tabs : [],
       addEventListener() {},
@@ -131,7 +133,7 @@ test("a new native presentation resets navigation before reporting the Home size
     navigator: { userAgent: "Linux" },
     ResizeObserver: class { observe() {} },
     setInterval() {},
-    window: { __TAURI__: { core: { async invoke(command, args) {
+    window: { matchMedia: () => ({ matches: false, addEventListener() {} }), __TAURI__: { core: { async invoke(command, args) {
       if (command === "snapshot") return new Promise(() => {});
       if (command === "present_panel") {
         assert.equal(element("home").hidden, false);
@@ -161,6 +163,24 @@ test("a new native presentation resets navigation before reporting the Home size
   runInContext("window.reelSignalPrepareOpen(2)", context);
   assert.equal(messages.at(-1)[1].request, 2);
   assert.equal(messages.at(-1)[1].height, 244);
+});
+
+test("Appearance follows the system, honors explicit palettes, and supports a solid fallback", () => {
+  const testContext = createContext({});
+  const fn = script.match(/function appearanceState\([\s\S]*?\n\}/)[0];
+  runInContext(fn, testContext);
+  for (const [args, expected] of [
+    [["system", true, true, false, false], ["dark", false]],
+    [["daylight", true, true, false, false], ["light", false]],
+    [["midnight", false, true, false, false], ["dark", false]],
+    [["glass", false, true, false, false], ["light", true]],
+    [["glass", true, true, true, false], ["dark", false]],
+    [["glass", true, true, false, true], ["dark", false]],
+    [["glass", false, false, false, false], ["light", false]],
+  ]) {
+    const result = runInContext("appearanceState(..." + JSON.stringify(args) + ")", testContext);
+    assert.deepEqual([result.palette, result.glass], expected);
+  }
 });
 
 test("Discord countdown follows the real deadline and clears on recovery", () => {

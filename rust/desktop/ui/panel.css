@@ -1,5 +1,6 @@
 :root {
-  color-scheme: light dark;
+  color-scheme: light;
+  --translucent-panel: rgba(245, 249, 252, .88);
   font: 13px system-ui, sans-serif;
   --text: #142638;
   --secondary: #40586b;
@@ -15,8 +16,9 @@
   --warning: #fff0d8;
   --track: #b7cbd9;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
+:root[data-palette=dark] {
+    color-scheme: dark;
+    --translucent-panel: rgba(19, 26, 35, .86);
     --text: #f0f6fc;
     --secondary: #b5c9d8;
     --line: #354a5b;
@@ -30,7 +32,9 @@
     --amber: #ffd198;
     --warning: #332b27;
     --track: #344a5e;
-  }
+}
+:root[data-glass=true] body[data-os=macos] #shell {
+  background: var(--translucent-panel);
 }
 * { box-sizing: border-box; }
 [hidden], .symbols { display: none !important; }

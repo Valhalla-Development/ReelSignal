@@ -21,6 +21,43 @@ const rows = new Map([...document.querySelectorAll("[data-service]")].map((row) 
 document.body.dataset.os = /Windows/i.test(navigator.userAgent) ? "windows" :
   /Macintosh/i.test(navigator.userAgent) ? "macos" : "linux";
 const macos = document.body.dataset.os === "macos";
+const systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+const reduceTransparency = window.matchMedia("(prefers-reduced-transparency: reduce)");
+const highContrast = window.matchMedia("(prefers-contrast: more), (forced-colors: active)");
+let nativeGlass = false;
+
+function appearanceState(appearance, osDark, nativeGlass, reduceTransparency, highContrast) {
+  const dark = appearance === "midnight" || (appearance !== "daylight" && osDark);
+  return {
+    palette: dark ? "dark" : "light",
+    glass: appearance === "glass" && nativeGlass && !reduceTransparency && !highContrast,
+  };
+}
+
+function appearance() {
+  const selection = snapshot?.settings.appearance || "system";
+  const state = appearanceState(selection, systemDark.matches, nativeGlass,
+    reduceTransparency.matches, highContrast.matches);
+  document.documentElement.dataset.palette = state.palette;
+  document.documentElement.dataset.glass = String(state.glass);
+}
+
+function refreshNativeGlass() {
+  if (!macos) return;
+  void invoke("native_glass_available").then((available) => {
+    nativeGlass = available;
+    appearance();
+  }).catch(() => {});
+}
+
+for (const preference of [systemDark, reduceTransparency, highContrast]) {
+  preference.addEventListener("change", () => {
+    appearance();
+    refreshNativeGlass();
+  });
+}
+appearance();
+refreshNativeGlass();
 
 if (macos) {
   $("shell").tabIndex = -1;
@@ -236,6 +273,8 @@ function preferences() {
   const { services, settings, keys, quick_code: quick, startup_issue: issue, demo } = snapshot;
   $("source-picker").hidden = false;
   $("select-source").value = settings.source || "";
+  $("appearance").value = settings.appearance || "system";
+  appearance();
   $("sharing").checked = settings.sharing;
   $("show-paused").checked = settings.show_paused;
   refreshMetadataFields(keys);
@@ -429,6 +468,10 @@ $("snooze-form").addEventListener("submit", (event) => {
   void act(() => send("snooze", { duration: event.currentTarget.elements.duration.value }));
 });
 $("resume-sharing").addEventListener("click", () => void act(() => send("resume_sharing")));
+$("appearance").addEventListener("change", () => {
+  refreshNativeGlass();
+  void act(() => send("appearance", { appearance: $("appearance").value }));
+});
 $("show-paused").addEventListener("change", () => void act(() => send("show_paused", { enabled: $("show-paused").checked })));
 $("sharing").addEventListener("change", () => void act(() => send("share", { enabled: $("sharing").checked })));
 $("login").addEventListener("change", async () => {
@@ -485,6 +528,7 @@ let lastOpenRequest;
 window.reelSignalPrepareOpen = (request) => {
   if (request === lastOpenRequest) return;
   lastOpenRequest = request;
+  refreshNativeGlass();
   // Finish the view change while hidden. Native code waits for this measured height before showing.
   if (document.body.dataset.os === "linux") window.scrollTo?.(0, 0);
   $("settings").scrollTop = 0;
