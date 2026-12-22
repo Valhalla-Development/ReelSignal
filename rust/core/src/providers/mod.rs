@@ -81,13 +81,44 @@ pub(crate) fn status_error(response: &Response, provider: &'static str) -> Failu
         .headers()
         .get(reqwest::header::RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.parse().ok())
-        .map(Duration::from_secs);
+        .and_then(|value| parse_retry_after(value, std::time::SystemTime::now().into()));
     Failure::Http {
         provider,
         status,
         retry_after,
     }
+}
+
+fn parse_retry_after(value: &str, now: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
+    let value = value.trim();
+    if let Ok(seconds) = value.parse() {
+        return Some(Duration::from_secs(seconds));
+    }
+    let date = chrono::DateTime::parse_from_rfc2822(value)
+        .ok()?
+        .with_timezone(&chrono::Utc);
+    Some((date - now).to_std().unwrap_or_default())
+}
+
+#[cfg(test)]
+#[test]
+fn retry_after_accepts_http_dates_and_multihour_deltas() {
+    let now = chrono::DateTime::parse_from_rfc3339("2026-12-22T14:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    assert_eq!(
+        parse_retry_after("9000", now),
+        Some(Duration::from_secs(9000))
+    );
+    assert_eq!(
+        parse_retry_after("Tue, 22 Dec 2026 16:00:00 GMT", now),
+        Some(Duration::from_secs(7200))
+    );
+    assert_eq!(
+        parse_retry_after("Tue, 22 Dec 2026 13:00:00 GMT", now),
+        Some(Duration::ZERO)
+    );
+    assert!(parse_retry_after("invalid", now).is_none());
 }
 
 fn cache_put<K: Eq + Hash, V>(cache: &mut HashMap<K, V>, key: K, value: V) {

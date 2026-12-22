@@ -189,6 +189,8 @@ pub struct Engine {
     discord: Discord,
     update_quiescent: bool,
     reports: HashMap<Source, Playback>,
+    outage_deadlines: HashMap<Source, Instant>,
+    trakt_failures: u32,
     cache: HashMap<String, (metadata::Details, Instant)>,
     last_rating_log: Option<String>,
     next_local: Instant,
@@ -225,6 +227,8 @@ impl Engine {
                 discord: Discord::default(),
                 update_quiescent: false,
                 reports: HashMap::new(),
+                outage_deadlines: HashMap::new(),
+                trakt_failures: 0,
                 cache: HashMap::new(),
                 last_rating_log: None,
                 next_local: time,
@@ -251,6 +255,7 @@ impl Engine {
                 .as_ref()
                 .map(|quick| quick.check)
                 .unwrap_or_else(|| Instant::now() + WAIT);
+            let outage = self.outage_deadlines.values().copied().min();
             let deadline = if self.state.demo {
                 Instant::now() + WAIT
             } else {
@@ -259,6 +264,7 @@ impl Engine {
                     self.next_trakt,
                     self.next_discord.unwrap_or_else(|| Instant::now() + WAIT),
                     next_quick,
+                    outage.unwrap_or_else(|| Instant::now() + WAIT),
                 ]
                 .into_iter()
                 .min()
@@ -281,6 +287,10 @@ impl Engine {
                     if quitting { break; }
                 }
                 () = sleep_until(deadline), if !self.state.demo => {
+                    if outage.is_some_and(|deadline| deadline <= Instant::now()) {
+                        self.expire_outages(Instant::now());
+                        self.refresh_presence().await;
+                    }
                     if next_quick <= Instant::now() { self.check_quick().await; }
                     self.poll().await;
                     self.emit();
@@ -437,6 +447,7 @@ impl Engine {
                 }
                 self.connection(source, false);
                 self.reports.remove(&source);
+                self.outage_deadlines.remove(&source);
                 self.restart().await;
             }
             Action::Source { source } => {
@@ -699,29 +710,49 @@ impl Engine {
                         self.connection(Source::Trakt, false);
                         self.state.trakt_issue = Some(Failure::ExpiredTrakt.to_string());
                         self.reports.remove(&Source::Trakt);
+                        self.outage_deadlines.remove(&Source::Trakt);
+                        self.trakt_failures = 0;
                         if let Some(store) = &self.store {
                             let _ = store.delete_secret(&self.trakt_account());
                         }
                         WAIT
                     }
                     result => {
-                        let delay = match &result {
-                            Err(Failure::Http {
-                                retry_after: Some(delay),
-                                ..
-                            }) => (*delay).clamp(Duration::from_secs(30), WAIT),
-                            Ok(Some(item)) => {
+                        let delay = if let Ok(item) = &result {
+                            self.trakt_failures = 0;
+                            item.as_ref().map_or(Duration::from_secs(30), |item| {
                                 Duration::from_secs((item.end - now()).clamp(1, 15) as u64)
-                            }
-                            _ => Duration::from_secs(30),
+                            })
+                        } else {
+                            let requested = match &result {
+                                Err(Failure::Http { retry_after, .. }) => *retry_after,
+                                _ => None,
+                            };
+                            let fallback =
+                                Duration::from_secs(30 * (1_u64 << self.trakt_failures.min(6)));
+                            let jitter = Duration::from_secs(u64::from(
+                                uuid::Uuid::new_v4().as_bytes()[0] % 6,
+                            ));
+                            self.trakt_failures = self.trakt_failures.saturating_add(1);
+                            requested
+                                .unwrap_or(fallback)
+                                .max(Duration::from_secs(30))
+                                .saturating_add(jitter)
                         };
                         self.store_report(Source::Trakt, result);
                         delay
                     }
                 };
-                self.next_trakt = Instant::now() + delay;
+                self.next_trakt = Instant::now()
+                    .checked_add(delay)
+                    .unwrap_or_else(|| Instant::now() + WAIT);
             }
         }
+        self.refresh_presence().await;
+    }
+
+    async fn refresh_presence(&mut self) {
+        self.expire_outages(Instant::now());
         let selected = self.state.settings.source;
         let current = now();
         let item = preferred_playback(
@@ -873,26 +904,68 @@ impl Engine {
         self.state.discord_issue = issue;
     }
 
+    fn expire_outages(&mut self, now: Instant) {
+        self.outage_deadlines.retain(|source, deadline| {
+            if *deadline > now {
+                return true;
+            }
+            self.reports.remove(source);
+            false
+        });
+    }
+
     fn store_report(&mut self, source: Source, result: Result<Option<Playback>, Failure>) {
-        let (item, issue) = match result {
-            Ok(item) => (item, None),
-            Err(error) => (None, Some(error.to_string())),
-        };
-        self.report(
-            source,
-            if issue.is_some() {
-                Status::Unavailable
-            } else {
-                Status::Connected
-            },
-            issue,
-        );
-        if let Some(item) = item {
-            self.reports.insert(source, item);
-        } else {
-            self.reports.remove(&source);
+        match result {
+            Ok(item) => {
+                self.outage_deadlines.remove(&source);
+                self.report(source, Status::Connected, None);
+                if let Some(item) = item {
+                    self.reports.insert(source, item);
+                } else {
+                    self.reports.remove(&source);
+                }
+            }
+            Err(error) => {
+                let transient = match &error {
+                    Failure::Network(_) | Failure::Response(_) => true,
+                    Failure::Http { status, .. } => {
+                        status.is_server_error() || status.as_u16() == 429
+                    }
+                    _ => false,
+                };
+                if transient && self.reports.contains_key(&source) {
+                    self.outage_deadlines
+                        .entry(source)
+                        .or_insert_with(|| Instant::now() + Duration::from_secs(20));
+                } else {
+                    self.outage_deadlines.remove(&source);
+                    self.reports.remove(&source);
+                }
+                self.report(source, Status::Unavailable, Some(error.to_string()));
+            }
         }
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn provider_outage_grace_cannot_extend_and_stop_clears_immediately() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let item = demo_snapshot().playback.unwrap();
+    let source = item.source;
+    engine.store_report(source, Ok(Some(item.clone())));
+    engine.store_report(source, Err(Failure::Network("provider")));
+    let expiry = engine.outage_deadlines[&source];
+    assert!(engine.reports.contains_key(&source));
+    engine.store_report(source, Err(Failure::Network("provider")));
+    assert_eq!(engine.outage_deadlines[&source], expiry);
+    engine.expire_outages(expiry);
+    assert!(!engine.reports.contains_key(&source));
+    engine.store_report(source, Ok(Some(item)));
+    engine.store_report(source, Err(Failure::Network("provider")));
+    engine.store_report(source, Ok(None));
+    assert!(!engine.reports.contains_key(&source));
+    assert!(!engine.outage_deadlines.contains_key(&source));
 }
 
 fn validated_id(value: &str, default: &str) -> Result<String, String> {
