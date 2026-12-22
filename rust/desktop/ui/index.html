@@ -97,58 +97,64 @@
       </div>
       <div id="connections" class="tab-content" role="tabpanel" aria-labelledby="tab-connections" hidden>
         <div class="stack">
-          <article class="service" data-service="Trakt">
-            <img src="assets/trakt.svg" alt=""><div><strong>Trakt</strong><small class="provider-status">Signed out</small></div>
-            <button class="connection">Connect</button>
-          </article>
-          <form id="trakt-form" hidden>
-            <button type="submit">Sign In to Trakt</button>
-            <details id="trakt-advanced" class="advanced">
-              <summary>Custom Trakt client</summary>
-              <label>Client ID <input id="trakt-client" placeholder="Use ReelSignal’s default" autocomplete="off"></label>
-              <div class="field"><span>Redirect URI</span><code>reelsignal://trakt</code></div>
-            </details>
-          </form>
-          <p id="trakt-error" class="error" role="alert" hidden></p>
-          <article class="service" data-service="Jellyfin">
-            <img src="assets/jellyfin.svg" alt=""><div><strong>Jellyfin</strong><small class="provider-status">Signed out</small></div>
-            <button class="connection">Connect</button>
-          </article>
-          <form id="jellyfin-form" hidden>
-            <label>Server URL <input name="server" placeholder="https://jellyfin.example.com" required></label>
-            <label>Sign-in method <select id="jellyfin-method" name="method"><option value="quick">Quick Connect</option><option value="password">Username and password</option></select></label>
-            <div id="jellyfin-password" class="stack" hidden>
-              <label>Username <input name="username" autocomplete="username"></label>
-              <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+          <article class="provider-card" aria-label="Trakt">
+            <div class="service" data-service="Trakt">
+              <img src="assets/trakt.svg" alt=""><div><strong>Trakt</strong><small class="provider-status">Signed out</small></div>
+              <button class="connection">Connect</button>
             </div>
-            <button id="jellyfin-submit" type="submit">Get Quick Connect Code</button>
-          </form>
-          <div id="quick-instructions" class="stack" hidden>
-            <strong id="quick-code"></strong>
-            <small>Enter this code in a signed-in Jellyfin client under Quick Connect.</small>
-          </div>
-          <p id="jellyfin-error" class="error" role="alert" hidden></p>
-          <article class="service" data-service="Plex">
-            <img src="assets/plex.svg" alt=""><div><strong>Plex</strong><small class="provider-status">Signed out</small></div>
-            <button class="connection">Connect</button>
-          </article>
-          <div id="plex-setup" class="setting-card stack" hidden>
-            <button id="plex-sign-in" type="button">Sign In to Plex</button>
-            <form id="plex-server-form" hidden>
-              <label>Plex Server <select id="plex-server"></select></label>
-              <button type="submit">Connect to Server</button>
+            <form id="trakt-form" hidden>
+              <button type="submit">Sign In to Trakt</button>
+              <details id="trakt-advanced" class="advanced">
+                <summary>Custom Trakt client</summary>
+                <label>Client ID <input id="trakt-client" placeholder="Use ReelSignal’s default" autocomplete="off"></label>
+                <div class="field"><span>Redirect URI</span><code>reelsignal://trakt</code></div>
+              </details>
             </form>
-            <details id="plex-manual" class="advanced">
-              <summary>Advanced manual connection</summary>
-              <form id="plex-form">
-            <label>Server URL <input name="server" placeholder="http://plex.local:32400" required></label>
-            <label>Plex username <input name="username" autocomplete="username" required></label>
-            <label>Plex token <input name="token" type="password" autocomplete="off" required></label>
-                <button type="submit">Save Plex Connection</button>
+            <p id="trakt-error" class="error" role="alert" hidden></p>
+          </article>
+          <article class="provider-card" aria-label="Jellyfin">
+            <div class="service" data-service="Jellyfin">
+              <img src="assets/jellyfin.svg" alt=""><div><strong>Jellyfin</strong><small class="provider-status">Signed out</small></div>
+              <button class="connection">Connect</button>
+            </div>
+            <form id="jellyfin-form" hidden>
+              <label>Server URL <input name="server" placeholder="https://jellyfin.example.com" required></label>
+              <label>Sign-in method <select id="jellyfin-method" name="method"><option value="quick">Quick Connect</option><option value="password">Username and password</option></select></label>
+              <div id="jellyfin-password" class="stack" hidden>
+                <label>Username <input name="username" autocomplete="username"></label>
+                <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+              </div>
+              <button id="jellyfin-submit" type="submit">Get Quick Connect Code</button>
+            </form>
+            <div id="quick-instructions" class="stack" hidden>
+              <strong id="quick-code"></strong>
+              <small>Enter this code in a signed-in Jellyfin client under Quick Connect.</small>
+            </div>
+            <p id="jellyfin-error" class="error" role="alert" hidden></p>
+          </article>
+          <article class="provider-card" aria-label="Plex">
+            <div class="service" data-service="Plex">
+              <img src="assets/plex.svg" alt=""><div><strong>Plex</strong><small class="provider-status">Signed out</small></div>
+              <button class="connection">Connect</button>
+            </div>
+            <div id="plex-setup" class="stack" hidden>
+              <button id="plex-sign-in" type="button">Sign In to Plex</button>
+              <form id="plex-server-form" hidden>
+                <label>Plex Server <select id="plex-server"></select></label>
+                <button type="submit">Connect to Server</button>
               </form>
-            </details>
-          </div>
-          <p id="plex-error" class="error" role="alert" hidden></p>
+              <details id="plex-manual" class="advanced">
+                <summary>Advanced manual connection</summary>
+                <form id="plex-form">
+                  <label>Server URL <input name="server" placeholder="http://plex.local:32400" required></label>
+                  <label>Plex username <input name="username" autocomplete="username" required></label>
+                  <label>Plex token <input name="token" type="password" autocomplete="off" required></label>
+                  <button type="submit">Save Plex Connection</button>
+                </form>
+              </details>
+            </div>
+            <p id="plex-error" class="error" role="alert" hidden></p>
+          </article>
           <label id="source-picker">Presence Source
             <select id="select-source"><option value="">Automatic</option><option>Plex</option><option>Jellyfin</option><option>Trakt</option></select>
           </label>
