@@ -298,6 +298,14 @@ struct Quick {
     check: Instant,
 }
 
+struct PlexEventTask(JoinHandle<()>);
+
+impl Drop for PlexEventTask {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 struct PendingMetadata {
     key: String,
     task: JoinHandle<metadata::Details>,
@@ -356,6 +364,12 @@ pub struct Engine {
     last_rating_log: Option<String>,
     pending_metadata: Option<PendingMetadata>,
     pending_local: Option<PendingLocal>,
+    plex_events: Option<PlexEventTask>,
+    event_send: mpsc::Sender<()>,
+    event_receive: mpsc::Receiver<()>,
+    local_hint_pending: bool,
+    last_hint_poll: Instant,
+    local_retry_until: Option<Instant>,
     tracking_enabled: HashSet<Source>,
     tracking_expiry: HashMap<Source, Instant>,
     next_local: Instant,
@@ -367,6 +381,7 @@ pub struct Engine {
 impl Engine {
     pub fn new(demo: bool, language: String, bundled_tmdb: String) -> (Self, Handle) {
         let (tx, requests) = mpsc::channel(24);
+        let (event_send, event_receive) = mpsc::channel(1);
         let state = if demo {
             demo_snapshot()
         } else {
@@ -408,6 +423,12 @@ impl Engine {
                 last_rating_log: None,
                 pending_metadata: None,
                 pending_local: None,
+                plex_events: None,
+                event_send,
+                event_receive,
+                local_hint_pending: false,
+                last_hint_poll: time,
+                local_retry_until: None,
                 tracking_enabled: HashSet::new(),
                 tracking_expiry: HashMap::new(),
                 next_local: time,
@@ -531,6 +552,17 @@ impl Engine {
                         }
                         self.refresh_presence().await;
                         self.emit();
+                    }
+                    Some(()) = self.event_receive.recv(), if !self.state.demo => {
+                        if self.plex.is_some() {
+                            if self.pending_local.is_some() {
+                                self.local_hint_pending = true;
+                            } else {
+                                let earliest = (self.last_hint_poll + Duration::from_secs(1)).max(Instant::now())
+                                    .max(self.local_retry_until.unwrap_or_else(Instant::now));
+                                self.next_local = self.next_local.min(earliest);
+                            }
+                        }
                     }
                     () = sleep_until(deadline), if !self.state.demo => {
                         if outage.is_some_and(|deadline| deadline <= Instant::now()) {
@@ -969,6 +1001,8 @@ impl Engine {
         // An old provider result must never reappear after a disconnect,
         // credential/profile/device change, or new source selection.
         self.pending_local = None;
+        self.plex_events = None;
+        self.local_hint_pending = false;
         let _ = self.discord.clear().await;
         self.discord = Discord::default();
         self.next_local = Instant::now();
@@ -1181,6 +1215,21 @@ impl Engine {
 
     fn start_local(&mut self) {
         self.next_local = Instant::now() + WAIT;
+        if self
+            .plex_events
+            .as_ref()
+            .is_some_and(|task| task.0.is_finished())
+        {
+            self.plex_events = None;
+        }
+        if self.plex_events.is_none()
+            && let Some(client) = self.plex.clone()
+        {
+            let sender = self.event_send.clone();
+            self.plex_events = Some(PlexEventTask(tokio::spawn(async move {
+                client.playback_hints(sender).await;
+            })));
+        }
         if self.pending_local.is_some() {
             return;
         }
@@ -1191,6 +1240,7 @@ impl Engine {
         {
             return;
         }
+        self.last_hint_poll = Instant::now();
         let (mut plex, mut jellyfin, mut emby, kodi) = (
             self.plex.clone(),
             self.jellyfin.clone(),
@@ -1276,6 +1326,8 @@ impl Engine {
             if let Some(credential) = client.refreshed_credential()
                 && let Some(store) = &self.store
             {
+                // A renewed token or changed direct address invalidates the old event stream.
+                self.plex_events = None;
                 if store.save_secret(storage::PLEX, credential).is_ok() {
                     client.credential_saved();
                 } else {
@@ -1308,6 +1360,9 @@ impl Engine {
         }
         // Faster reconciliation during active playback; no high-frequency
         // polling for disconnected/unavailable servers and respect retry hints.
+        self.local_retry_until = (!retry.is_zero())
+            .then(|| Instant::now().checked_add(retry))
+            .flatten();
         let interval = Duration::from_secs(if any_playing {
             3
         } else if any_success {
@@ -1318,6 +1373,11 @@ impl Engine {
         self.next_local = Instant::now()
             .checked_add(interval.max(retry))
             .unwrap_or_else(|| Instant::now() + WAIT);
+        if std::mem::take(&mut self.local_hint_pending) && retry.is_zero() {
+            self.next_local = self
+                .next_local
+                .min((self.last_hint_poll + Duration::from_secs(1)).max(Instant::now()));
+        }
     }
 
     async fn poll(&mut self) {

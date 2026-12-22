@@ -190,6 +190,55 @@ impl Plex {
         Ok(None)
     }
 
+    /// Official Plex events are hints only. Reconcile the real sessions using
+    /// the selected username/device rather than trusting notification metadata.
+    pub async fn playback_hints(&self, changes: tokio::sync::mpsc::Sender<()>) {
+        let Ok(client) = Client::builder()
+            .user_agent(concat!("ReelSignal/", env!("CARGO_PKG_VERSION")))
+            .connect_timeout(std::time::Duration::from_secs(5))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+        else {
+            return;
+        };
+        while !changes.is_closed() {
+            let request = client
+                .get(append(
+                    &self.credential.server,
+                    &[":", "eventsource", "notifications"],
+                ))
+                .query(&[("filters", "playing")])
+                .header("X-Plex-Token", &self.credential.token)
+                .header("Accept", "text/event-stream");
+            if let Ok(Ok(mut response)) =
+                tokio::time::timeout(std::time::Duration::from_secs(5), request.send()).await
+                && response.status() == StatusCode::OK
+                && response
+                    .headers()
+                    .get(reqwest::header::CONTENT_TYPE)
+                    .and_then(|value| value.to_str().ok())
+                    .is_some_and(|value| value.starts_with("text/event-stream"))
+            {
+                let mut buffer = Vec::new();
+                while let Ok(Ok(Some(chunk))) =
+                    tokio::time::timeout(std::time::Duration::from_secs(60), response.chunk()).await
+                {
+                    if buffer.len().saturating_add(chunk.len()) > 64 * 1024 {
+                        break;
+                    }
+                    buffer.extend_from_slice(&chunk);
+                    while let Some((end, delimiter)) = event_boundary(&buffer) {
+                        if is_playback_hint(&buffer[..end]) {
+                            let _ = changes.try_send(());
+                        }
+                        buffer.drain(..end + delimiter);
+                    }
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        }
+    }
+
     async fn refresh_token(&mut self) -> Result<(), Failure> {
         if self
             .refresh_retry
@@ -356,6 +405,40 @@ impl Plex {
     }
 }
 
+fn event_boundary(buffer: &[u8]) -> Option<(usize, usize)> {
+    let lf = buffer
+        .windows(2)
+        .position(|window| window == b"\n\n")
+        .map(|position| (position, 2));
+    let crlf = buffer
+        .windows(4)
+        .position(|window| window == b"\r\n\r\n")
+        .map(|position| (position, 4));
+    lf.into_iter()
+        .chain(crlf)
+        .min_by_key(|(position, _)| *position)
+}
+
+fn is_playback_hint(bytes: &[u8]) -> bool {
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        return false;
+    };
+    if text.lines().any(|line| {
+        line.strip_prefix("event:")
+            .is_some_and(|value| value.trim() == "playing")
+    }) {
+        return true;
+    }
+    let data: String = text
+        .lines()
+        .filter_map(|line| line.strip_prefix("data:"))
+        .map(str::trim)
+        .collect::<Vec<_>>()
+        .join("\n");
+    serde_json::from_str::<serde_json::Value>(&data)
+        .is_ok_and(|value| value["NotificationContainer"]["type"] == "playing")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -445,5 +528,53 @@ mod tests {
         assert_eq!(client.devices().len(), 2);
         assert!(!client.devices().iter().any(|device| device.id == "other"));
         worker.join().unwrap();
+    }
+    #[test]
+    fn sse_hints_only_trigger_for_playback_notifications() {
+        assert!(is_playback_hint(b"event: playing\ndata: {}"));
+        assert!(is_playback_hint(
+            br#"data: {"NotificationContainer":{"type":"playing"}}"#
+        ));
+        assert!(!is_playback_hint(b":keepalive"));
+        assert!(!is_playback_hint(b"event: library\ndata: {}"));
+        assert!(!is_playback_hint(
+            br#"data: {"NotificationContainer":{"type":"timeline"}}"#
+        ));
+        assert_eq!(
+            event_boundary(b"event: playing\r\n\r\n:comment"),
+            Some((14, 4))
+        );
+    }
+    #[tokio::test]
+    async fn fragmented_plex_sse_requests_scope_and_coalesce_playback_hint() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let credential =
+            Credentials::new(&format!("http://{address}"), "fixture-token", "viewer").unwrap();
+        let client = Plex::new(http_client(), credential);
+        let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+        let task = tokio::spawn(async move { client.playback_hints(tx).await });
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = Vec::new();
+            while !request.ends_with(b"\r\n\r\n") {
+                request.push(stream.read_u8().await.unwrap());
+                assert!(request.len() < 8192);
+            }
+            let request = String::from_utf8(request).unwrap().to_lowercase();
+            assert!(request.starts_with("get /:/eventsource/notifications?filters=playing http"));
+            assert!(request.contains("x-plex-token: fixture-token"));
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: library\ndata: {}\n\nevent: play").await.unwrap();
+            stream.write_all(b"ing\r\ndata: {}\r\n\r\n").await.unwrap();
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(2), rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(rx.try_recv().is_err());
+        server.await.unwrap();
+        task.abort();
+        let _ = task.await;
     }
 }
