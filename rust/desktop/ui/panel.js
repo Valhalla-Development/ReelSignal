@@ -146,7 +146,7 @@ function playback() {
   $("idle").hidden = Boolean(item);
   $("connect-source").hidden = Object.values(services).some((service) => service.connected);
   text("idle-text", message);
-  const source = item?.source ?? (services[settings.source]?.connected ? settings.source :
+  const source = item?.source ?? settings.source ?? (
     ["Plex", "Jellyfin", "Trakt"].find((service) => services[service]?.connected) ??
     Object.keys(services).find((service) => services[service].connected));
   const sourceState = services[source]?.status ?? "SignedOut";
@@ -222,7 +222,7 @@ function preferences() {
   $("select-source").value = settings.source || "";
   $("sharing").checked = settings.sharing;
   refreshMetadataFields(keys);
-  $("trakt-advanced").hidden = services.Trakt.connected;
+  if (services.Trakt.connected) $("trakt-form").hidden = true;
   $("quick-instructions").hidden = !quick;
   text("quick-code", quick || "");
   if (quick && !quickWasVisible) $("jellyfin-form").hidden = true;
@@ -236,7 +236,7 @@ function preferences() {
     status.dataset.status = service.status;
     status.textContent = waiting ? "Waiting for browser" : service.status.replace("SignedOut", "Signed out");
     const button = row.querySelector(".connection");
-    const editing = name === "Jellyfin" && quick ||
+    const editing = name === "Trakt" && !$("trakt-form").hidden || name === "Jellyfin" && quick ||
       (name === "Plex" || name === "Jellyfin") && !$(name.toLowerCase() + "-form").hidden;
     button.textContent = pending.has(name) ? "Connecting…" :
       service.connected ? "Disconnect" : editing || waiting ? "Cancel" : "Connect";
@@ -293,8 +293,11 @@ for (const [source, row] of rows) {
       return;
     }
     if (source === "Trakt") {
-      void act(() => snapshot.signing_in ? send("cancel_trakt") :
-        send("trakt", { client: $("trakt-client").value }), source);
+      const form = $("trakt-form");
+      form.hidden = !form.hidden;
+      if (snapshot.signing_in) void act(() => send("cancel_trakt"), source);
+      if (!form.hidden) form.querySelector("button").focus();
+      preferences();
       return;
     }
     const form = $(source.toLowerCase() + "-form");
@@ -309,6 +312,13 @@ for (const [source, row] of rows) {
     preferences();
   });
 }
+
+$("trakt-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  if (!snapshot.signing_in && !pending.has("Trakt")) {
+    void act(() => send("trakt", { client: $("trakt-client").value }), "Trakt");
+  }
+});
 
 $("plex-form").addEventListener("submit", async (event) => {
   event.preventDefault();

@@ -96,23 +96,15 @@
             <img src="assets/trakt.svg" alt=""><div><strong>Trakt</strong><small class="provider-status">Signed out</small></div>
             <button class="connection">Connect</button>
           </article>
-          <details id="trakt-advanced" class="advanced">
-            <summary>Advanced</summary>
-            <label>Client ID <input id="trakt-client" placeholder="Use ReelSignal’s default" autocomplete="off"></label>
-            <div class="field"><span>Redirect URI</span><code>reelsignal://trakt</code></div>
-          </details>
-          <p id="trakt-error" class="error" role="alert" hidden></p>
-          <article class="service" data-service="Plex">
-            <img src="assets/plex.svg" alt=""><div><strong>Plex</strong><small class="provider-status">Signed out</small></div>
-            <button class="connection">Connect</button>
-          </article>
-          <form id="plex-form" hidden>
-            <label>Server URL <input name="server" placeholder="http://plex.local:32400" required></label>
-            <label>Plex username <input name="username" autocomplete="username" required></label>
-            <label>Plex token <input name="token" type="password" autocomplete="off" required></label>
-            <button type="submit">Save Plex Connection</button>
+          <form id="trakt-form" hidden>
+            <button type="submit">Sign In to Trakt</button>
+            <details id="trakt-advanced" class="advanced">
+              <summary>Custom Trakt client</summary>
+              <label>Client ID <input id="trakt-client" placeholder="Use ReelSignal’s default" autocomplete="off"></label>
+              <div class="field"><span>Redirect URI</span><code>reelsignal://trakt</code></div>
+            </details>
           </form>
-          <p id="plex-error" class="error" role="alert" hidden></p>
+          <p id="trakt-error" class="error" role="alert" hidden></p>
           <article class="service" data-service="Jellyfin">
             <img src="assets/jellyfin.svg" alt=""><div><strong>Jellyfin</strong><small class="provider-status">Signed out</small></div>
             <button class="connection">Connect</button>
@@ -131,6 +123,17 @@
             <small>Enter this code in a signed-in Jellyfin client under Quick Connect.</small>
           </div>
           <p id="jellyfin-error" class="error" role="alert" hidden></p>
+          <article class="service" data-service="Plex">
+            <img src="assets/plex.svg" alt=""><div><strong>Plex</strong><small class="provider-status">Signed out</small></div>
+            <button class="connection">Connect</button>
+          </article>
+          <form id="plex-form" hidden>
+            <label>Server URL <input name="server" placeholder="http://plex.local:32400" required></label>
+            <label>Plex username <input name="username" autocomplete="username" required></label>
+            <label>Plex token <input name="token" type="password" autocomplete="off" required></label>
+            <button type="submit">Save Plex Connection</button>
+          </form>
+          <p id="plex-error" class="error" role="alert" hidden></p>
           <label id="source-picker">Presence Source
             <select id="select-source"><option value="">Automatic</option><option>Plex</option><option>Jellyfin</option><option>Trakt</option></select>
           </label>
