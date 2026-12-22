@@ -63,6 +63,7 @@ impl Playback {
     }
 
     pub fn localized(mut self, metadata: &Metadata) -> Self {
+        self.year = metadata.year.or(self.year);
         if let Some(title) = nonempty(metadata.title.as_deref()) {
             self.title = title.to_owned();
         }
@@ -146,6 +147,7 @@ impl Playback {
 pub struct Metadata {
     pub title: Option<String>,
     pub episode_title: Option<String>,
+    pub year: Option<i64>,
     pub poster: Option<String>,
     pub still: Option<String>,
     pub rating: Option<Rating>,

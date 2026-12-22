@@ -38,12 +38,18 @@ struct Movie {
 
 #[derive(Deserialize)]
 struct Find {
+    #[serde(default)]
     movie_results: Vec<Movie>,
+    #[serde(default)]
+    tv_results: Vec<Show>,
 }
 
 #[derive(Deserialize)]
 struct Show {
+    id: i64,
     name: Option<String>,
+    first_air_date: Option<String>,
+    poster_path: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -208,7 +214,26 @@ impl Lookup {
                 }
             }
             Content::Episode { season, number, .. } => {
-                let id = playback.tmdb.ok_or(Failure::Input(MISSING_ID))?.to_string();
+                let id = if let Some(id) = playback.tmdb {
+                    id
+                } else {
+                    let imdb = playback
+                        .imdb
+                        .as_deref()
+                        .filter(|id| {
+                            id.strip_prefix("tt").is_some_and(|digits| {
+                                !digits.is_empty()
+                                    && digits.bytes().all(|byte| byte.is_ascii_digit())
+                            })
+                        })
+                        .ok_or(Failure::Input(MISSING_ID))?;
+                    let found: Find = self.tmdb_request(&["find", imdb], true).await?;
+                    match found.tv_results.as_slice() {
+                        [show] if show.id > 0 => show.id,
+                        _ => return Err(Failure::Input(NO_ART)),
+                    }
+                }
+                .to_string();
                 let season_no = season.to_string();
                 let show_path = ["tv", &id];
                 let season_path = ["tv", &id, "season", &season_no];
@@ -221,9 +246,17 @@ impl Lookup {
                     .episodes
                     .into_iter()
                     .find(|episode| episode.episode_number == number);
+                let show = show.ok();
+                let year = show
+                    .as_ref()
+                    .and_then(|show| show.first_air_date.as_deref())
+                    .and_then(|date| date.split_once('-'))
+                    .and_then(|(year, _)| year.parse().ok());
                 Metadata {
-                    title: show.ok().and_then(|show| show.name),
-                    poster: image(season.poster_path.as_deref()),
+                    year,
+                    poster: image(season.poster_path.as_deref())
+                        .or_else(|| image(show.as_ref()?.poster_path.as_deref())),
+                    title: show.and_then(|show| show.name),
                     still: image(
                         episode
                             .as_ref()
@@ -312,6 +345,63 @@ mod tests {
         Source,
         providers::{fixture::serve, http_client},
     };
+
+    #[tokio::test]
+    async fn resolves_an_imdb_episode_through_its_exact_tmdb_show() {
+        let show = r#"{"id":42,"name":"Fixture Show","first_air_date":"2024-01-02","poster_path":"/season.jpg","episodes":[{"episode_number":7,"name":"Fixture Episode","still_path":"/still.jpg"}]}"#;
+        let (endpoint, task) = serve(&[
+            ("200 OK", r#"{"tv_results":[{"id":42}]}"#),
+            ("200 OK", show),
+            ("200 OK", show),
+        ]);
+        let mut lookup = Lookup::new(
+            http_client(),
+            Credentials::default(),
+            "en-US".into(),
+            "fixture",
+        );
+        lookup.tmdb = endpoint;
+        let item = Playback {
+            source: Source::Trakt,
+            title: "Placeholder".into(),
+            year: None,
+            imdb: Some("tt1234567".into()),
+            tmdb: None,
+            content: Content::Episode {
+                season: 3,
+                number: 7,
+                title: None,
+            },
+            link: Url::parse("https://example.test/title").unwrap(),
+            start: 0,
+            end: 200,
+            item_id: None,
+        };
+        let metadata = lookup.get(&item).await.metadata;
+        assert_eq!(metadata.title.as_deref(), Some("Fixture Show"));
+        assert_eq!(metadata.year, Some(2024));
+        assert_eq!(metadata.episode_title.as_deref(), Some("Fixture Episode"));
+        assert_eq!(
+            metadata.poster.as_deref(),
+            Some("https://image.tmdb.org/t/p/w500/season.jpg")
+        );
+        assert_eq!(
+            metadata.still.as_deref(),
+            Some("https://image.tmdb.org/t/p/w500/still.jpg")
+        );
+        let requests = task.join().unwrap();
+        assert!(requests[0].contains("/find/tt1234567?"));
+        assert!(
+            requests[1..]
+                .iter()
+                .any(|request| request.contains("/tv/42?"))
+        );
+        assert!(
+            requests[1..]
+                .iter()
+                .any(|request| request.contains("/tv/42/season/3?"))
+        );
+    }
 
     #[tokio::test]
     async fn imdb_wins_then_tmdb_score_is_attributed_as_fallback() {
