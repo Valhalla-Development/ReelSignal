@@ -94,6 +94,7 @@ struct Item {
     uniqueid: HashMap<String, String>,
 }
 
+#[derive(Clone)]
 pub struct Kodi {
     http: Client,
     credential: Credentials,

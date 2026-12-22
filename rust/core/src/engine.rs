@@ -306,6 +306,25 @@ impl Drop for PendingMetadata {
     }
 }
 
+type ProviderResult = Result<Option<Playback>, Failure>;
+
+struct LocalPoll {
+    plex: Option<(plex::Plex, ProviderResult)>,
+    jellyfin: Option<(jellyfin::Jellyfin, ProviderResult)>,
+    emby: Option<(jellyfin::Jellyfin, ProviderResult)>,
+    kodi: Option<ProviderResult>,
+}
+
+struct PendingLocal {
+    task: JoinHandle<LocalPoll>,
+}
+
+impl Drop for PendingLocal {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
 pub struct Engine {
     store: Option<Store>,
     http: Client,
@@ -333,6 +352,7 @@ pub struct Engine {
     cache: HashMap<String, (metadata::Details, Instant)>,
     last_rating_log: Option<String>,
     pending_metadata: Option<PendingMetadata>,
+    pending_local: Option<PendingLocal>,
     tracking_enabled: HashSet<Source>,
     tracking_expiry: HashMap<Source, Instant>,
     next_local: Instant,
@@ -384,6 +404,7 @@ impl Engine {
                 cache: HashMap::new(),
                 last_rating_log: None,
                 pending_metadata: None,
+                pending_local: None,
                 tracking_enabled: HashSet::new(),
                 tracking_expiry: HashMap::new(),
                 next_local: time,
@@ -493,6 +514,20 @@ impl Engine {
                             self.refresh_presence().await;
                             self.emit();
                         }
+                    }
+                    result = async {
+                        match self.pending_local.as_mut() {
+                            Some(pending) => (&mut pending.task).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        let _ = self.pending_local.take();
+                        match result {
+                            Ok(reports) => self.accept_local(reports),
+                            Err(_) => self.next_local = Instant::now() + Duration::from_secs(5),
+                        }
+                        self.refresh_presence().await;
+                        self.emit();
                     }
                     () = sleep_until(deadline), if !self.state.demo => {
                         if outage.is_some_and(|deadline| deadline <= Instant::now()) {
@@ -925,6 +960,9 @@ impl Engine {
     }
 
     async fn restart(&mut self) {
+        // An old provider result must never reappear after a disconnect,
+        // credential/profile/device change, or new source selection.
+        self.pending_local = None;
         let _ = self.discord.clear().await;
         self.discord = Discord::default();
         self.next_local = Instant::now();
@@ -1135,96 +1173,151 @@ impl Engine {
         }
     }
 
+    fn start_local(&mut self) {
+        self.next_local = Instant::now() + WAIT;
+        if self.pending_local.is_some() {
+            return;
+        }
+        if self.plex.is_none()
+            && self.jellyfin.is_none()
+            && self.emby.is_none()
+            && self.kodi.is_none()
+        {
+            return;
+        }
+        let (mut plex, mut jellyfin, mut emby, kodi) = (
+            self.plex.clone(),
+            self.jellyfin.clone(),
+            self.emby.clone(),
+            self.kodi.clone(),
+        );
+        let filters = self.state.settings.device_filters.clone();
+        self.pending_local = Some(PendingLocal {
+            task: tokio::spawn(async move {
+                let (plex_result, jellyfin_result, emby_result, kodi_result) = tokio::join!(
+                    async {
+                        match plex.as_mut() {
+                            Some(client) => Some(
+                                client
+                                    .watching_filtered(
+                                        filters.get(&Source::Plex).map(String::as_str),
+                                    )
+                                    .await,
+                            ),
+                            None => None,
+                        }
+                    },
+                    async {
+                        match jellyfin.as_mut() {
+                            Some(client) => Some(
+                                client
+                                    .watching_filtered(
+                                        filters.get(&Source::Jellyfin).map(String::as_str),
+                                    )
+                                    .await,
+                            ),
+                            None => None,
+                        }
+                    },
+                    async {
+                        match emby.as_mut() {
+                            Some(client) => Some(
+                                client
+                                    .watching_filtered(
+                                        filters.get(&Source::Emby).map(String::as_str),
+                                    )
+                                    .await,
+                            ),
+                            None => None,
+                        }
+                    },
+                    async {
+                        match kodi.as_ref() {
+                            Some(client) => Some(client.watching().await),
+                            None => None,
+                        }
+                    },
+                );
+                LocalPoll {
+                    plex: plex.zip(plex_result),
+                    jellyfin: jellyfin.zip(jellyfin_result),
+                    emby: emby.zip(emby_result),
+                    kodi: kodi_result,
+                }
+            }),
+        });
+    }
+
+    fn accept_local(&mut self, poll: LocalPoll) {
+        let mut any_playing = false;
+        let mut any_success = false;
+        let mut retry = Duration::from_secs(0);
+        let mut record_result = |result: &ProviderResult| {
+            any_playing |= matches!(result, Ok(Some(_)));
+            any_success |= result.is_ok();
+            if let Err(Failure::Http {
+                retry_after: Some(delay),
+                ..
+            }) = result
+            {
+                retry = retry.max(*delay);
+            }
+        };
+        if let Some((mut client, result)) = poll.plex {
+            self.state
+                .playback_devices
+                .insert(Source::Plex, client.devices().to_vec());
+            if let Some(credential) = client.refreshed_credential()
+                && let Some(store) = &self.store
+            {
+                if store.save_secret(storage::PLEX, credential).is_ok() {
+                    client.credential_saved();
+                } else {
+                    store.record("Plex", "Could not save a refreshed connection");
+                }
+            }
+            self.plex = Some(client);
+            record_result(&result);
+            self.store_report(Source::Plex, result);
+        }
+        if let Some((client, result)) = poll.jellyfin {
+            self.state
+                .playback_devices
+                .insert(Source::Jellyfin, client.devices().to_vec());
+            self.jellyfin = Some(client);
+            record_result(&result);
+            self.store_report(Source::Jellyfin, result);
+        }
+        if let Some((client, result)) = poll.emby {
+            self.state
+                .playback_devices
+                .insert(Source::Emby, client.devices().to_vec());
+            self.emby = Some(client);
+            record_result(&result);
+            self.store_report(Source::Emby, result);
+        }
+        if let Some(result) = poll.kodi {
+            record_result(&result);
+            self.store_report(Source::Kodi, result);
+        }
+        // Faster reconciliation during active playback; no high-frequency
+        // polling for disconnected/unavailable servers and respect retry hints.
+        let interval = Duration::from_secs(if any_playing {
+            3
+        } else if any_success {
+            8
+        } else {
+            20
+        });
+        self.next_local = Instant::now()
+            .checked_add(interval.max(retry))
+            .unwrap_or_else(|| Instant::now() + WAIT);
+    }
+
     async fn poll(&mut self) {
         let instant = Instant::now();
         if self.next_local <= instant {
-            let filters = &self.state.settings.device_filters;
-            let (plex, jellyfin, emby, kodi) = tokio::join!(
-                async {
-                    match &mut self.plex {
-                        Some(client) => Some(
-                            client
-                                .watching_filtered(filters.get(&Source::Plex).map(String::as_str))
-                                .await,
-                        ),
-                        None => None,
-                    }
-                },
-                async {
-                    match &mut self.jellyfin {
-                        Some(client) => Some(
-                            client
-                                .watching_filtered(
-                                    filters.get(&Source::Jellyfin).map(String::as_str),
-                                )
-                                .await,
-                        ),
-                        None => None,
-                    }
-                },
-                async {
-                    match &mut self.emby {
-                        Some(client) => Some(
-                            client
-                                .watching_filtered(filters.get(&Source::Emby).map(String::as_str))
-                                .await,
-                        ),
-                        None => None,
-                    }
-                },
-                async {
-                    match &self.kodi {
-                        Some(client) => Some(client.watching().await),
-                        None => None,
-                    }
-                },
-            );
-            if let Some(client) = &mut self.plex {
-                self.state
-                    .playback_devices
-                    .insert(Source::Plex, client.devices().to_vec());
-                if let Some(credential) = client.refreshed_credential()
-                    && let Some(store) = &self.store
-                {
-                    if store.save_secret(storage::PLEX, credential).is_ok() {
-                        client.credential_saved();
-                    } else {
-                        store.record("Plex", "Could not save a refreshed connection");
-                    }
-                }
-            }
-            if let Some(client) = &self.jellyfin {
-                self.state
-                    .playback_devices
-                    .insert(Source::Jellyfin, client.devices().to_vec());
-            }
-            if let Some(client) = &self.emby {
-                self.state
-                    .playback_devices
-                    .insert(Source::Emby, client.devices().to_vec());
-            }
-            if let Some(plex) = plex {
-                self.store_report(Source::Plex, plex);
-            }
-            if let Some(jellyfin) = jellyfin {
-                self.store_report(Source::Jellyfin, jellyfin);
-            }
-            if let Some(emby) = emby {
-                self.store_report(Source::Emby, emby);
-            }
-            if let Some(kodi) = kodi {
-                self.store_report(Source::Kodi, kodi);
-            }
-            self.next_local = Instant::now()
-                + if self.plex.is_some()
-                    || self.jellyfin.is_some()
-                    || self.emby.is_some()
-                    || self.kodi.is_some()
-                {
-                    Duration::from_secs(10)
-                } else {
-                    WAIT
-                };
+            self.start_local();
         }
         if self.next_trakt <= instant {
             self.next_trakt = Instant::now() + WAIT;
@@ -1610,6 +1703,44 @@ impl Engine {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn slow_local_provider_does_not_block_tracking_and_restart_cancels_result() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    engine.state.settings.sharing = false;
+    engine.update_quiescent = true;
+    let abandoned = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let credential = plex::Credentials::new(
+        &format!("http://{}", abandoned.local_addr().unwrap()),
+        "fixture-token",
+        "fixture-user",
+    )
+    .unwrap();
+    engine.plex = Some(plex::Plex::new(engine.http.clone(), credential));
+    engine.start_local();
+    let abort = engine.pending_local.as_ref().unwrap().task.abort_handle();
+    engine.set_tracking_receiver(Source::Nuvio, true);
+    let event = crate::nuvio::Event::parse(
+        "movie",
+        "tt1234567",
+        "action=start&currentTime=1000&duration=60000.json",
+    )
+    .unwrap();
+    engine.apply_tracking(Source::Nuvio, event, now(), Instant::now());
+    tokio::time::timeout(Duration::from_millis(250), engine.refresh_presence())
+        .await
+        .expect("tracking must not wait on a slow local provider");
+    assert_eq!(
+        engine.state.playback.as_ref().unwrap().source,
+        Source::Nuvio
+    );
+    assert!(!abort.is_finished());
+    engine.restart().await;
+    assert!(engine.pending_local.is_none());
+    tokio::task::yield_now().await;
+    assert!(abort.is_finished());
 }
 
 #[cfg(test)]

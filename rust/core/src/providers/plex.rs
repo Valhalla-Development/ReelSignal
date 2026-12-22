@@ -91,6 +91,7 @@ struct Guid {
     id: String,
 }
 
+#[derive(Clone)]
 pub struct Plex {
     http: Client,
     credential: Credentials,

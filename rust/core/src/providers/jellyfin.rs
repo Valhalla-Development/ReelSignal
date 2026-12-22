@@ -88,6 +88,7 @@ struct Items {
     items: Vec<Item>,
 }
 
+#[derive(Clone)]
 pub struct Jellyfin {
     http: Client,
     source: Source,
