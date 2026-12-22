@@ -102,7 +102,9 @@ function status(button, service, label) {
   button.dataset.status = service;
   button.querySelector("span").textContent = label;
   const state = service.replace("SignedOut", "Signed out");
-  button.setAttribute("aria-label", label + statusSuffix(state));
+  const description = label + statusSuffix(state);
+  button.setAttribute("aria-label", description);
+  button.title = description;
 }
 
 function statusSuffix(state) {
@@ -411,7 +413,16 @@ $("poster-image").addEventListener("load", refreshPoster);
 $("poster-image").addEventListener("error", refreshPoster);
 new ResizeObserver(refreshPoster).observe($("poster-image").parentElement);
 $("settings-button").addEventListener("click", () => navigate("settings"));
-$("back-button").addEventListener("click", () => navigate(page === "log" ? "settings" : "home", page === "log" ? "advanced" : "general"));
+function back() {
+  if (page === "log") {
+    navigate("settings", "advanced");
+    $("view-log").focus();
+  } else {
+    navigate("home");
+    $("settings-button").focus();
+  }
+}
+$("back-button").addEventListener("click", back);
 $("connect-source").addEventListener("click", () => navigate("settings", "connections"));
 $("source-status").addEventListener("click", () => navigate("settings", "connections"));
 $("discord-status").addEventListener("click", () => navigate("settings", "connections"));
@@ -419,7 +430,7 @@ $("quit").addEventListener("click", () => void invoke("quit"));
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {
     if (page === "home") void invoke("hide_panel");
-    else navigate(page === "log" ? "settings" : "home", page === "log" ? "advanced" : "general");
+    else back();
   }
   if (event.key === "," && (event.metaKey || event.ctrlKey)) {
     event.preventDefault();
