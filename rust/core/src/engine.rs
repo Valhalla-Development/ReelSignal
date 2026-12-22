@@ -298,9 +298,9 @@ struct Quick {
     check: Instant,
 }
 
-struct PlexEventTask(JoinHandle<()>);
+struct ProviderEventTask(JoinHandle<()>);
 
-impl Drop for PlexEventTask {
+impl Drop for ProviderEventTask {
     fn drop(&mut self) {
         self.0.abort();
     }
@@ -364,7 +364,8 @@ pub struct Engine {
     last_rating_log: Option<String>,
     pending_metadata: Option<PendingMetadata>,
     pending_local: Option<PendingLocal>,
-    plex_events: Option<PlexEventTask>,
+    plex_events: Option<ProviderEventTask>,
+    jellyfin_events: Option<ProviderEventTask>,
     event_send: mpsc::Sender<()>,
     event_receive: mpsc::Receiver<()>,
     local_hint_pending: bool,
@@ -424,6 +425,7 @@ impl Engine {
                 pending_metadata: None,
                 pending_local: None,
                 plex_events: None,
+                jellyfin_events: None,
                 event_send,
                 event_receive,
                 local_hint_pending: false,
@@ -554,7 +556,7 @@ impl Engine {
                         self.emit();
                     }
                     Some(()) = self.event_receive.recv(), if !self.state.demo => {
-                        if self.plex.is_some() {
+                        if self.plex.is_some() || self.jellyfin.is_some() {
                             if self.pending_local.is_some() {
                                 self.local_hint_pending = true;
                             } else {
@@ -1002,6 +1004,7 @@ impl Engine {
         // credential/profile/device change, or new source selection.
         self.pending_local = None;
         self.plex_events = None;
+        self.jellyfin_events = None;
         self.local_hint_pending = false;
         let _ = self.discord.clear().await;
         self.discord = Discord::default();
@@ -1226,7 +1229,22 @@ impl Engine {
             && let Some(client) = self.plex.clone()
         {
             let sender = self.event_send.clone();
-            self.plex_events = Some(PlexEventTask(tokio::spawn(async move {
+            self.plex_events = Some(ProviderEventTask(tokio::spawn(async move {
+                client.playback_hints(sender).await;
+            })));
+        }
+        if self
+            .jellyfin_events
+            .as_ref()
+            .is_some_and(|task| task.0.is_finished())
+        {
+            self.jellyfin_events = None;
+        }
+        if self.jellyfin_events.is_none()
+            && let Some(client) = self.jellyfin.clone()
+        {
+            let sender = self.event_send.clone();
+            self.jellyfin_events = Some(ProviderEventTask(tokio::spawn(async move {
                 client.playback_hints(sender).await;
             })));
         }

@@ -3,10 +3,17 @@ use super::{
     valid_server,
 };
 use crate::{Content, Playback, Source, now};
+use futures_util::{SinkExt, StreamExt};
 use reqwest::{Client, Method, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use tokio_tungstenite::{
+    connect_async_with_config,
+    tungstenite::{
+        Message, client::IntoClientRequest, http::HeaderValue, protocol::WebSocketConfig,
+    },
+};
 use url::Url;
 use uuid::Uuid;
 
@@ -268,6 +275,110 @@ impl Jellyfin {
         Ok(None)
     }
 
+    fn socket_request(&self) -> Option<tokio_tungstenite::tungstenite::http::Request<()>> {
+        // The official server socket accepts authenticated session subscriptions.
+        // Use the same Authorization header as the existing HTTP client, not
+        // an access token in the URL or a public/third-party relay.
+        let credential = self.credential.as_ref()?;
+        if self.source != Source::Jellyfin
+            || !valid_server(&self.server)
+            || [&credential.access_token, &self.device_id]
+                .into_iter()
+                .any(|part| {
+                    part.chars()
+                        .any(|c| c.is_control() || matches!(c, '"' | '\\' | ','))
+                })
+        {
+            return None;
+        }
+        let mut url = append(&self.server, &["socket"]);
+        let scheme = if self.server.scheme() == "https" {
+            "wss"
+        } else {
+            "ws"
+        };
+        url.set_scheme(scheme).ok()?;
+        let mut request = url.as_str().into_client_request().ok()?;
+        let authorization = format!(
+            "MediaBrowser Client=\"ReelSignal\", Device=\"{}\", DeviceId=\"{}\", Version=\"{}\", Token=\"{}\"",
+            std::env::consts::OS,
+            self.device_id,
+            env!("CARGO_PKG_VERSION"),
+            credential.access_token
+        );
+        request
+            .headers_mut()
+            .insert("Authorization", HeaderValue::from_str(&authorization).ok()?);
+        Some(request)
+    }
+
+    pub async fn playback_hints(&self, changes: tokio::sync::mpsc::Sender<()>) {
+        let Some(credential) = &self.credential else {
+            return;
+        };
+        while !changes.is_closed() {
+            let Some(request) = self.socket_request() else {
+                return;
+            };
+            let config = WebSocketConfig::default()
+                .max_message_size(Some(2 * 1024 * 1024))
+                .max_frame_size(Some(512 * 1024));
+            if let Ok(Ok((mut socket, _))) = tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                connect_async_with_config(request, Some(config), false),
+            )
+            .await
+            {
+                let subscribe = json!({"MessageType":"SessionsStart","Data":"0,10000"});
+                if socket
+                    .send(Message::Text(subscribe.to_string().into()))
+                    .await
+                    .is_ok()
+                {
+                    let mut previous = None;
+                    while let Ok(Some(Ok(message))) =
+                        tokio::time::timeout(std::time::Duration::from_secs(45), socket.next())
+                            .await
+                    {
+                        match message {
+                            Message::Text(text) => {
+                                if let Ok(value) = serde_json::from_str::<Value>(&text) {
+                                    if let Some(fingerprint) =
+                                        session_fingerprint(&value, &credential.user_id)
+                                        && previous.as_ref() != Some(&fingerprint)
+                                    {
+                                        previous = Some(fingerprint);
+                                        let _ = changes.try_send(());
+                                    }
+                                    if value["MessageType"] == "ForceKeepAlive"
+                                        && socket
+                                            .send(Message::Text(
+                                                json!({"MessageType":"KeepAlive"})
+                                                    .to_string()
+                                                    .into(),
+                                            ))
+                                            .await
+                                            .is_err()
+                                    {
+                                        break;
+                                    }
+                                }
+                            }
+                            Message::Ping(data) => {
+                                if socket.send(Message::Pong(data)).await.is_err() {
+                                    break;
+                                }
+                            }
+                            Message::Close(_) => break,
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+        }
+    }
+
     async fn item(&mut self, session: Session) -> Option<Playback> {
         let (item, player) = (session.now_playing_item?, session.play_state?);
         let (duration, offset) = (item.run_time_ticks?, player.position_ticks?);
@@ -432,6 +543,31 @@ impl Jellyfin {
     }
 }
 
+// The server may send other sessions to an administrator. Read only the
+// current user's device/item/state identifiers, and emit no contents or titles.
+fn session_fingerprint(value: &Value, user_id: &str) -> Option<Vec<(String, String, bool)>> {
+    if value["MessageType"] != "Sessions" {
+        return None;
+    }
+    let sessions = value["Data"].as_array()?;
+    let mut active: Vec<_> = sessions
+        .iter()
+        .filter_map(|session| {
+            if session["UserId"].as_str()? != user_id {
+                return None;
+            }
+            Some((
+                session["DeviceId"].as_str()?.to_owned(),
+                session["NowPlayingItem"]["Id"].as_str()?.to_owned(),
+                session["PlayState"]["IsPaused"].as_bool()?,
+            ))
+        })
+        .collect();
+    active.sort();
+    active.dedup();
+    Some(active)
+}
+
 fn private_emby_address(url: &Url) -> bool {
     url.scheme() == "https"
         || matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_private() || ip.is_loopback())
@@ -556,5 +692,25 @@ mod tests {
         assert_eq!(client.devices().len(), 2);
         assert!(!client.devices().iter().any(|device| device.id == "other"));
         worker.join().unwrap();
+    }
+    #[test]
+    fn websocket_fingerprint_only_tracks_authenticated_users_state_and_title_id() {
+        let sessions = json!({"MessageType":"Sessions","Data":[
+            {"UserId":"viewer","DeviceId":"device","NowPlayingItem":{"Id":"title","Name":"Never export this"},"PlayState":{"IsPaused":false,"PositionTicks":100}},
+            {"UserId":"other","DeviceId":"private","NowPlayingItem":{"Id":"other-title"},"PlayState":{"IsPaused":true}}
+        ]});
+        let before = session_fingerprint(&sessions, "viewer").unwrap();
+        assert_eq!(before, vec![("device".into(), "title".into(), false)]);
+        let mut progress = sessions.clone();
+        progress["Data"][0]["PlayState"]["PositionTicks"] = json!(200);
+        assert_eq!(
+            session_fingerprint(&progress, "viewer"),
+            Some(before.clone())
+        );
+        progress["Data"][0]["PlayState"]["IsPaused"] = json!(true);
+        assert_ne!(session_fingerprint(&progress, "viewer"), Some(before));
+        progress["Data"][0]["NowPlayingItem"] = Value::Null;
+        assert_eq!(session_fingerprint(&progress, "viewer"), Some(Vec::new()));
+        assert!(session_fingerprint(&json!({"MessageType":"KeepAlive"}), "viewer").is_none());
     }
 }
