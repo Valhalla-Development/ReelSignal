@@ -74,31 +74,74 @@ pub struct PresenceVisibility {
 }
 
 impl Playback {
-    pub fn title_identity(&self) -> String {
-        let id = self
-            .imdb
-            .as_ref()
-            .map(|imdb| format!("imdb:{imdb}"))
-            .or_else(|| self.tmdb.map(|tmdb| format!("tmdb:{tmdb}")))
-            .unwrap_or_else(|| self.metadata_key());
+    fn valid_imdb(&self) -> Option<&str> {
+        self.imdb.as_deref().filter(|id| {
+            id.strip_prefix("tt").is_some_and(|digits| {
+                !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+            })
+        })
+    }
+
+    fn valid_tmdb(&self) -> Option<i64> {
+        self.tmdb.filter(|id| *id > 0)
+    }
+
+    fn kind_key(&self) -> String {
         match self.content {
-            Content::Movie => id,
-            Content::Episode { season, number, .. } => format!("{id}:{season}:{number}"),
+            Content::Movie => "movie".into(),
+            Content::Episode { season, number, .. } => format!("episode:{season}:{number}"),
         }
     }
 
-    pub fn metadata_key(&self) -> String {
+    pub fn title_identity(&self) -> String {
+        let kind = self.kind_key();
+        if let Some(id) = self.valid_imdb() {
+            return format!("{kind}:imdb:{id}");
+        }
+        if let Some(id) = self.valid_tmdb() {
+            return format!("{kind}:tmdb:{id}");
+        }
+        // Only match cross-provider reports using canonical IDs. A shared
+        // title or a filename alone can't distinguish remakes and episodes.
         format!(
-            "{}#{}",
+            "{kind}:{}:{}#{}",
+            self.source.name(),
             self.link,
-            self.item_id.clone().unwrap_or_else(|| {
-                if self.source == Source::Trakt {
-                    String::new()
-                } else {
-                    format!("{}|{:?}", self.title, self.content)
-                }
-            })
+            self.item_id.as_deref().unwrap_or(&self.title)
         )
+    }
+
+    pub fn metadata_key(&self) -> String {
+        // TMDB can select artwork by its own ID. Keep conflicting explicit IDs
+        // isolated even if two reports claim the same IMDb identity.
+        match (self.valid_imdb(), self.valid_tmdb()) {
+            (Some(_), Some(tmdb)) => format!("{}:tmdb:{tmdb}", self.title_identity()),
+            _ => self.title_identity(),
+        }
+    }
+
+    pub fn enrich_identity(&mut self, other: &Self) -> bool {
+        if self.kind_key() != other.kind_key() {
+            return false;
+        }
+        let imdb = self.valid_imdb().zip(other.valid_imdb());
+        let tmdb = self.valid_tmdb().zip(other.valid_tmdb());
+        if imdb.is_some_and(|(a, b)| a != b) || tmdb.is_some_and(|(a, b)| a != b) {
+            return false;
+        }
+        if imdb.is_none() && tmdb.is_none() {
+            return false;
+        }
+        if self.valid_imdb().is_none() {
+            self.imdb = other.valid_imdb().map(str::to_owned);
+        }
+        if self.valid_tmdb().is_none() {
+            self.tmdb = other.valid_tmdb();
+        }
+        if self.year.is_none() {
+            self.year = other.year;
+        }
+        true
     }
 
     pub fn localized(mut self, metadata: &Metadata) -> Self {
@@ -515,5 +558,62 @@ mod tests {
             )["state"],
             "S4 E7 · Translated"
         );
+    }
+    #[test]
+    fn cross_provider_metadata_identity_keeps_the_selected_source_and_timing() {
+        let mut tracked = movie(Source::Nuvio);
+        tracked.imdb = Some("tt1234567".into());
+        tracked.tmdb = None;
+        tracked.content = Content::Episode {
+            season: 2,
+            number: 4,
+            title: None,
+        };
+        let mut trakt = tracked.clone();
+        trakt.source = Source::Trakt;
+        trakt.tmdb = Some(123);
+        trakt.link = Url::parse("https://example.test/different").unwrap();
+        trakt.start -= 30;
+        trakt.end -= 30;
+        assert_eq!(tracked.title_identity(), trakt.title_identity());
+        let original_times = (tracked.start, tracked.end);
+        assert!(tracked.enrich_identity(&trakt));
+        assert_eq!(tracked.tmdb, Some(123));
+        assert_eq!(tracked.metadata_key(), trakt.metadata_key());
+        assert_eq!(tracked.source, Source::Nuvio);
+        assert_eq!((tracked.start, tracked.end), original_times);
+        assert_eq!(tracked.title_identity(), trakt.title_identity());
+        trakt.content = Content::Episode {
+            season: 2,
+            number: 5,
+            title: None,
+        };
+        assert_ne!(tracked.metadata_key(), trakt.metadata_key());
+        assert!(!tracked.enrich_identity(&trakt));
+    }
+
+    #[test]
+    fn same_title_or_conflicting_ids_never_merge() {
+        let mut one = movie(Source::Plex);
+        let mut two = movie(Source::Jellyfin);
+        one.imdb = None;
+        one.tmdb = None;
+        two.imdb = None;
+        two.tmdb = None;
+        assert!(!one.enrich_identity(&two));
+        assert_ne!(one.metadata_key(), two.metadata_key());
+        one.imdb = Some("tt1234567".into());
+        two.imdb = one.imdb.clone();
+        one.tmdb = Some(12);
+        two.tmdb = Some(34);
+        assert!(!one.enrich_identity(&two));
+        assert_ne!(one.metadata_key(), two.metadata_key());
+        two.tmdb = Some(12);
+        two.content = Content::Episode {
+            season: 1,
+            number: 1,
+            title: None,
+        };
+        assert!(!one.enrich_identity(&two));
     }
 }

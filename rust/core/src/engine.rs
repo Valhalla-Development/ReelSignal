@@ -1255,7 +1255,7 @@ impl Engine {
         self.expire_tracking(Instant::now());
         let selected = self.state.settings.source;
         let current = now();
-        let item = preferred_playback(
+        let mut item = preferred_playback(
             |source| {
                 self.reports
                     .get(&source)
@@ -1264,6 +1264,28 @@ impl Engine {
             },
             selected,
         );
+        if let Some(item) = &mut item {
+            // Deduplicate metadata across independently reporting providers,
+            // but never override the preferred source's link or playback clock.
+            for source in Source::PRIORITY {
+                if source != item.source
+                    && let Some(report) = self
+                        .reports
+                        .get(&source)
+                        .filter(|report| report.paused_at.is_some() || report.end > current)
+                {
+                    item.enrich_identity(report);
+                }
+            }
+            if let Some(previous) = &self.state.playback
+                && item.enrich_identity(previous)
+                && self.snoozed_title.as_deref() == Some(previous.title_identity().as_str())
+            {
+                // Discovering a missing canonical ID is not a new title.
+                // Never end an active privacy snooze on metadata enrichment.
+                self.snoozed_title = Some(item.title_identity());
+            }
+        }
         if snooze_ended(
             self.state.settings.snooze,
             self.state.snooze_needs_resume,
