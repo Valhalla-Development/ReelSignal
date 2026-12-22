@@ -7,7 +7,8 @@ use std::{
 };
 use tauri::test::{mock_builder, mock_context, noop_assets};
 
-fn fixture_server(body: String) -> SocketAddr {
+fn fixture_server(body: impl Into<Vec<u8>>) -> SocketAddr {
+    let body = body.into();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -23,10 +24,11 @@ fn fixture_server(body: String) -> SocketAddr {
         }
         write!(
             client,
-            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
             body.len()
         )
         .unwrap();
+        client.write_all(&body).unwrap();
     });
     address
 }
@@ -120,8 +122,12 @@ async fn picks_each_package_and_architecture_with_a_version_bound_signature() {
                 .unwrap(),
             package.filename(version, arch)
         );
-        update.verify(payload).unwrap();
-        assert!(update.verify(b"wrong package bytes").is_err());
+        let endpoint = fixture_server(payload.to_vec());
+        update.download_url = Url::parse(&format!("http://{endpoint}/package")).unwrap();
+        assert_eq!(update.download(|_, _| {}, || {}).await.unwrap(), payload);
+        let endpoint = fixture_server(b"wrong package bytes".to_vec());
+        update.download_url = Url::parse(&format!("http://{endpoint}/package")).unwrap();
+        assert!(update.download(|_, _| {}, || {}).await.is_err());
         update.signature = "invalid".into();
         assert!(update.verify(payload).is_err());
     }
@@ -173,8 +179,8 @@ async fn distinguishes_current_incompatible_missing_and_network_errors() {
     );
 }
 
-#[test]
-fn verifies_staged_release_assets_when_supplied() {
+#[tokio::test]
+async fn verifies_staged_release_assets_when_supplied() {
     let Some(directory) = std::env::var_os("REELSIGNAL_STAGED_UPDATES") else {
         return;
     };
@@ -205,10 +211,12 @@ fn verifies_staged_release_assets_when_supplied() {
         };
         let address = "127.0.0.1:1".parse().unwrap();
         let (_app, updater) = updater(key.trim(), address, package, arch);
-        let update = updater.restore_update(manifest.clone()).unwrap().unwrap();
+        let mut update = updater.restore_update(manifest.clone()).unwrap().unwrap();
         let url = Url::parse(asset["url"].as_str().unwrap()).unwrap();
         assert!(package.accepts(&update.version, arch, &url));
         let bytes = std::fs::read(dir.join(package.filename(&update.version, arch))).unwrap();
-        update.verify(&bytes).unwrap();
+        let endpoint = fixture_server(bytes.clone());
+        update.download_url = Url::parse(&format!("http://{endpoint}/package")).unwrap();
+        assert_eq!(update.download(|_, _| {}, || {}).await.unwrap(), bytes);
     }
 }
