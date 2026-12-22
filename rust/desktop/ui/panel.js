@@ -125,14 +125,15 @@ function renderDiscord() {
   const title = snapshot.settings.sharing ? "Discord" : "Discord paused";
   const warning = snapshot.discord === "Unavailable";
   badge.dataset.status = snapshot.discord;
-  const short = snapshot.discord_retry_at == null ? "Unavailable" : detail;
-  const labelText = warning ? title + " · " + short : title;
+  const labelText = title;
   const badgeLabel = badge.querySelector("span");
   if (badgeLabel.textContent !== labelText) badgeLabel.textContent = labelText;
   const description = [title, snapshot.discord_issue, detail].filter(Boolean);
   const label = [...new Set(description)].join(" · ");
   if (badge.title !== label) badge.title = label;
   if (badge.getAttribute("aria-label") !== label) badge.setAttribute("aria-label", label);
+  $("home-discord-warning").hidden = !warning;
+  text("home-discord-detail", warning ? detail : "");
   $("discord-connection-card").dataset.status = snapshot.discord;
   text("discord-connection-state", warning ? label : title + " · " + detail);
 }

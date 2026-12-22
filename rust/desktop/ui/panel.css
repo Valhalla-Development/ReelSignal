@@ -161,3 +161,5 @@ footer[data-page]:not([data-page=home]) .status { display: none; }
 #settings .button-with-icon { margin-bottom: 0; }
 #update-check { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 #log-text { margin-bottom: 2px; }
+
+#home-discord-warning { margin: 0 15px; }
