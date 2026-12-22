@@ -34,6 +34,8 @@ Open **Settings → Connections**. Start a film or episode in your player and le
 
 **Presence Source** can pin one provider. **Automatic** uses the first provider reporting playback in ReelSignal’s priority order. **Share on Discord** controls sharing. Click the Discord status indicator to open the timed and next-title snooze controls. The paused-playback preference applies when the provider explicitly reports a pause.
 
+The separate Nuvio/Stremio prototype is described in [the tracking add-on guide](docs/nuvio-prototype.md).
+
 The Linux tray needs a StatusNotifier host. Wayland popover positioning depends on layer-shell support and the tray host. ReelSignal looks for the established desktop, Flatpak and Snap Discord sockets before the Vesktop Flatpak fallback. The Vesktop socket path works without a compatibility symlink. Other Vesktop packages and clients need separate validation.
 
 ## Artwork, ratings and privacy

@@ -8,6 +8,8 @@ license.workspace = true
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
+httparse = "1"
+if-addrs = "0.16.0"
 reelsignal-core = { path = "../core" }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 semver = "1"
@@ -22,8 +24,9 @@ tauri-plugin-opener = "2"
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-updater = "=2.14.1"
 tempfile = "3"
-tokio = { version = "1", features = ["sync", "time"] }
+tokio = { version = "1", features = ["io-util", "net", "sync", "time"] }
 url = "2"
+uuid = { version = "1", features = ["v4"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
@@ -33,7 +36,11 @@ libloading = "0.9"
 tauri = { version = "2", features = ["tray-icon"] }
 windows-sys = { version = "0.61", features = ["Win32_Graphics_Gdi", "Win32_UI_WindowsAndMessaging"] }
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+mdns-sd = "0.23.1"
+
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = [
     "std", "NSAccessibility", "NSButton", "NSControl", "NSImage", "NSPopover", "NSRunningApplication",

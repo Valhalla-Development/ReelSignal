@@ -1,3 +1,6 @@
+let stremio = { phase: "disconnected" };
+let stremioOpen = false;
+let stremioBusy = false;
 "use strict";
 
 const { invoke } = window.__TAURI__.core;
@@ -6,6 +9,11 @@ let snapshot;
 let page = "home";
 let activeTab = "general";
 const tabs = [...document.querySelectorAll('[role="tab"]')];
+let nuvio = { phase: "disconnected", link: null };
+let nuvioDetailsOpen = false;
+let nuvioBusy = false;
+let nuvioNetworks;
+let nuvioScanning = false;
 let height;
 let quickWasVisible = false;
 const pending = new Set();
@@ -127,6 +135,7 @@ function selectTab(name, focus = false) {
 }
 
 function navigate(view, tab = "general") {
+  if (view === "settings" && page !== "settings") nuvioDetailsOpen = false;
   page = view;
   $("home").hidden = view !== "home";
   $("settings").hidden = view !== "settings";
@@ -141,6 +150,8 @@ function navigate(view, tab = "general") {
   notice("home-error", "");
   notice("settings-error", "");
   if (view === "settings") {
+    stremioOpen = false;
+    renderStremio();
     invoke("autostart", { enabled: null }).then((enabled) => { $("login").checked = enabled; $("login").indeterminate = false; })
       .catch((error) => notice("settings-error", String(error)));
     if (snapshot) {
@@ -212,12 +223,24 @@ function playback() {
   const { playback: item, metadata, message, services, settings, demo } = snapshot;
   $("playing").hidden = !item;
   $("idle").hidden = Boolean(item);
-  $("connect-source").hidden = Object.values(services).some((service) => service.connected);
-  text("idle-text", message);
+  const waiting = nuvio.phase === "waiting_for_install" || nuvio.phase === "waiting_for_playback";
+  const hasConnectedService = Object.values(services).some((service) => service.connected);
+  const isSelectedNuvio = settings.source === "Nuvio";
+  const pendingNuvio = !item && (isSelectedNuvio || (!settings.source && !hasConnectedService)) &&
+    (waiting || nuvio.phase === "unavailable");
+  $("connect-source").hidden = !pendingNuvio && hasConnectedService;
+  text("connect-source", pendingNuvio ? "Manage Nuvio" : "Connect a playback service");
+  text("idle-text", pendingNuvio ? {
+    waiting_for_install: "Finish Nuvio setup",
+    waiting_for_playback: "Waiting for Nuvio playback",
+    unavailable: "Nuvio receiver unavailable",
+  }[nuvio.phase] : message);
   const source = item?.source ?? settings.source ?? (
     ["Plex", "Jellyfin", "Emby", "Kodi", "Trakt"].find((service) => services[service]?.connected) ??
-    Object.keys(services).find((service) => services[service].connected));
-  const sourceState = services[source]?.status ?? "SignedOut";
+    Object.keys(services).find((service) => services[service].connected)) ?? (pendingNuvio ? "Nuvio" : undefined);
+  const sourceState = pendingNuvio
+    ? (waiting ? "Checking" : "Unavailable")
+    : (services[source]?.status ?? "SignedOut");
   status($("source-status"), sourceState, source || "Playback");
   const symbols = { Connected: "tv-outline", Checking: "status-clock", Unavailable: "status-offline", SignedOut: "link" };
   $("idle-icon").setAttribute("href", "#" + (symbols[sourceState] ?? symbols.SignedOut));
@@ -310,6 +333,8 @@ function preferences() {
   $("sharing").checked = settings.sharing;
   $("show-paused").checked = settings.show_paused;
   refreshMetadataFields(keys);
+  renderNuvio();
+  renderStremio();
   if (services.Trakt.connected) $("trakt-form").hidden = true;
   const discovered = snapshot.plex_servers || [];
   const plexServers = $("plex-server");
@@ -418,6 +443,13 @@ function refresh() {
 async function readPanelState() {
   try {
     snapshot = await invoke("snapshot");
+    if (!snapshot.demo) {
+      const previous = nuvio.phase;
+      const previousStremio = stremio.phase;
+      [nuvio, stremio] = await Promise.all([invoke("nuvio_status"), invoke("stremio_status")]);
+      if (previous !== "connected" && nuvio.phase === "connected") nuvioDetailsOpen = false;
+      if (previousStremio !== "connected" && stremio.phase === "connected") stremioOpen = false;
+    }
     playback();
     preferences();
     const update = await invoke("status");
@@ -556,6 +588,194 @@ $("jellyfin-form").addEventListener("submit", async (event) => {
     form.elements.password.value = "";
     form.hidden = true;
     preferences();
+  }
+});
+
+function renderNuvio() {
+  const running = nuvio.phase !== "disconnected";
+  const button = $("nuvio-connect");
+  $("nuvio-row").hidden = snapshot.demo;
+  button.textContent = running ? "Manage" : nuvioDetailsOpen ? "Cancel" : "Connect";
+  button.setAttribute("aria-expanded", String(nuvioDetailsOpen));
+  button.disabled = nuvioBusy || snapshot.demo;
+  $("nuvio-form").hidden = !nuvioDetailsOpen || running;
+  $("nuvio-pairing").hidden = !nuvioDetailsOpen || !running;
+  $("nuvio-state").dataset.status = nuvio.phase === "connected" ? "Connected" : "Checking";
+  text("nuvio-state", {
+    disconnected: "Not connected",
+    waiting_for_install: "Waiting for installation",
+    waiting_for_playback: "Waiting for approval or playback",
+    unavailable: "Receiver unavailable",
+    connected: "Connected",
+  }[nuvio.phase]);
+  notice("nuvio-receiver-issue", nuvio.issue);
+  const link = $("nuvio-link");
+  if (link.value !== (nuvio.link ?? "")) link.value = nuvio.link ?? "";
+}
+
+function fillOptions(select, choices, emptyLabel) {
+  select.replaceChildren();
+  if (emptyLabel) select.add(new Option(emptyLabel, ""));
+  for (const choice of choices) {
+    const label = choice.kind ? choice.name + " (" + choice.kind + ")" : choice.name;
+    select.add(new Option(label, choice.address));
+  }
+}
+
+function selectNuvioInterface() {
+  const address = $("nuvio-interface").value;
+  const devices = nuvioNetworks.devices.filter(device => device.interface === address);
+  fillOptions($("nuvio-device"), devices, devices.length === 1 ? "" : "Choose a playback device");
+  $("nuvio-device-choice").hidden = devices.length === 0;
+  $("nuvio-start").disabled = !$("nuvio-device").value && !$("nuvio-manual").open;
+  text("nuvio-discovery", devices.length ? "" : "No supported playback devices found on this network. Enter the address in Advanced network setup.");
+}
+
+async function discoverNuvio() {
+  if (nuvioScanning) return;
+  nuvioScanning = true;
+  text("nuvio-discovery", "Looking for playback devices on your local network…");
+  try {
+    nuvioNetworks = await invoke("nuvio_network");
+    const interfaces = nuvioNetworks.interfaces;
+    fillOptions($("nuvio-interface"), interfaces, "");
+    const usableNetwork = interfaces.find((network) =>
+      nuvioNetworks.devices.some((device) => device.interface === network.address));
+    if (usableNetwork) $("nuvio-interface").value = usableNetwork.address;
+    $("nuvio-interface-choice").hidden = interfaces.length < 2;
+    selectNuvioInterface();
+  } catch {
+    $("nuvio-manual").open = true;
+    text("nuvio-discovery", "Discovery is unavailable. Enter both addresses in Advanced network setup.");
+  } finally {
+    nuvioScanning = false;
+  }
+}
+
+$("nuvio-connect").addEventListener("click", (event) => {
+  nuvioDetailsOpen = !nuvioDetailsOpen;
+  notice("nuvio-error", "");
+  renderNuvio();
+  if (nuvioDetailsOpen && nuvio.phase === "disconnected" && event.isTrusted) void discoverNuvio();
+});
+$("nuvio-interface").addEventListener("change", selectNuvioInterface);
+$("nuvio-device").addEventListener("change", () => {
+  $("nuvio-start").disabled = !$("nuvio-device").value && !$("nuvio-manual").open;
+});
+$("nuvio-manual").addEventListener("toggle", () => {
+  $("nuvio-start").disabled = !$("nuvio-device").value && !$("nuvio-manual").open;
+});
+
+$("nuvio-copy").addEventListener("click", async () => {
+  const link = $("nuvio-link");
+  if (!link.value) return;
+  try {
+    await navigator.clipboard.writeText(link.value);
+    feedback("nuvio-copy-result", "Private link copied.", "success");
+  } catch {
+    link.select();
+    const copied = document.execCommand("copy");
+    feedback("nuvio-copy-result", copied ? "Private link copied." : "Link selected. Use your system Copy command.", copied ? "success" : "");
+  }
+});
+
+async function changeReceiver(button, work) {
+  if (nuvioBusy) return;
+  nuvioBusy = true;
+  button.disabled = true;
+  notice("nuvio-error", "");
+  renderNuvio();
+  try {
+    await work();
+    nuvio = await invoke("nuvio_status");
+  } catch (error) {
+    notice("nuvio-error", String(error));
+  } finally {
+    nuvioBusy = false;
+    button.disabled = false;
+    await refresh();
+  }
+}
+
+$("nuvio-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  const settings = $("nuvio-manual").open ? values(form) :
+    { local: $("nuvio-interface").value, tv: $("nuvio-device").value };
+  void changeReceiver(form.querySelector("button"), () => invoke("start_nuvio", settings));
+});
+$("nuvio-stop").addEventListener("click", (event) => {
+  void changeReceiver(event.currentTarget, async () => {
+    await invoke("stop_nuvio");
+    feedback("nuvio-copy-result", "");
+    $("nuvio-form").reset();
+    nuvioDetailsOpen = false;
+    $("nuvio-connect").focus();
+  });
+});
+
+function renderStremio() {
+  const paired = stremio.phase !== "disconnected";
+  const labels = {
+    disconnected: "Not connected",
+    waiting_for_install: "Waiting for add-on installation",
+    waiting_for_playback: "Waiting for playback",
+    connected: "Connected",
+    unavailable: "Receiver unavailable",
+  };
+  text("stremio-state", labels[stremio.phase]);
+  text("stremio-connect", paired ? "Manage" : "Connect");
+  $("stremio-connect").disabled = stremioBusy || Boolean(snapshot?.demo);
+  $("stremio-connect").setAttribute("aria-expanded", String(stremioOpen));
+  $("stremio-setup").hidden = !stremioOpen;
+  $("stremio-form").hidden = paired;
+  $("stremio-pairing").hidden = !paired;
+  $("stremio-link").value = stremio.link ?? "";
+  $("stremio-copy").disabled = !stremio.link;
+  $("stremio-state").dataset.status = stremio.phase === "connected" ? "Connected" :
+    stremio.phase === "unavailable" ? "Unavailable" : paired ? "Checking" : "SignedOut";
+}
+
+async function changeStremio(work) {
+  if (stremioBusy) return;
+  stremioBusy = true;
+  notice("stremio-issue", "");
+  renderStremio();
+  try {
+    await work();
+  } catch (error) {
+    notice("stremio-issue", String(error));
+  } finally {
+    stremioBusy = false;
+    await refresh();
+    if (stremio.issue) notice("stremio-issue", stremio.issue);
+  }
+}
+
+$("stremio-connect").addEventListener("click", () => {
+  stremioOpen = !stremioOpen;
+  renderStremio();
+  notice("stremio-issue", stremio.issue ?? "");
+});
+$("stremio-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void changeStremio(() => invoke("start_stremio"));
+});
+$("stremio-stop").addEventListener("click", () => {
+  void changeStremio(async () => {
+    await invoke("stop_stremio");
+    $("stremio-form").reset();
+    feedback("stremio-copy-result", "");
+    stremioOpen = false;
+  });
+});
+$("stremio-copy").addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText($("stremio-link").value);
+    feedback("stremio-copy-result", "Private link copied.", "success");
+  } catch {
+    $("stremio-link").select();
+    feedback("stremio-copy-result", "Copy the selected link to continue.");
   }
 });
 

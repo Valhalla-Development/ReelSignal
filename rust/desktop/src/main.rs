@@ -4,6 +4,7 @@
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod nuvio;
 mod updates;
 #[cfg(any(windows, test))]
 mod windows_panel;
@@ -556,6 +557,13 @@ fn main() {
             present_panel,
             resize_panel,
             quit,
+            nuvio::lan::nuvio_network,
+            nuvio::nuvio_status,
+            nuvio::start_nuvio,
+            nuvio::stop_nuvio,
+            nuvio::stremio::stremio_status,
+            nuvio::stremio::start_stremio,
+            nuvio::stremio::stop_stremio,
             updates::status,
             updates::check,
             updates::install,
@@ -575,7 +583,13 @@ fn main() {
             #[cfg(not(target_os = "macos"))]
             app.manage(Panel::default());
             app.manage(updates::Updates::default());
+            app.manage(nuvio::Receiver::default());
+            app.manage(nuvio::stremio::Stremio::default());
             tauri::async_runtime::spawn(engine.run());
+            if !demo {
+                tauri::async_runtime::spawn(nuvio::restore(app.handle().clone()));
+                tauri::async_runtime::spawn(nuvio::stremio::restore(app.handle().clone()));
+            }
 
             let window =
                 WebviewWindowBuilder::new(app, PANEL, WebviewUrl::App("index.html".into()))

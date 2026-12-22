@@ -236,6 +236,7 @@ test("movie subtitle displays the rating the same way for OMDb and TMDB", () => 
       settings: {},
     },
     macos: false,
+    nuvio: { phase: "disconnected" },
     $: () => ({ setAttribute() {}, removeAttribute() {} }),
     status() {},
     text: (id, value) => { text[id] = value; },
@@ -258,6 +259,84 @@ test("Credits displays the bundled TMDB logo and API notice", async () => {
   assert.match(credits, /This product uses the TMDB API but is not endorsed or certified by TMDB\./);
   const logo = await readFile(new URL("../ui/assets/tmdb.svg", import.meta.url), "utf8");
   assert.match(logo, /<svg\b/);
+});
+
+test("active source wins on macOS for Nuvio alone or alongside other providers", () => {
+  const badge = {};
+  const nuvio = { connected: true, status: "Connected" };
+  const fixture = createContext({
+    snapshot: {
+      playback: { source: "Nuvio", content: { kind: "episode", season: 1, number: 2 }, title: "Fixture" },
+      metadata: {}, services: { Nuvio: nuvio }, settings: {},
+    },
+    macos: true,
+    nuvio: { phase: "disconnected" },
+    $: (id) => id === "source-status" ? badge : { setAttribute() {} },
+    status: (target, state, label) => Object.assign(target, { state, label }),
+    text() {}, notice() {}, renderDiscord() {}, renderPoster() {}, clock() {},
+  });
+  runInContext(script.match(/function playback\(\) \{[\s\S]*?\n\}/)[0], fixture);
+  for (const services of [{ Nuvio: nuvio }, { Nuvio: nuvio, Trakt: nuvio, Plex: nuvio }]) {
+    fixture.snapshot.services = services;
+    runInContext("playback()", fixture);
+    assert.deepEqual(badge, { state: "Connected", label: "Nuvio" });
+  }
+  fixture.snapshot.playback.source = "Plex";
+  runInContext("playback()", fixture);
+  assert.deepEqual(badge, { state: "Connected", label: "Plex" });
+  fixture.snapshot.playback = null;
+  fixture.snapshot.services = { Trakt: { status: "SignedOut", connected: false } };
+  runInContext("playback()", fixture);
+  assert.deepEqual(badge, { state: "SignedOut", label: "Playback" });
+  fixture.nuvio.phase = "waiting_for_playback";
+  runInContext("playback()", fixture);
+  assert.deepEqual(badge, { state: "Checking", label: "Nuvio" });
+  fixture.snapshot.settings.source = "Trakt";
+  runInContext("playback()", fixture);
+  assert.deepEqual(badge, { state: "SignedOut", label: "Trakt" });
+  fixture.snapshot.settings.source = "Nuvio";
+  fixture.snapshot.services.Plex = nuvio;
+  runInContext("playback()", fixture);
+  assert.deepEqual(badge, { state: "Checking", label: "Nuvio" });
+});
+
+test("Nuvio presents a Connect button and keeps the bundled official icon", async () => {
+  assert.match(html, /id="nuvio-row">\s*<img src="assets\/nuvio\.png" alt=""><div><strong>Nuvio<\/strong>/);
+  assert.match(html, /id="nuvio-connect"[^>]*>Connect<\/button>/);
+  assert.doesNotMatch(html, /Tracking Add-ons and enable ReelSignal/);
+  for (const provider of ["nuvio", "stremio"]) {
+    const form = html.split('id="' + provider + '-form"')[1].split("</form>")[0];
+    assert.doesNotMatch(form, /type="checkbox"/);
+    assert.match(form, /type="submit"[^>]*>Connect<\/button>/);
+  }
+  const icon = await readFile(new URL("../ui/assets/nuvio.png", import.meta.url));
+  assert.equal(icon.subarray(1, 4).toString(), "PNG");
+});
+
+test("Nuvio exposes separate waiting and connected states with a stable link", () => {
+  const nodes = new Map();
+  const element = (id) => {
+    if (!nodes.has(id)) nodes.set(id, { dataset: {}, setAttribute() {} });
+    return nodes.get(id);
+  };
+  const fixture = createContext({
+    $: element, snapshot: {}, nuvioDetailsOpen: true, nuvioBusy: false,
+    notice() {},
+    text: (id, value) => { element(id).textContent = value; },
+  });
+  runInContext(script.match(/function renderNuvio\(\) \{[\s\S]*?\n\}/)[0], fixture);
+  for (const [phase, label] of [
+    ["disconnected", "Not connected"],
+    ["waiting_for_install", "Waiting for installation"],
+    ["waiting_for_playback", "Waiting for approval or playback"],
+    ["connected", "Connected"],
+  ]) {
+    fixture.nuvio = { phase, link: phase === "disconnected" ? null : "http://fixture.invalid/manifest.json" };
+    runInContext("renderNuvio()", fixture);
+    assert.equal(element("nuvio-state").textContent, label);
+    assert.equal(element("nuvio-connect").textContent, phase === "disconnected" ? "Cancel" : "Manage");
+    assert.equal(element("nuvio-link").value, fixture.nuvio.link ?? "");
+  }
 });
 
 test("Home only shows portrait artwork that can render at native pixel density", () => {

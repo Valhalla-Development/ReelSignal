@@ -9,7 +9,7 @@ use crate::{
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     time::{Duration, SystemTime},
 };
 use tokio::{
@@ -33,7 +33,7 @@ pub enum Status {
 
 #[derive(Clone, Default, Serialize)]
 pub struct Service {
-    connected: bool,
+    pub connected: bool,
     status: Status,
     issue: Option<String>,
 }
@@ -197,11 +197,19 @@ pub enum SnoozeDuration {
 enum Command {
     Action(Action),
     Callback(Url),
+    TrackingReceiver(Source, bool),
+    TrackingEvent {
+        source: Source,
+        event: crate::nuvio::Event,
+        received_at: Instant,
+        seconds: i64,
+    },
 }
 
 type Reply = Result<Option<String>, String>;
 type Requests = mpsc::Sender<(Command, oneshot::Sender<Reply>)>;
 
+#[derive(Clone)]
 pub struct Handle {
     tx: Requests,
     snapshot: watch::Receiver<Snapshot>,
@@ -230,6 +238,27 @@ impl Handle {
 
     pub async fn callback(&self, url: Url) -> Reply {
         self.request(Command::Callback(url)).await
+    }
+
+    pub async fn tracking_receiver(&self, source: Source, enabled: bool) -> Reply {
+        self.request(Command::TrackingReceiver(source, enabled))
+            .await
+    }
+
+    pub async fn tracking_event(
+        &self,
+        source: Source,
+        event: crate::nuvio::Event,
+        received_at: Instant,
+        seconds: i64,
+    ) -> Reply {
+        self.request(Command::TrackingEvent {
+            source,
+            event,
+            received_at,
+            seconds,
+        })
+        .await
     }
 
     async fn request(&self, command: Command) -> Reply {
@@ -295,6 +324,8 @@ pub struct Engine {
     cache: HashMap<String, (metadata::Details, Instant)>,
     last_rating_log: Option<String>,
     pending_metadata: Option<PendingMetadata>,
+    tracking_enabled: HashSet<Source>,
+    tracking_expiry: HashMap<Source, Instant>,
     next_local: Instant,
     next_trakt: Instant,
     next_discord: Option<Instant>,
@@ -344,6 +375,8 @@ impl Engine {
                 cache: HashMap::new(),
                 last_rating_log: None,
                 pending_metadata: None,
+                tracking_enabled: HashSet::new(),
+                tracking_expiry: HashMap::new(),
                 next_local: time,
                 next_trakt: time,
                 next_discord: Some(time),
@@ -362,6 +395,10 @@ impl Engine {
             self.load();
             self.emit();
         }
+        self.run_commands().await;
+    }
+
+    async fn run_commands(mut self) {
         loop {
             let next_quick = self
                 .quick
@@ -391,52 +428,75 @@ impl Engine {
                     next_plex,
                     outage.unwrap_or_else(|| Instant::now() + WAIT),
                     snooze_deadline,
+                    self.tracking_expiry
+                        .values()
+                        .copied()
+                        .min()
+                        .unwrap_or_else(|| Instant::now() + WAIT),
                 ]
                 .into_iter()
                 .min()
                 .unwrap()
             };
             tokio::select! {
-                biased;
-                request = self.requests.recv() => {
-                    let Some((command, reply)) = request else { break };
-                    let quitting = matches!(command, Command::Action(Action::Quit));
-                    let result = match command {
-                        Command::Action(action) => self.apply(action).await,
-                        Command::Callback(url) => {
-                            let result = self.callback(url).await;
-                            if let Err(error) = &result { self.state.trakt_issue = Some(error.clone()); }
-                            result
-                        }
-                    };
-                    self.emit();
-                    let _ = reply.send(result);
-                    if quitting { break; }
-                }
-                result = async {
-                    match self.pending_metadata.as_mut() {
-                        Some(pending) => (&mut pending.task).await,
-                        None => std::future::pending().await,
+                    biased;
+                    request = self.requests.recv() => {
+                        let Some((command, reply)) = request else { break };
+                        let quitting = matches!(command, Command::Action(Action::Quit));
+                        let result = match command {
+                            Command::Action(action) => self.apply(action).await,
+                            Command::TrackingReceiver(source, enabled)
+                                if !self.state.demo && matches!(source, Source::Nuvio | Source::Stremio) => {
+                                self.set_tracking_receiver(source, enabled);
+                                if !enabled {
+                                    self.refresh_presence().await;
+                                }
+                                Ok(None)
+                            }
+                            Command::TrackingEvent { source, event, received_at, seconds }
+                                if self.tracking_enabled.contains(&source) => {
+                                self.apply_tracking(source, event, seconds, received_at);
+                                self.refresh_presence().await;
+                                Ok(None)
+                            }
+                            Command::TrackingReceiver(_, _) | Command::TrackingEvent { .. } => {
+                                Err("The tracking add-on receiver is disabled.".into())
+                            }
+                            Command::Callback(url) => {
+                                let result = self.callback(url).await;
+                                if let Err(error) = &result { self.state.trakt_issue = Some(error.clone()); }
+                                result
+                            }
+                        };
+                        self.emit();
+                        let _ = reply.send(result);
+                        if quitting { break; }
                     }
-                } => {
-                    let pending = self.pending_metadata.take().expect("pending metadata task");
-                    if let Ok(details) = result {
-                        self.cache_metadata(pending.key.clone(), details);
-                        self.refresh_presence().await;
+                    result = async {
+                        match self.pending_metadata.as_mut() {
+                            Some(pending) => (&mut pending.task).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        let pending = self.pending_metadata.take().expect("pending metadata task");
+                        if let Ok(details) = result {
+                            self.cache_metadata(pending.key.clone(), details);
+                            self.refresh_presence().await;
+                            self.emit();
+                        }
+                    }
+                    () = sleep_until(deadline), if !self.state.demo => {
+                        if outage.is_some_and(|deadline| deadline <= Instant::now()) {
+                            self.expire_outages(Instant::now());
+            self.expire_tracking(Instant::now());
+                            self.refresh_presence().await;
+                        }
+                        if next_quick <= Instant::now() { self.check_quick().await; }
+                    if next_plex <= Instant::now() { self.check_plex_pin().await; }
+                        self.poll().await;
                         self.emit();
                     }
                 }
-                () = sleep_until(deadline), if !self.state.demo => {
-                    if outage.is_some_and(|deadline| deadline <= Instant::now()) {
-                        self.expire_outages(Instant::now());
-                        self.refresh_presence().await;
-                    }
-                    if next_quick <= Instant::now() { self.check_quick().await; }
-                    if next_plex <= Instant::now() { self.check_plex_pin().await; }
-                    self.poll().await;
-                    self.emit();
-                }
-            }
         }
         let _ = self.discord.clear().await;
     }
@@ -674,6 +734,9 @@ impl Engine {
                     Source::Emby => storage::EMBY.into(),
                     Source::Kodi => storage::KODI.into(),
                     Source::Trakt => self.trakt_account(),
+                    Source::Nuvio | Source::Stremio => {
+                        return Err("Stop the receiver in Connections.".into());
+                    }
                 };
                 self.store()?.delete_secret(&account).map_err(display)?;
                 match source {
@@ -682,6 +745,7 @@ impl Engine {
                     Source::Emby => self.emby = None,
                     Source::Kodi => self.kodi = None,
                     Source::Trakt => self.trakt = None,
+                    Source::Nuvio | Source::Stremio => unreachable!(),
                 }
                 self.connection(source, false);
                 self.reports.remove(&source);
@@ -1135,8 +1199,60 @@ impl Engine {
         self.refresh_presence().await;
     }
 
+    fn set_tracking_receiver(&mut self, source: Source, enabled: bool) {
+        if enabled {
+            self.tracking_enabled.insert(source);
+        } else {
+            self.tracking_enabled.remove(&source);
+            self.connection(source, false);
+            self.reports.remove(&source);
+            self.tracking_expiry.remove(&source);
+        }
+    }
+
+    fn apply_tracking(
+        &mut self,
+        source: Source,
+        event: crate::nuvio::Event,
+        seconds: i64,
+        received_at: Instant,
+    ) {
+        self.state.services.get_mut(&source).unwrap().connected = true;
+        self.report(source, Status::Connected, None);
+        if let Some(item) = event.playback(source, seconds) {
+            self.reports.insert(source, item);
+            self.tracking_expiry.insert(
+                source,
+                received_at + Duration::from_millis(event.remaining_ms()),
+            );
+        } else if let Some(item) = self.reports.get_mut(&source)
+            && item.item_id.as_deref() == Some(event.id.as_str())
+        {
+            if let Some(position) = event.pause_position() {
+                item.paused_at = Some(position.min(item.end - item.start));
+                // An abandoned push-only session should not show Paused indefinitely.
+                self.tracking_expiry
+                    .insert(source, received_at + Duration::from_secs(15 * 60));
+            } else {
+                self.reports.remove(&source);
+                self.tracking_expiry.remove(&source);
+            }
+        }
+    }
+
+    fn expire_tracking(&mut self, instant: Instant) {
+        self.tracking_expiry.retain(|source, expires| {
+            if *expires > instant {
+                return true;
+            }
+            self.reports.remove(source);
+            false
+        });
+    }
+
     async fn refresh_presence(&mut self) {
         self.expire_outages(Instant::now());
+        self.expire_tracking(Instant::now());
         let selected = self.state.settings.source;
         let current = now();
         let item = preferred_playback(
@@ -1405,6 +1521,7 @@ async fn stopping_playback_cancels_pending_metadata() {
     engine
         .discord_id
         .clone_from(&engine.state.settings.movie_id);
+    engine.next_discord = None;
     let source = Source::Trakt;
     let item = Playback {
         source,
@@ -1563,4 +1680,132 @@ mod discord_retry_tests {
         assert!(engine.discord_due(discord::SERIES_ID, retry));
         assert!(engine.state.discord_retry_at.is_none());
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn restored_receiver_accepts_first_start_with_every_other_provider_signed_out() {
+    let (mut engine, handle) = Engine::new(false, "en-US".into(), String::new());
+    // Keep this cold-start fixture off the real keyring and Discord IPC.
+    engine.state.settings.sharing = false;
+    engine.discord_id = discord::MOVIE_ID.into();
+    engine.next_discord = None;
+    let worker = tokio::spawn(engine.run_commands());
+    let first_start = || {
+        crate::nuvio::Event::parse(
+            "movie",
+            "tt1234567",
+            "action=start&currentTime=3000&duration=120000.json",
+        )
+        .unwrap()
+    };
+    assert!(
+        handle
+            .tracking_event(Source::Nuvio, first_start(), Instant::now(), now())
+            .await
+            .is_err()
+    );
+
+    handle.tracking_receiver(Source::Nuvio, true).await.unwrap();
+    let waiting = handle.snapshot();
+    assert!(waiting.services.values().all(|service| !service.connected));
+    assert!(waiting.playback.is_none());
+
+    handle
+        .tracking_event(Source::Nuvio, first_start(), Instant::now(), now())
+        .await
+        .unwrap();
+    let playing = handle.snapshot();
+    assert_eq!(playing.playback.unwrap().source, Source::Nuvio);
+    assert!(playing.services[&Source::Nuvio].connected);
+    assert_eq!(playing.services[&Source::Nuvio].status, Status::Connected);
+    assert!(
+        [
+            Source::Trakt,
+            Source::Plex,
+            Source::Jellyfin,
+            Source::Stremio
+        ]
+        .iter()
+        .all(|source| !playing.services[source].connected)
+    );
+
+    handle
+        .tracking_receiver(Source::Nuvio, false)
+        .await
+        .unwrap();
+    assert!(handle.snapshot().playback.is_none());
+    assert!(!handle.snapshot().services[&Source::Nuvio].connected);
+    drop(handle);
+    worker.await.unwrap();
+}
+
+#[cfg(test)]
+#[test]
+fn tracking_providers_isolate_reports_and_expire_queued_starts() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let received_at = Instant::now();
+    let start = || {
+        crate::nuvio::Event::parse(
+            "movie",
+            "tt1234567",
+            "action=start&currentTime=1000&duration=3000.json",
+        )
+        .unwrap()
+    };
+    for source in [Source::Stremio, Source::Nuvio] {
+        engine.set_tracking_receiver(source, true);
+        engine.apply_tracking(source, start(), 100, received_at);
+        assert_eq!(engine.reports[&source].source, source);
+    }
+    engine.set_tracking_receiver(Source::Stremio, false);
+    assert!(engine.reports.contains_key(&Source::Nuvio));
+    assert!(!engine.reports.contains_key(&Source::Stremio));
+    engine.expire_tracking(received_at + Duration::from_secs(2));
+    assert!(!engine.reports.contains_key(&Source::Nuvio));
+}
+
+#[cfg(test)]
+#[test]
+fn nuvio_starts_resumes_pauses_stops_and_expires_missing_stop() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let instant = Instant::now();
+    let event = |id, action, position| {
+        crate::nuvio::Event::parse(
+            "movie",
+            id,
+            &format!("action={action}&currentTime={position}&duration=12000.json"),
+        )
+        .unwrap()
+    };
+    let id = "tt1234567";
+    engine.set_tracking_receiver(Source::Nuvio, true);
+    assert!(!engine.state.services[&Source::Nuvio].connected);
+    engine.apply_tracking(Source::Nuvio, event(id, "start", 4000), 100, instant);
+    assert!(engine.state.services[&Source::Nuvio].connected);
+    assert_eq!(engine.reports[&Source::Nuvio].end, 108);
+    engine.apply_tracking(
+        Source::Nuvio,
+        event("tt7654321", "stop", 12000),
+        101,
+        instant,
+    );
+    assert!(engine.reports.contains_key(&Source::Nuvio));
+    engine.apply_tracking(Source::Nuvio, event(id, "pause", 5000), 101, instant);
+    assert_eq!(engine.reports[&Source::Nuvio].paused_at, Some(5));
+    engine.apply_tracking(Source::Nuvio, event(id, "start", 5000), 104, instant);
+    assert_eq!(engine.reports[&Source::Nuvio].start, 99);
+    assert_eq!(engine.reports[&Source::Nuvio].paused_at, None);
+    engine.apply_tracking(Source::Nuvio, event(id, "stop", 7000), 106, instant);
+    assert!(!engine.reports.contains_key(&Source::Nuvio));
+    engine.apply_tracking(Source::Nuvio, event(id, "start", 11900), 110, instant);
+    engine.expire_tracking(instant + Duration::from_millis(99));
+    assert!(engine.reports.contains_key(&Source::Nuvio));
+    engine.expire_tracking(instant + Duration::from_millis(100));
+    assert!(!engine.reports.contains_key(&Source::Nuvio));
+    engine.apply_tracking(Source::Nuvio, event(id, "start", 4000), 111, instant);
+    engine.set_tracking_receiver(Source::Nuvio, false);
+    assert!(!engine.state.services[&Source::Nuvio].connected);
+    assert!(!engine.reports.contains_key(&Source::Nuvio));
+    assert!(engine.tracking_expiry.is_empty());
 }

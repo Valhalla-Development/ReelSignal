@@ -11,10 +11,14 @@ pub enum Source {
     Emby,
     Kodi,
     Trakt,
+    Nuvio,
+    Stremio,
 }
 
 impl Source {
-    pub const PRIORITY: [Self; 5] = [
+    pub const PRIORITY: [Self; 7] = [
+        Self::Nuvio,
+        Self::Stremio,
         Self::Plex,
         Self::Jellyfin,
         Self::Emby,
@@ -29,6 +33,8 @@ impl Source {
             Self::Emby => "Emby",
             Self::Kodi => "Kodi",
             Self::Trakt => "Trakt",
+            Self::Nuvio => "Nuvio",
+            Self::Stremio => "Stremio",
         }
     }
 }
@@ -169,6 +175,9 @@ impl Playback {
                         },
                     )
                 })
+            }
+            Source::Nuvio | Source::Stremio => {
+                Some(("View on IMDb".to_owned(), self.link.to_string()))
             }
             Source::Trakt => Some(("View on Trakt".to_owned(), self.link.to_string())),
         };
@@ -377,7 +386,14 @@ mod tests {
 
     #[test]
     fn automatic_uses_priority_and_an_explicit_source_never_falls_back() {
-        let playing = |source| (source != Source::Plex).then(|| movie(source));
+        let playing =
+            |source| matches!(source, Source::Jellyfin | Source::Trakt).then(|| movie(source));
+        assert_eq!(
+            preferred_playback(|source| Some(movie(source)), None)
+                .unwrap()
+                .source,
+            Source::Nuvio,
+        );
         assert_eq!(
             preferred_playback(playing, None).unwrap().source,
             Source::Jellyfin

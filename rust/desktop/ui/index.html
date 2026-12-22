@@ -132,6 +132,55 @@
             </form>
             <p id="trakt-error" class="error" role="alert" hidden></p>
           </article>
+          <article class="provider-card" aria-label="Nuvio">
+            <div class="service" id="nuvio-row">
+              <img src="assets/nuvio.png" alt=""><div><strong>Nuvio</strong><small id="nuvio-state" class="provider-status">Not connected</small></div>
+              <button id="nuvio-connect" class="connection" aria-describedby="nuvio-state" aria-controls="nuvio-form nuvio-pairing" aria-expanded="false">Connect</button>
+            </div>
+            <form id="nuvio-form" hidden>
+              <small id="nuvio-discovery">Looking for playback devices on your local network…</small>
+              <label id="nuvio-interface-choice" hidden>Network <select id="nuvio-interface"></select></label>
+              <label id="nuvio-device-choice" hidden>Playback device <select id="nuvio-device"></select></label>
+              <details id="nuvio-manual">
+                <summary>Advanced network setup</summary>
+                <label>This computer <input name="local" placeholder="Private IPv4 or .local hostname" autocomplete="off"></label>
+                <label>Playback device <input name="tv" placeholder="Private IPv4 or .local hostname" autocomplete="off"></label>
+              </details>
+              <small>Connect to create a private link for the selected playback device.</small>
+              <button id="nuvio-start" type="submit" disabled>Connect</button>
+            </form>
+            <div id="nuvio-pairing" class="stack" hidden>
+              <label>Private add-on link <input id="nuvio-link" readonly></label>
+              <div class="action-row">
+                <button id="nuvio-copy" type="button">Copy Link</button>
+              </div>
+              <small id="nuvio-copy-result" role="status" class="inline-feedback"></small>
+              <small>Install the link as an add-on in Nuvio, then start playback.</small>
+              <small id="nuvio-receiver-issue" class="error" hidden></small>
+              <button id="nuvio-stop">Disconnect</button>
+            </div>
+            <p id="nuvio-error" class="error" role="alert" hidden></p>
+          </article>
+          <article class="provider-card" id="stremio-card" aria-label="Stremio">
+            <div class="service">
+              <img src="assets/stremio.png" alt=""><div><strong>Stremio</strong><small id="stremio-state" class="provider-status">Not connected</small></div>
+              <button id="stremio-connect" class="connection" aria-describedby="stremio-state" aria-controls="stremio-setup" aria-expanded="false">Connect</button>
+            </div>
+            <div id="stremio-setup" class="stack" hidden>
+              <form id="stremio-form">
+                <small>Connect to create a private add-on link for Stremio on this computer.</small>
+                <button type="submit">Connect</button>
+              </form>
+              <div id="stremio-pairing" class="stack" hidden>
+                <label>Private add-on link <input id="stremio-link" readonly></label>
+                <button id="stremio-copy" type="button">Copy Link</button>
+                <small>Install the link as a Stremio add-on, then start playback.</small>
+                <small id="stremio-copy-result" role="status" class="inline-feedback"></small>
+                <button id="stremio-stop" type="button">Disconnect</button>
+              </div>
+              <small id="stremio-issue" class="error" role="alert" hidden></small>
+            </div>
+          </article>
           <article class="provider-card" aria-label="Jellyfin">
             <div class="service" data-service="Jellyfin">
               <img src="assets/jellyfin.svg" alt=""><div><strong>Jellyfin</strong><small class="provider-status">Signed out</small></div>
@@ -203,7 +252,7 @@
             <p id="kodi-error" class="error" role="alert" hidden></p>
           </article>
           <label id="source-picker">Presence Source
-            <select id="select-source"><option value="">Automatic</option><option>Plex</option><option>Emby</option><option>Kodi</option><option>Jellyfin</option><option>Trakt</option></select>
+            <select id="select-source"><option value="">Automatic</option><option>Trakt</option><option>Nuvio</option><option>Stremio</option><option>Jellyfin</option><option>Plex</option><option>Emby</option><option>Kodi</option></select>
           </label>
           <div id="discord-connection-card" class="connection-card" data-status="Checking">
             <strong>Discord</strong>
