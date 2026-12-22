@@ -1,6 +1,12 @@
-use super::{Endpoint, Pairing, PairingStatus, Receiver, receiver_status, start_listener};
+use super::{
+    Endpoint, Pairing, PairingStatus, Receiver, ReceiverState, receiver_status, start_listener,
+};
 use reelsignal_core::{Source, engine::Handle};
-use std::{net::Ipv4Addr, path::PathBuf};
+use std::{
+    net::Ipv4Addr,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 use tauri::{AppHandle, Manager, State};
 use tauri_plugin_opener::OpenerExt;
 use tokio::net::TcpListener;
@@ -67,44 +73,76 @@ pub async fn start_stremio(
 }
 
 pub async fn restore(app: AppHandle) {
-    let stremio = app.state::<Stremio>();
-    let engine = app.state::<Handle>();
-    let mut state = stremio.inner().0.0.lock().await;
-    if state.session.is_some() {
-        return;
-    }
     let Ok(path) = pairing_path(&app) else {
         return;
     };
-    let pairing = match Pairing::load_loopback(&path) {
+    let stremio = app.state::<Stremio>();
+    let engine = app.state::<Handle>();
+    loop {
+        let healthy = {
+            let mut state = stremio.inner().0.0.lock().await;
+            reconcile_saved(&mut state, &path, &engine).await
+        };
+        tokio::time::sleep(Duration::from_secs(if healthy { 30 } else { 5 })).await;
+    }
+}
+
+async fn bind_saved(pairing: &Pairing) -> std::io::Result<TcpListener> {
+    // Keep the installed manifest and callback URL stable during a conflict.
+    TcpListener::bind((Ipv4Addr::LOCALHOST, pairing.port)).await
+}
+
+async fn reconcile_saved(state: &mut ReceiverState, path: &Path, engine: &Handle) -> bool {
+    // Connect/Disconnect share this lock; a retry cannot revive a revoked token.
+    let saved = Pairing::load_loopback(path);
+    if let Ok(Some(pairing)) = &saved
+        && state
+            .session
+            .as_ref()
+            .is_some_and(|session| !session.task.is_finished() && session.link == pairing.link())
+    {
+        return true;
+    }
+    if let Some(session) = state.session.take() {
+        session.task.abort();
+        let _ = session.task.await;
+        let _ = engine.tracking_receiver(Source::Stremio, false).await;
+    }
+    let pairing = match saved {
         Ok(Some(pairing)) => pairing,
-        Ok(None) => return,
+        Ok(None) => {
+            state.issue = None;
+            state.saved_link = None;
+            return true;
+        }
         Err(_) => {
             state.issue = Some("Could not read the saved Stremio pairing.");
-            return;
+            return false;
         }
     };
     state.saved_link = Some(pairing.link());
-    let Ok(listener) = TcpListener::bind((Ipv4Addr::LOCALHOST, pairing.port)).await else {
-        state.issue = Some("The saved Stremio port is in use. Reopen ReelSignal to retry.");
-        return;
+    let Ok(listener) = bind_saved(&pairing).await else {
+        state.issue = Some("Saved Stremio port is in use. Retrying the same private link.");
+        return false;
     };
     if engine
         .tracking_receiver(Source::Stremio, true)
         .await
         .is_err()
     {
-        state.issue = Some("Could not start the saved Stremio receiver.");
-        return;
+        state.issue = Some("Could not start the saved Stremio receiver. Retrying.");
+        return false;
     }
     let port = pairing.port;
+    state.issue = None;
     state.session = Some(start_listener(
         listener,
         pairing,
-        engine.inner().clone(),
+        engine.clone(),
         Endpoint::Stremio(port),
         true,
     ));
+    true
 }
 
 fn install_url(pairing: &Pairing) -> Option<String> {
@@ -164,6 +202,30 @@ fn install_url_only_opens_the_saved_loopback_manifest() {
         53123,
     );
     assert!(install_url(&remote).is_none());
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn saved_stremio_port_recovers_without_changing_the_manifest() {
+    let scratch = tempfile::tempdir().unwrap();
+    let path = scratch.path().join("stremio-pairing.json");
+    let occupied = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+    let port = occupied.local_addr().unwrap().port();
+    let pairing = Pairing::new(Ipv4Addr::LOCALHOST, Ipv4Addr::LOCALHOST, port);
+    pairing.save(&path).unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let saved = Pairing::load_loopback(&path).unwrap().unwrap();
+    assert!(bind_saved(&saved).await.is_err());
+    drop(occupied);
+    let listener = bind_saved(&saved).await.unwrap();
+    assert_eq!(
+        listener.local_addr().unwrap(),
+        (Ipv4Addr::LOCALHOST, port).into()
+    );
+    assert_eq!(std::fs::read(&path).unwrap(), before);
+    assert_eq!(saved.link(), pairing.link());
+    Pairing::forget(&path).unwrap();
+    assert!(Pairing::load_loopback(&path).unwrap().is_none());
 }
 
 #[tauri::command]

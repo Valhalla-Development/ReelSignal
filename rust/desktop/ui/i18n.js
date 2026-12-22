@@ -160,6 +160,8 @@ const ReelI18n = (() => {
     "Waiting for approval or playback": ["Esperando aprobación o reproducción", "En attente d’approbation ou de lecture"],
     "Waiting for playback": ["Esperando reproducción", "En attente de lecture"],
     "Waiting for Nuvio playback": ["Esperando reproducción de Nuvio", "En attente de lecture Nuvio"],
+    "Saved Stremio port is in use. Retrying the same private link.": ["Puerto de Stremio en uso. Reintentando el mismo enlace.", "Port Stremio occupé. Nouvelle tentative avec le même lien."],
+    "Could not start the saved Stremio receiver. Retrying.": ["No se pudo iniciar el receptor de Stremio. Reintentando.", "Impossible de démarrer le récepteur Stremio. Nouvelle tentative."],
     "Receiver unavailable": ["Receptor no disponible", "Récepteur indisponible"],
     "Nuvio receiver unavailable": ["Receptor de Nuvio no disponible", "Récepteur Nuvio indisponible"],
     "Saved network is unavailable. Retrying the same private link.": ["Red guardada no disponible. Reintentando el mismo enlace.", "Réseau enregistré indisponible. Nouvelle tentative avec le même lien."],
