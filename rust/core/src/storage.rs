@@ -8,7 +8,10 @@ use std::{
 };
 use thiserror::Error;
 
+#[cfg(not(target_os = "macos"))]
 const SERVICE: &str = "org.valhalladev.ReelSignal.Rust";
+#[cfg(target_os = "macos")]
+mod local_secrets;
 pub const PLEX: &str = "Plex server";
 pub const JELLYFIN: &str = "Jellyfin server";
 pub const EMBY: &str = "Emby server";
@@ -20,8 +23,15 @@ const MAX_BYTES: u64 = 512 * 1024;
 pub enum Error {
     #[error("Could not access ReelSignal’s settings.")]
     Settings,
-    #[error(
-        "Could not access the system credential store. On Linux, unlock your desktop keyring and try again."
+    #[cfg_attr(
+        target_os = "macos",
+        error("Could not access ReelSignal’s protected local credentials.")
+    )]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        error(
+            "Could not access the system credential store. On Linux, unlock your desktop keyring and try again."
+        )
     )]
     Vault,
     #[error("The saved connection format is invalid.")]
@@ -157,6 +167,22 @@ impl Store {
         Ok(())
     }
 
+    #[cfg(target_os = "macos")]
+    pub fn secret<T: DeserializeOwned>(&self, account: &str) -> Result<Option<T>, Error> {
+        local_secrets::load(&self.path, account)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn save_secret<T: Serialize>(&self, account: &str, value: &T) -> Result<(), Error> {
+        local_secrets::save(&self.path, account, value)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn delete_secret(&self, account: &str) -> Result<(), Error> {
+        local_secrets::delete(&self.path, account)
+    }
+
+    #[cfg(not(target_os = "macos"))]
     pub fn secret<T: DeserializeOwned>(&self, account: &str) -> Result<Option<T>, Error> {
         let entry = keyring::Entry::new(SERVICE, account).map_err(|_| Error::Vault)?;
         match entry.get_secret() {
@@ -168,12 +194,14 @@ impl Store {
         }
     }
 
+    #[cfg(not(target_os = "macos"))]
     pub fn save_secret<T: Serialize>(&self, account: &str, value: &T) -> Result<(), Error> {
         let entry = keyring::Entry::new(SERVICE, account).map_err(|_| Error::Vault)?;
         let data = serde_json::to_vec(value).map_err(|_| Error::SecretFormat)?;
         entry.set_secret(&data).map_err(|_| Error::Vault)
     }
 
+    #[cfg(not(target_os = "macos"))]
     pub fn delete_secret(&self, account: &str) -> Result<(), Error> {
         let entry = keyring::Entry::new(SERVICE, account).map_err(|_| Error::Vault)?;
         match entry.delete_credential() {
