@@ -98,6 +98,33 @@ function statusSuffix(state) {
   return state ? " · " + state : "";
 }
 
+function discordDetail(state, now = Date.now()) {
+  if (state.discord !== "Unavailable") return state.discord;
+  if (state.discord_retry_at == null) {
+    return state.discord_issue || "Open Discord desktop to connect.";
+  }
+  const seconds = Math.ceil((state.discord_retry_at - now) / 1000);
+  return seconds > 0 ? "Retry in " + seconds + "s" : "Retrying…";
+}
+
+function renderDiscord() {
+  if (!snapshot) return;
+  const badge = $("discord-status");
+  const detail = discordDetail(snapshot);
+  const title = snapshot.settings.sharing ? "Discord" : "Discord paused";
+  const warning = snapshot.discord === "Unavailable";
+  badge.dataset.status = snapshot.discord;
+  const short = snapshot.discord_retry_at == null ? "Unavailable" : detail;
+  const labelText = warning ? title + " · " + short : title;
+  const badgeLabel = badge.querySelector("span");
+  if (badgeLabel.textContent !== labelText) badgeLabel.textContent = labelText;
+  const description = [title, snapshot.discord_issue, detail].filter(Boolean);
+  const label = [...new Set(description)].join(" · ");
+  if (badge.title !== label) badge.title = label;
+  if (badge.getAttribute("aria-label") !== label) badge.setAttribute("aria-label", label);
+  text("discord-connection-state", warning ? label : "Discord · " + detail);
+}
+
 function playback() {
   const { playback: item, metadata, message, services, settings, demo } = snapshot;
   $("playing").hidden = !item;
@@ -119,7 +146,7 @@ function playback() {
   } else {
     status($("source-status"), source ? services[source].status : "SignedOut", source || "Playback");
   }
-  status($("discord-status"), snapshot.discord, settings.sharing ? "Discord" : "Discord paused");
+  renderDiscord();
 
   if (item) {
     const { content } = item;
@@ -386,3 +413,4 @@ void invoke("panel_ready");
 void refresh();
 setInterval(refresh, 850);
 setInterval(clock, 1000);
+setInterval(renderDiscord, 1000);

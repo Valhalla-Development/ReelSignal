@@ -8,7 +8,10 @@ use crate::{
 };
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use std::{collections::HashMap, time::Duration};
+use std::{
+    collections::HashMap,
+    time::{Duration, SystemTime},
+};
 use tokio::{
     sync::{mpsc, oneshot, watch},
     time::{Instant, sleep_until},
@@ -16,6 +19,7 @@ use tokio::{
 use url::Url;
 
 const WAIT: Duration = Duration::from_secs(3600);
+const DISCORD_INTERVAL: Duration = Duration::from_secs(10);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub enum Status {
@@ -37,6 +41,8 @@ pub struct Service {
 pub struct Snapshot {
     pub services: HashMap<Source, Service>,
     pub discord: Status,
+    pub discord_issue: Option<String>,
+    pub discord_retry_at: Option<u64>,
     pub playback: Option<Playback>,
     pub metadata: Metadata,
     pub message: String,
@@ -58,6 +64,8 @@ impl Default for Snapshot {
                 .map(|source| (source, Service::default()))
                 .collect(),
             discord: Status::Checking,
+            discord_issue: None,
+            discord_retry_at: None,
             playback: None,
             metadata: Metadata::default(),
             message: "No playback service connected".into(),
@@ -181,7 +189,8 @@ pub struct Engine {
     last_rating_log: Option<String>,
     next_local: Instant,
     next_trakt: Instant,
-    next_discord: Instant,
+    next_discord: Option<Instant>,
+    discord_id: String,
 }
 
 impl Engine {
@@ -215,7 +224,8 @@ impl Engine {
                 last_rating_log: None,
                 next_local: time,
                 next_trakt: time,
-                next_discord: time,
+                next_discord: Some(time),
+                discord_id: String::new(),
             },
             Handle { tx, snapshot },
         )
@@ -242,7 +252,7 @@ impl Engine {
                 [
                     self.next_local,
                     self.next_trakt,
-                    self.next_discord,
+                    self.next_discord.unwrap_or_else(|| Instant::now() + WAIT),
                     next_quick,
                 ]
                 .into_iter()
@@ -486,7 +496,10 @@ impl Engine {
         self.discord = Discord::default();
         self.next_local = Instant::now();
         self.next_trakt = Instant::now();
-        self.next_discord = Instant::now();
+        self.next_discord = Some(Instant::now());
+        self.discord_id.clear();
+        self.state.discord_issue = None;
+        self.state.discord_retry_at = None;
         self.state.playback = None;
         self.state.metadata = Metadata::default();
     }
@@ -752,14 +765,18 @@ impl Engine {
                 }
             });
         }
-        if self.next_discord <= instant {
-            self.next_discord = Instant::now() + Duration::from_secs(10);
-            // Publishing verifies the same socket when playback is being shared.
-            if self.state.playback.is_none() || !self.state.settings.sharing {
-                let result = self.discord.verify(&self.state.settings.movie_id).await;
-                self.discord_status(result);
+        // Publishing verifies the same socket when playback is being shared.
+        if self.state.playback.is_none() || !self.state.settings.sharing {
+            let id = self.state.settings.movie_id.clone();
+            if self.discord_due(&id, Instant::now()) {
+                let result = self.discord.verify(&id).await;
+                self.discord_status(&id, result);
             }
         }
+    }
+
+    fn discord_due(&self, id: &str, now: Instant) -> bool {
+        self.discord_id != id || self.next_discord.is_some_and(|deadline| deadline <= now)
     }
 
     async fn publish(&mut self, item: Playback) {
@@ -807,34 +824,47 @@ impl Engine {
         self.state.metadata.clone_from(&details.metadata);
         if self.state.settings.sharing {
             let id = match item.content {
-                Content::Movie => &self.state.settings.movie_id,
-                Content::Episode { .. } => &self.state.settings.series_id,
+                Content::Movie => self.state.settings.movie_id.clone(),
+                Content::Episode { .. } => self.state.settings.series_id.clone(),
             };
-            let result = self
-                .discord
-                .publish(id, item.activity(&details.metadata))
-                .await;
-            self.discord_status(result);
+            if self.state.discord == Status::Connected || self.discord_due(&id, Instant::now()) {
+                let result = self
+                    .discord
+                    .publish(&id, item.activity(&details.metadata))
+                    .await;
+                self.discord_status(&id, result);
+            }
         }
         self.state.playback = Some(item);
     }
 
-    fn discord_status(&mut self, result: Result<(), discord::Error>) {
-        let status = if result.is_ok() {
-            Status::Connected
-        } else {
-            Status::Unavailable
+    fn discord_status(&mut self, id: &str, result: Result<(), discord::Error>) {
+        let (status, issue, retry) = match result {
+            Ok(()) => (Status::Connected, None, true),
+            Err(error) => {
+                let retry = !matches!(error, discord::Error::Application);
+                (Status::Unavailable, Some(error.to_string()), retry)
+            }
         };
-        if self.state.discord != status {
-            self.record(
-                "Discord",
-                &result
-                    .err()
-                    .map(|error| error.to_string())
-                    .unwrap_or_else(|| "Connected".into()),
-            );
-            self.state.discord = status;
+        self.discord_id.clear();
+        self.discord_id.push_str(id);
+        self.next_discord = retry.then(|| Instant::now() + DISCORD_INTERVAL);
+        self.state.discord_retry_at = if status == Status::Unavailable {
+            self.next_discord.map(|deadline| {
+                let now = SystemTime::now()
+                    .duration_since(SystemTime::UNIX_EPOCH)
+                    .unwrap_or_default();
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                (now + remaining).as_millis() as u64
+            })
+        } else {
+            None
+        };
+        if self.state.discord != status || self.state.discord_issue != issue {
+            self.record("Discord", issue.as_deref().unwrap_or("Connected"));
         }
+        self.state.discord = status;
+        self.state.discord_issue = issue;
     }
 
     fn store_report(&mut self, source: Source, result: Result<Option<Playback>, Failure>) {
@@ -908,4 +938,29 @@ fn demo_snapshot() -> Snapshot {
         item_id: None,
     });
     state
+}
+
+#[cfg(test)]
+mod discord_retry_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn schedules_transient_failures_and_stops_countdown_on_recovery() {
+        let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+        engine.discord_status(discord::MOVIE_ID, Err(discord::Error::Unavailable));
+        let retry = engine.next_discord.unwrap();
+        assert!(engine.state.discord_retry_at.is_some());
+        assert!(!engine.discord_due(discord::MOVIE_ID, retry - Duration::from_millis(1)));
+        assert!(engine.discord_due(discord::MOVIE_ID, retry));
+
+        engine.discord_status(discord::MOVIE_ID, Ok(()));
+        assert_eq!(engine.state.discord, Status::Connected);
+        assert!(engine.state.discord_issue.is_none());
+        assert!(engine.state.discord_retry_at.is_none());
+
+        engine.discord_status("invalid", Err(discord::Error::Application));
+        assert!(!engine.discord_due("invalid", retry + WAIT));
+        assert!(engine.discord_due(discord::SERIES_ID, retry));
+        assert!(engine.state.discord_retry_at.is_none());
+    }
 }

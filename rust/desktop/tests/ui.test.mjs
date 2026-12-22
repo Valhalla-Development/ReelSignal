@@ -147,3 +147,16 @@ test("a new native presentation resets navigation before reporting the Home size
   assert.equal(messages.at(-1)[1].request, 2);
   assert.equal(messages.at(-1)[1].height, 244);
 });
+
+test("Discord countdown follows the real deadline and clears on recovery", () => {
+  const detail = script.match(/function discordDetail\([\s\S]*?\n}/)[0];
+  const context = createContext({
+    state: { discord: "Unavailable", discord_issue: "Open Discord.", discord_retry_at: 11000 },
+  });
+  runInContext(detail, context);
+  assert.equal(runInContext("discordDetail(state, 1000)", context), "Retry in 10s");
+  assert.equal(runInContext("discordDetail(state, 10001)", context), "Retry in 1s");
+  assert.equal(runInContext("discordDetail(state, 11000)", context), "Retrying…");
+  assert.equal(runInContext("state.discord_retry_at = null; discordDetail(state, 11000)", context), "Open Discord.");
+  assert.equal(runInContext("state.discord = 'Connected'; discordDetail(state, 11000)", context), "Connected");
+});
