@@ -49,6 +49,13 @@ pub struct Discord {
 
 impl Discord {
     pub async fn verify(&mut self, id: &str) -> Result<(), Error> {
+        if !valid_id(id) {
+            return Err(Error::Application);
+        }
+        if self.id != id {
+            let _ = self.clear().await;
+            self.connection = None;
+        }
         if let Some(connection) = &mut self.connection {
             let result = limit(connection.ping()).await;
             if result.is_err() {
@@ -78,6 +85,12 @@ impl Discord {
             self.connection = None;
         }
         result
+    }
+
+    pub fn application_name(&self, id: &str) -> Option<&str> {
+        (self.id == id)
+            .then(|| self.connection.as_ref()?.reported_name.as_deref())
+            .flatten()
     }
 
     pub async fn clear(&mut self) -> Result<(), Error> {
@@ -177,6 +190,8 @@ async fn open() -> Result<Ipc, Error> {
 struct Session<T> {
     stream: T,
     published: Option<Value>,
+    application_id: String,
+    reported_name: Option<String>,
 }
 
 impl<T: AsyncRead + AsyncWrite + Unpin> Session<T> {
@@ -184,6 +199,8 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Session<T> {
         let mut session = Self {
             stream,
             published: None,
+            application_id: id.to_owned(),
+            reported_name: None,
         };
         let handshake = json!({"v": 1, "client_id": id});
         write_frame(&mut session.stream, 0, &encode(&handshake)?).await?;
@@ -226,6 +243,26 @@ impl<T: AsyncRead + AsyncWrite + Unpin> Session<T> {
         let reply = self.reply(Some(&nonce)).await?;
         if reply["evt"] == "ERROR" || reply["cmd"] != "SET_ACTIVITY" {
             return Err(Error::Rejected);
+        }
+        if activity.is_some() {
+            // Prefer the application's name returned by the acknowledged RPC
+            // activity, when supplied. Never infer a custom app name from its ID.
+            let data = &reply["data"];
+            let matches_app = data.get("application_id").is_none_or(|value| {
+                value.as_str().is_some_and(|id| id == self.application_id)
+                    || value
+                        .as_u64()
+                        .is_some_and(|id| id.to_string() == self.application_id)
+            });
+            if matches_app
+                && let Some(name) = data["name"].as_str().filter(|name| {
+                    !name.trim().is_empty()
+                        && name.len() <= 128
+                        && !name.chars().any(char::is_control)
+                })
+            {
+                self.reported_name = Some(name.to_owned());
+            }
         }
         self.published = activity;
         Ok(())
@@ -366,6 +403,7 @@ mod tests {
             client.ping().await.unwrap();
             let activity = json!({"details": "Fixture"});
             client.set(Some(activity.clone())).await.unwrap();
+            assert_eq!(client.reported_name.as_deref(), Some("Fixture App"));
             client.set(Some(activity)).await.unwrap();
             client.set(None).await.unwrap();
         };
@@ -389,7 +427,9 @@ mod tests {
                 let body: Value = serde_json::from_slice(&body).unwrap();
                 assert_eq!(body["cmd"], "SET_ACTIVITY");
                 assert_eq!(body["args"]["activity"], expected);
-                let ack = encode(&json!({"cmd":"SET_ACTIVITY","nonce": body["nonce"]})).unwrap();
+                let ack = encode(&json!({"cmd":"SET_ACTIVITY","nonce": body["nonce"],
+                    "data":{"name":"Fixture App","application_id":MOVIE_ID}}))
+                .unwrap();
                 write_frame(&mut server, 1, &ack).await.unwrap();
             }
         };

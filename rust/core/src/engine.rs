@@ -1617,18 +1617,22 @@ impl Engine {
                 &id,
                 self.state.settings.presence_visibility,
             );
-            self.state.discord_preview = Some(DiscordPreview {
-                application: match id.as_str() {
-                    discord::MOVIE_ID => "a Movie".into(),
-                    discord::SERIES_ID => "a Series".into(),
-                    _ => format!("Discord application {id}"),
-                },
-                activity: activity.clone(),
-            });
             if self.state.discord == Status::Connected || self.discord_due(&id, Instant::now()) {
-                let result = self.discord.publish(&id, activity).await;
+                let result = self.discord.publish(&id, activity.clone()).await;
                 self.discord_status(&id, result);
             }
+            self.state.discord_preview = Some(DiscordPreview {
+                application: self
+                    .discord
+                    .application_name(&id)
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| match id.as_str() {
+                        discord::MOVIE_ID => "a Movie".into(),
+                        discord::SERIES_ID => "a Series".into(),
+                        _ => "custom application".into(),
+                    }),
+                activity,
+            });
         }
         self.state.playback = Some(item);
     }
