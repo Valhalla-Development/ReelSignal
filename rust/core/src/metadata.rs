@@ -375,6 +375,7 @@ mod tests {
             link: Url::parse("https://example.test/title").unwrap(),
             start: 0,
             end: 200,
+            paused_at: None,
             item_id: None,
         };
         let metadata = lookup.get(&item).await.metadata;
@@ -436,6 +437,7 @@ mod tests {
                     link: Url::parse("https://example.com").unwrap(),
                     start: 0,
                     end: 60,
+                    paused_at: None,
                     item_id: None,
                 })
                 .await;

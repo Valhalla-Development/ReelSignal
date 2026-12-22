@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::time::{SystemTime, UNIX_EPOCH};
+use unicode_segmentation::UnicodeSegmentation;
 use url::Url;
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
@@ -44,6 +45,7 @@ pub struct Playback {
     pub link: Url,
     pub start: i64,
     pub end: i64,
+    pub paused_at: Option<i64>,
     pub item_id: Option<String>,
 }
 
@@ -100,13 +102,18 @@ impl Playback {
         let mut activity = json!({
             "type": 3,
             "status_display_type": 2,
-            "details": details,
-            "timestamps": {"start": self.start, "end": self.end},
+            "details": presence_text(&details),
             "assets": {},
 
         });
-        if let Some(still) = metadata.still.as_deref() {
-            activity["assets"]["small_image"] = json!(still);
+        if self.paused_at.is_some() {
+            activity["assets"]["small_image"] = json!("pause");
+            activity["assets"]["small_text"] = json!("Paused");
+        } else {
+            activity["timestamps"] = json!({"start": self.start, "end": self.end});
+            if let Some(still) = metadata.still.as_deref() {
+                activity["assets"]["small_image"] = json!(still);
+            }
         }
         let public_link = match self.source {
             Source::Plex | Source::Jellyfin => self.imdb.as_deref().and_then(|id| {
@@ -136,8 +143,22 @@ impl Playback {
         {
             activity["assets"]["large_image"] = json!(image);
         }
+        let state = match self.paused_at {
+            Some(position) => {
+                let time = |value: i64| format!("{}:{:02}", value / 60, value % 60);
+                let progress = format!(
+                    "Paused · {} / {}",
+                    time(position),
+                    time(self.end - self.start)
+                );
+                Some(
+                    state.map_or_else(|| progress.clone(), |state| format!("{progress} · {state}")),
+                )
+            }
+            None => state,
+        };
         if let Some(state) = state {
-            activity["state"] = json!(state);
+            activity["state"] = json!(presence_text(&state));
         }
         activity
     }
@@ -177,6 +198,21 @@ pub fn now() -> i64 {
         .as_secs() as i64
 }
 
+fn presence_text(value: &str) -> &str {
+    // Leave the full title available locally. Do not cut a UTF-8 character or
+    // an extended grapheme cluster to fit Discord’s 128-byte text fields.
+    const MAX_BYTES: usize = 128;
+    if value.len() <= MAX_BYTES {
+        return value;
+    }
+    let end = value
+        .grapheme_indices(true)
+        .take_while(|(start, grapheme)| start + grapheme.len() <= MAX_BYTES)
+        .last()
+        .map_or(0, |(start, grapheme)| start + grapheme.len());
+    &value[..end]
+}
+
 fn nonempty(value: Option<&str>) -> Option<&str> {
     value.filter(|text| !text.trim().is_empty())
 }
@@ -184,6 +220,46 @@ fn nonempty(value: Option<&str>) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn paused_activity_uses_static_progress_and_restores_episode_art_on_resume() {
+        let mut item = movie(Source::Plex);
+        item.content = Content::Episode {
+            season: 1,
+            number: 2,
+            title: Some("Episode".into()),
+        };
+        item.start = 1_000;
+        item.end = 2_000;
+        let metadata = Metadata {
+            still: Some("https://example.test/still.jpg".into()),
+            ..Metadata::default()
+        };
+        item.paused_at = Some(90);
+        for id in [crate::discord::MOVIE_ID, crate::discord::SERIES_ID] {
+            let activity = item.activity(&metadata, id);
+            assert!(activity.get("timestamps").is_none());
+            assert_eq!(activity["assets"]["small_image"], "pause");
+            assert_eq!(activity["assets"]["small_text"], "Paused");
+            assert_eq!(activity["state"], "Paused · 1:30 / 16:40 · S1 E2 · Episode");
+        }
+        item.paused_at = None;
+        let resumed = item.activity(&metadata, crate::discord::SERIES_ID);
+        assert_eq!(resumed["timestamps"]["end"], 2_000);
+        assert_eq!(
+            resumed["assets"]["small_image"],
+            "https://example.test/still.jpg"
+        );
+        assert!(resumed["assets"].get("small_text").is_none());
+    }
+
+    #[test]
+    fn truncates_presence_text_at_grapheme_boundaries() {
+        let grapheme = "👩‍👩‍👧‍👦";
+        let title = format!("{}{}", "a".repeat(120), grapheme);
+        assert_eq!(presence_text(&title), "a".repeat(120));
+        assert!(presence_text(&grapheme.repeat(20)).len() <= 128);
+    }
 
     fn movie(source: Source) -> Playback {
         Playback {
@@ -196,6 +272,7 @@ mod tests {
             link: Url::parse("https://example.com/movie").unwrap(),
             start: 500,
             end: 700,
+            paused_at: None,
             item_id: Some("1".into()),
         }
     }

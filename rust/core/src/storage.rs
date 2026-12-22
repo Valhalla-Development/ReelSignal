@@ -31,6 +31,7 @@ pub enum Error {
 pub struct Settings {
     pub source: Option<Source>,
     pub sharing: bool,
+    pub show_paused: bool,
     pub movie_id: String,
     pub series_id: String,
     pub trakt_client: String,
@@ -41,6 +42,7 @@ impl Default for Settings {
         Self {
             source: None,
             sharing: true,
+            show_paused: false,
             movie_id: discord::MOVIE_ID.into(),
             series_id: discord::SERIES_ID.into(),
             trakt_client: String::new(),

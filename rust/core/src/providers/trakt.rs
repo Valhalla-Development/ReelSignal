@@ -305,6 +305,7 @@ fn playback(item: Watching, current: i64) -> Result<Option<Playback>, Failure> {
         link,
         start,
         end,
+        paused_at: None,
         item_id: None,
     }))
 }

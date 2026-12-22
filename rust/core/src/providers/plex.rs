@@ -105,9 +105,12 @@ impl Plex {
     }
 
     async fn item(&mut self, item: Item) -> Option<Playback> {
-        if item.player?.state != "playing"
-            || item.user?.title?.to_lowercase() != self.credential.username.to_lowercase()
-        {
+        let paused = match item.player?.state.as_str() {
+            "playing" => false,
+            "paused" => true,
+            _ => return None,
+        };
+        if item.user?.title?.to_lowercase() != self.credential.username.to_lowercase() {
             return None;
         }
         let (duration, offset) = (item.duration?, item.view_offset?);
@@ -156,6 +159,7 @@ impl Plex {
             link: append(&self.credential.server, &["web", "index.html"]),
             start: sampled - offset / 1000,
             end: sampled + (duration - offset - 1) / 1000 + 1,
+            paused_at: paused.then_some(offset / 1000),
             item_id: item.rating_key,
         })
     }

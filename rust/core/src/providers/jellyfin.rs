@@ -206,7 +206,8 @@ impl Jellyfin {
     async fn item(&mut self, session: Session) -> Option<Playback> {
         let (item, player) = (session.now_playing_item?, session.play_state?);
         let (duration, offset) = (item.run_time_ticks?, player.position_ticks?);
-        if player.is_paused != Some(false) || offset < 0 || offset >= duration {
+        let paused = player.is_paused?;
+        if offset < 0 || offset >= duration {
             return None;
         }
         let item_name = item.name?;
@@ -250,6 +251,7 @@ impl Jellyfin {
             link,
             start: sampled - offset / 10_000_000,
             end: sampled + (duration - offset - 1) / 10_000_000 + 1,
+            paused_at: paused.then_some(offset / 10_000_000),
             item_id: item.id,
         })
     }

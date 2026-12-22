@@ -112,6 +112,9 @@ pub enum Action {
     Share {
         enabled: bool,
     },
+    ShowPaused {
+        enabled: bool,
+    },
     DiscordIds {
         movie: String,
         series: String,
@@ -482,6 +485,10 @@ impl Engine {
                 self.preferences(|prefs| prefs.source = source)?;
                 self.restart().await;
             }
+            Action::ShowPaused { enabled } => {
+                self.preferences(|settings| settings.show_paused = enabled)?;
+                self.refresh_presence().await;
+            }
             Action::Share { enabled } => {
                 self.preferences(|prefs| prefs.sharing = enabled)?;
                 self.restart().await;
@@ -788,7 +795,7 @@ impl Engine {
             |source| {
                 self.reports
                     .get(&source)
-                    .filter(|item| item.end > current)
+                    .filter(|item| item.paused_at.is_some() || item.end > current)
                     .cloned()
             },
             selected,
@@ -832,7 +839,13 @@ impl Engine {
             });
         }
         // Publishing verifies the same socket when playback is being shared.
-        if !self.update_quiescent && (self.state.playback.is_none() || !self.state.settings.sharing)
+        if !self.update_quiescent
+            && (self
+                .state
+                .playback
+                .as_ref()
+                .is_none_or(|item| item.paused_at.is_some() && !self.state.settings.show_paused)
+                || !self.state.settings.sharing)
         {
             let id = self.state.settings.movie_id.clone();
             if self.discord_due(&id, Instant::now()) {
@@ -892,7 +905,7 @@ impl Engine {
     async fn publish(&mut self, item: Playback) {
         let key = item.metadata_key();
         self.queue_metadata(&item, &key);
-        if item.end <= now() {
+        if item.paused_at.is_none() && item.end <= now() {
             let _ = self.discord.clear().await;
             self.state.playback = None;
             self.state.metadata = Metadata::default();
@@ -912,7 +925,9 @@ impl Engine {
         let item = item.localized(&metadata);
         self.state.message.clone_from(&item.title);
         self.state.metadata = metadata;
-        if self.state.settings.sharing && !self.update_quiescent {
+        if item.paused_at.is_some() && !self.state.settings.show_paused {
+            let _ = self.discord.clear().await;
+        } else if self.state.settings.sharing && !self.update_quiescent {
             let id = match item.content {
                 Content::Movie => self.state.settings.movie_id.clone(),
                 Content::Episode { .. } => self.state.settings.series_id.clone(),
@@ -1005,6 +1020,7 @@ impl Engine {
 async fn stopping_playback_cancels_pending_metadata() {
     let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
     engine.state.settings.sharing = false;
+    engine.update_quiescent = true;
     engine
         .discord_id
         .clone_from(&engine.state.settings.movie_id);
@@ -1019,6 +1035,7 @@ async fn stopping_playback_cancels_pending_metadata() {
         link: Url::parse("https://example.test/watch").unwrap(),
         start: now(),
         end: now() + 600,
+        paused_at: None,
         item_id: None,
     };
     engine.store_report(source, Ok(Some(item.clone())));
@@ -1108,6 +1125,7 @@ fn demo_snapshot() -> Snapshot {
         link: Url::parse("https://trakt.tv/shows/supernatural/seasons/4/episodes/7").unwrap(),
         start: current - 300,
         end: current + 2277,
+        paused_at: None,
         item_id: None,
     });
     state

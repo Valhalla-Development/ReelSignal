@@ -206,12 +206,12 @@ function clock() {
   const current = snapshot?.playback;
   if (!current) return;
   const duration = Math.max(1, current.end - current.start);
-  const elapsed = Math.min(duration, Math.max(0, Date.now() / 1000 - current.start));
+  const elapsed = Math.min(duration, Math.max(0, current.paused_at ?? (Date.now() / 1000 - current.start)));
   const progress = $("played");
   progress.value = elapsed / duration;
   const position = timeLabel(elapsed);
   const length = timeLabel(duration);
-  text("elapsed", position + " elapsed");
+  text("elapsed", position + (current.paused_at == null ? " elapsed" : " · Paused"));
   text("duration", length + " total");
   progress.setAttribute("aria-valuetext", position + " of " + length);
 }
@@ -221,6 +221,7 @@ function preferences() {
   $("source-picker").hidden = false;
   $("select-source").value = settings.source || "";
   $("sharing").checked = settings.sharing;
+  $("show-paused").checked = settings.show_paused;
   refreshMetadataFields(keys);
   if (services.Trakt.connected) $("trakt-form").hidden = true;
   $("quick-instructions").hidden = !quick;
@@ -405,6 +406,7 @@ $("view-log").addEventListener("click", () => { navigate("log"); void loadLog();
 $("log-file").addEventListener("change", loadLog);
 $("reload-log").addEventListener("click", loadLog);
 $("select-source").addEventListener("change", () => void act(() => send("source", { source: $("select-source").value || null })));
+$("show-paused").addEventListener("change", () => void act(() => send("show_paused", { enabled: $("show-paused").checked })));
 $("sharing").addEventListener("change", () => void act(() => send("share", { enabled: $("sharing").checked })));
 $("login").addEventListener("change", async () => {
   const desired = $("login").checked;
