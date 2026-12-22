@@ -93,6 +93,34 @@ import WebKit
                 return cases.join('\\n');
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(home ?? "")
+                view.setFrameSize(NSSize(width: 360, height: 330))
+                let device = try await view.callAsyncJavaScript("""
+                navigate('settings','connections');
+                document.getElementById('trakt-form').hidden = false;
+                const fixture = {user_code:'ABCD1234', verification_url:'https://auth.trakt.tv/activate',qr_size:21, qr_modules:Array(441).fill(true)};
+                snapshot = {signing_in:true, trakt_device:fixture};
+                const canvas = document.getElementById('trakt-device-qr');
+                const prompt = document.getElementById('trakt-device-prompt');
+                const results = [];
+                for (const palette of ['light','dark']) {
+                  document.documentElement.dataset.palette = palette;
+                  renderTraktDevice();
+                  if (prompt.hidden || canvas.width !== 116 || canvas.height !== 116 || document.getElementById('trakt-device-code').textContent !== 'ABCD1234') throw new Error('QR prompt is not visible');
+                  const context = canvas.getContext('2d');
+                  if (context.getImageData(0,0,1,1).data[0] !== 255 || context.getImageData(16,16,1,1).data[0] !== 0) throw new Error('QR quiet zone or modules are wrong');
+                  const scroller = document.getElementById('settings');
+                  scroller.scrollTop = 0;
+                  document.getElementById('trakt-device-open').scrollIntoView({block:'end'});
+                  if (document.getElementById('trakt-device-open').getBoundingClientRect().bottom > scroller.getBoundingClientRect().bottom + 1 || document.querySelector('footer').getBoundingClientRect().bottom > innerHeight + 1) throw new Error('QR activation control or footer clipped');
+                  if (!document.getElementById('trakt-qr-sign-in').disabled || document.getElementById('trakt-browser-sign-in').disabled) throw new Error('Cannot switch authorization method');
+                  results.push(palette+' QR prompt and scroll OK');
+                }
+                snapshot = {signing_in:false, trakt_device:null};
+                renderTraktDevice();
+                if (!prompt.hidden || document.getElementById('trakt-qr-sign-in').disabled) throw new Error('QR prompt not cleared after cancel');
+                return results.join('\\n');
+                """, arguments: [:], in: nil, contentWorld: .page)
+                print(device ?? "")
                 exit(0)
             } catch { print(error); exit(1) }
         }

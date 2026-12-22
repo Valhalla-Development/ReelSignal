@@ -136,6 +136,10 @@ label input:not([type=checkbox]), label select { width: 56%; }
 .error { color: var(--red); font-size: 11px; margin: 0; line-height: 1.3; }
 .home-error { margin: 0 13px 8px; }
 #quick-code { font-size: 20px; letter-spacing: .12em; }
+.trakt-device-prompt { text-align: center; justify-items: center; background: var(--panel); }
+#trakt-device-qr { display: block; max-width: 100%; height: auto; image-rendering: pixelated; border-radius: 4px; }
+#trakt-device-code { font-size: 22px; letter-spacing: .12em; user-select: text; }
+#trakt-device-open { width: 100%; }
 #log-text { min-height: 150px; max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
 
 /* AppKit supplies the native arrow and status-item anchor. */

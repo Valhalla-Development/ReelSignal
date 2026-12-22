@@ -127,7 +127,15 @@
               <button class="connection">Connect</button>
             </div>
             <form id="trakt-form" hidden>
-              <button type="submit">Sign In to Trakt</button>
+              <button id="trakt-browser-sign-in" type="submit">Sign In to Trakt</button>
+              <button id="trakt-qr-sign-in" type="button">Sign In with QR Code</button>
+              <div id="trakt-device-prompt" class="connection-card trakt-device-prompt" hidden>
+                <small>Scan the QR code or open the activation page, then enter this code.</small>
+                <canvas id="trakt-device-qr" role="img" aria-label="Trakt activation QR code"></canvas>
+                <strong id="trakt-device-code" aria-live="polite"></strong>
+                <button id="trakt-device-open" type="button">Open Activation Page</button>
+                <small>Waiting for approval…</small>
+              </div>
               <details id="trakt-advanced" class="advanced">
                 <summary>Custom Trakt client</summary>
                 <label>Client ID <input id="trakt-client" placeholder="Use ReelSignal’s default" autocomplete="off"></label>

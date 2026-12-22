@@ -104,6 +104,77 @@ impl SignIn {
     }
 }
 
+/// Only the user-facing activation data crosses into the webview. The device
+/// code used to obtain OAuth tokens remains in the Rust task.
+#[derive(Clone, Debug, Serialize)]
+pub struct DevicePrompt {
+    pub user_code: String,
+    pub verification_url: String,
+    pub qr_size: usize,
+    pub qr_modules: Vec<bool>,
+}
+
+#[derive(Deserialize)]
+struct DeviceCodeResponse {
+    device_code: String,
+    user_code: String,
+    verification_url: String,
+    expires_in: u64,
+    interval: u64,
+}
+
+pub struct DeviceGrant {
+    device_code: String,
+    pub prompt: DevicePrompt,
+    deadline: Instant,
+    interval: Duration,
+}
+
+impl DeviceGrant {
+    fn from_response(response: DeviceCodeResponse) -> Result<Self, Failure> {
+        let url = Url::parse(&response.verification_url).map_err(|_| Failure::Response(NAME))?;
+        if url.scheme() != "https"
+            || !matches!(
+                url.host_str(),
+                Some("auth.trakt.tv" | "trakt.tv" | "app.trakt.tv")
+            )
+            || !matches!(url.path(), "/activate" | "/activate/")
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.port().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || response.device_code.is_empty()
+            || response.device_code.len() > 512
+            || !(4..=16).contains(&response.user_code.len())
+            || !response
+                .user_code
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+            || !(1..=1800).contains(&response.expires_in)
+            || !(1..=300).contains(&response.interval)
+        {
+            return Err(Failure::Response(NAME));
+        }
+        let qr = qrcode::QrCode::new(url.as_str()).map_err(|_| Failure::Response(NAME))?;
+        Ok(Self {
+            device_code: response.device_code,
+            prompt: DevicePrompt {
+                user_code: response.user_code,
+                verification_url: url.into(),
+                qr_size: qr.width(),
+                qr_modules: qr
+                    .to_colors()
+                    .into_iter()
+                    .map(|color| color == qrcode::Color::Dark)
+                    .collect(),
+            },
+            deadline: Instant::now() + Duration::from_secs(response.expires_in),
+            interval: Duration::from_secs(response.interval),
+        })
+    }
+}
+
 #[derive(Deserialize)]
 struct Watching {
     started_at: String,
@@ -151,6 +222,79 @@ impl Trakt {
             client_id,
             auth: Url::parse("https://auth.trakt.tv").unwrap(),
             api: Url::parse("https://api.trakt.tv").unwrap(),
+        }
+    }
+
+    pub async fn device_code(&self) -> Result<DeviceGrant, Failure> {
+        let response = self
+            .http
+            .post(append(&self.auth, &["oauth", "device", "code"]))
+            .json(&json!({"client_id": self.client_id}))
+            .send()
+            .await
+            .map_err(|_| Failure::Network(NAME))?;
+        if !response.status().is_success() {
+            return Err(status_error(&response, NAME));
+        }
+        DeviceGrant::from_response(decode(response, NAME).await?)
+    }
+
+    pub async fn poll_device(&self, mut grant: DeviceGrant) -> Result<Token, Failure> {
+        let expired = || Failure::Input("Trakt sign-in expired. Start again in Settings.");
+        loop {
+            let next = Instant::now()
+                .checked_add(grant.interval)
+                .unwrap_or(grant.deadline)
+                .min(grant.deadline);
+            tokio::time::sleep_until(tokio::time::Instant::from_std(next)).await;
+            let remaining = grant.deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(expired());
+            }
+            let response = self
+                .http
+                .post(append(&self.auth, &["oauth", "device", "token"]))
+                .timeout(remaining.min(Duration::from_secs(5)))
+                .json(&json!({"code": grant.device_code, "client_id": self.client_id}))
+                .send()
+                .await;
+            let Ok(response) = response else {
+                continue;
+            };
+            if Instant::now() >= grant.deadline {
+                return Err(expired());
+            }
+            match response.status().as_u16() {
+                200 => {
+                    let token: Token = decode(response, NAME).await?;
+                    if token.access_token.is_empty()
+                        || token.refresh_token.is_empty()
+                        || token.expires_in <= 0.0
+                    {
+                        return Err(Failure::Response(NAME));
+                    }
+                    return Ok(token);
+                }
+                400 => {} // Waiting for the user to approve the code.
+                404 | 409 | 410 => return Err(expired()),
+                418 => {
+                    return Err(Failure::Input(
+                        "Trakt sign-in was denied. Start again in Settings.",
+                    ));
+                }
+                429 => {
+                    let retry = match status_error(&response, NAME) {
+                        Failure::Http { retry_after, .. } => retry_after.unwrap_or_default(),
+                        _ => Duration::ZERO,
+                    };
+                    grant.interval = grant
+                        .interval
+                        .saturating_add(Duration::from_secs(5))
+                        .max(retry);
+                }
+                500..=599 => {}
+                _ => return Err(status_error(&response, NAME)),
+            }
         }
     }
 
@@ -339,6 +483,98 @@ mod tests {
         ] {
             assert!(flow.callback_code(&Url::parse(&invalid).unwrap()).is_err());
         }
+    }
+
+    #[test]
+    fn device_prompt_does_not_expose_polling_code_or_untrusted_urls() {
+        let response = |url: &str| DeviceCodeResponse {
+            device_code: "private-device-fixture".into(),
+            user_code: "ABCD1234".into(),
+            verification_url: url.into(),
+            expires_in: 600,
+            interval: 5,
+        };
+        let grant = DeviceGrant::from_response(response("https://auth.trakt.tv/activate")).unwrap();
+        let encoded = serde_json::to_string(&grant.prompt).unwrap();
+        assert!(encoded.contains("ABCD1234"));
+        assert!(!encoded.contains("private-device-fixture"));
+        assert_eq!(grant.prompt.qr_modules.len(), grant.prompt.qr_size.pow(2));
+        for invalid in [
+            "https://bad.example/activate",
+            "http://auth.trakt.tv/activate",
+            "https://auth.trakt.tv/other",
+            "https://auth.trakt.tv/activate?redirect=evil",
+            "https://bad@auth.trakt.tv/activate",
+        ] {
+            assert!(DeviceGrant::from_response(response(invalid)).is_err());
+        }
+    }
+
+    #[tokio::test]
+    async fn device_code_polls_at_server_interval_and_returns_token_without_secret() {
+        use std::{
+            io::{BufRead, BufReader, Read, Write},
+            net::TcpListener,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = Url::parse(&format!("http://{}/proxy", listener.local_addr().unwrap())).unwrap();
+        let server = std::thread::spawn(move || {
+            let mut requests = Vec::new();
+            for (status, body) in [
+                (
+                    "200 OK",
+                    r#"{"device_code":"private-device-fixture","user_code":"ABCD1234","verification_url":"https://auth.trakt.tv/activate","expires_in":8,"interval":1}"#,
+                ),
+                ("400 Bad Request", "{}"),
+                (
+                    "200 OK",
+                    r#"{"access_token":"test-access","refresh_token":"test-refresh","created_at":1,"expires_in":600}"#,
+                ),
+            ] {
+                let (mut stream, _) = listener.accept().unwrap();
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut request = String::new();
+                reader.read_line(&mut request).unwrap();
+                let mut len = 0;
+                loop {
+                    let mut line = String::new();
+                    if reader.read_line(&mut line).unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some(value) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+                        len = value.trim().parse::<usize>().unwrap();
+                    }
+                }
+                let mut payload = vec![0u8; len];
+                reader.read_exact(&mut payload).unwrap();
+                let payload: Value = serde_json::from_slice(&payload).unwrap();
+                assert_eq!(payload["client_id"], "fixture-client");
+                assert!(payload.get("client_secret").is_none());
+                if request.contains("/device/token") {
+                    assert_eq!(payload["code"], "private-device-fixture");
+                }
+                requests.push((request, Instant::now()));
+                write!(stream, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nContent-Type: application/json\r\nConnection: close\r\n\r\n{body}", body.len()).unwrap();
+            }
+            requests
+        });
+        let mut trakt = Trakt::new(http_client(), "fixture-client".into());
+        trakt.auth = base;
+        let grant = trakt.device_code().await.unwrap();
+        assert_eq!(grant.prompt.user_code, "ABCD1234");
+        let token = tokio::time::timeout(Duration::from_secs(6), trakt.poll_device(grant))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(token.access_token, "test-access");
+        assert_eq!(token.refresh_token, "test-refresh");
+        let requests = server.join().unwrap();
+        assert!(requests[0].0.starts_with("POST /proxy/oauth/device/code "));
+        assert!(requests[1].0.starts_with("POST /proxy/oauth/device/token "));
+        assert!(requests[2].1.duration_since(requests[1].1) >= Duration::from_millis(950));
     }
 
     #[tokio::test]

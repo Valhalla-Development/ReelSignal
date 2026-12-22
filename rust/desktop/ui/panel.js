@@ -129,6 +129,37 @@ function feedback(id, message = "", outcome = "") {
   }
 }
 
+function renderTraktDevice() {
+  const prompt = snapshot.trakt_device;
+  const active = Boolean(prompt);
+  const busy = pending.has("Trakt");
+  $("trakt-device-prompt").hidden = !active;
+  $("trakt-browser-sign-in").disabled = busy || (snapshot.signing_in && !active);
+  $("trakt-qr-sign-in").disabled = busy || active;
+  text("trakt-browser-sign-in", snapshot.signing_in && !active ? "Waiting for browser…" : "Sign In to Trakt");
+  text("trakt-qr-sign-in", active ? "Waiting for approval…" : "Sign In with QR Code");
+  if (!active) return;
+  $("trakt-device-code").textContent = prompt.user_code;
+  const canvas = $("trakt-device-qr");
+  if (canvas.dataset.url === prompt.verification_url) return;
+  const size = prompt.qr_size;
+  const modules = prompt.qr_modules;
+  if (!Number.isInteger(size) || size < 21 || size > 177 || modules.length !== size * size) return;
+  const scale = 4, quiet = 4;
+  canvas.width = canvas.height = (size + quiet * 2) * scale;
+  const context = canvas.getContext("2d");
+  context.imageSmoothingEnabled = false;
+  context.fillStyle = "#ffffff";
+  context.fillRect(0, 0, canvas.width, canvas.height);
+  context.fillStyle = "#000000";
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      if (modules[y * size + x]) context.fillRect((x + quiet) * scale, (y + quiet) * scale, scale, scale);
+    }
+  }
+  canvas.dataset.url = prompt.verification_url;
+}
+
 function values(form) {
   return Object.fromEntries(new FormData(form));
 }
@@ -369,6 +400,7 @@ function preferences() {
   renderNuvio();
   renderStremio();
   if (services.Trakt.connected) $("trakt-form").hidden = true;
+  renderTraktDevice();
   const discovered = snapshot.plex_servers || [];
   const plexServers = $("plex-server");
   const selectedPlex = plexServers.value;
@@ -396,7 +428,7 @@ function preferences() {
       (name === "Plex" && snapshot.plex_signing_in);
     const status = row.querySelector(".provider-status");
     status.dataset.status = service.status;
-    status.textContent = t(waiting ? "Waiting for browser" : service.status.replace("SignedOut", "Signed out"));
+    status.textContent = t(waiting ? (name === "Trakt" && snapshot.trakt_device ? "Waiting for approval" : "Waiting for browser") : service.status.replace("SignedOut", "Signed out"));
     const button = row.querySelector(".connection");
     const editing = name === "Plex" && !$("plex-setup").hidden ||
       name === "Trakt" && !$("trakt-form").hidden || name === "Jellyfin" && quick ||
@@ -585,10 +617,16 @@ for (const [source, row] of rows) {
 
 $("trakt-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  if (!snapshot.signing_in && !pending.has("Trakt")) {
+  if (!pending.has("Trakt") && (!snapshot.signing_in || snapshot.trakt_device)) {
     void act(() => send("trakt", { client: $("trakt-client").value }), "Trakt");
   }
 });
+$("trakt-qr-sign-in").addEventListener("click", () => {
+  if (!pending.has("Trakt") && !snapshot.trakt_device) {
+    void act(() => send("trakt_device", { client: $("trakt-client").value }), "Trakt");
+  }
+});
+$("trakt-device-open").addEventListener("click", () => void act(() => send("trakt_device_page"), "Trakt"));
 
 $("plex-sign-in").addEventListener("click", () => void act(() => send("plex_pin"), "Plex"));
 $("plex-legacy-sign-in").addEventListener("click", () => void act(() => send("plex_pin", { legacy: true }), "Plex"));

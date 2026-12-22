@@ -168,7 +168,14 @@ async fn perform(
         Action::PlexPin { .. } => Some(("Plex", Action::CancelPlexPin)),
         _ => None,
     };
+    let device_page = matches!(&action, Action::TraktDevicePage);
     let result = engine.action(action).await?;
+    if device_page && let Some(url) = result.as_ref() {
+        app.opener().open_url(url, None::<&str>).map_err(|_| {
+            "Could not open the Trakt activation page. Scan the QR code instead.".to_owned()
+        })?;
+        return Ok(None);
+    }
     if let (Some((provider, cancel)), Some(url)) = (sign_in, result.as_ref()) {
         if app.opener().open_url(url, None::<&str>).is_err() {
             let _ = engine.action(cancel).await;

@@ -71,6 +71,7 @@ pub struct Snapshot {
     pub tmdb_configured: bool,
     pub quick_code: Option<String>,
     pub signing_in: bool,
+    pub trakt_device: Option<trakt::DevicePrompt>,
     pub jellyfin_issue: Option<String>,
     pub plex_signing_in: bool,
     pub plex_servers: Vec<plex::account::ServerChoice>,
@@ -100,6 +101,7 @@ impl Default for Snapshot {
             tmdb_configured: false,
             quick_code: None,
             signing_in: false,
+            trakt_device: None,
             jellyfin_issue: None,
             plex_signing_in: false,
             plex_servers: Vec::new(),
@@ -149,6 +151,10 @@ pub enum Action {
     Trakt {
         client: String,
     },
+    TraktDevice {
+        client: String,
+    },
+    TraktDevicePage,
     CancelTrakt,
     Disconnect {
         source: Source,
@@ -291,6 +297,16 @@ struct PlexSignIn {
     check: Instant,
 }
 
+struct PendingTraktDevice {
+    client_id: String,
+    task: JoinHandle<Result<trakt::Token, Failure>>,
+}
+impl Drop for PendingTraktDevice {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
 struct Quick {
     client: jellyfin::Jellyfin,
     challenge: jellyfin::Challenge,
@@ -353,6 +369,7 @@ pub struct Engine {
     kodi: Option<kodi::Kodi>,
     trakt: Option<trakt::Token>,
     sign_in: Option<trakt::SignIn>,
+    trakt_device: Option<PendingTraktDevice>,
     quick: Option<Quick>,
     discord: Discord,
     update_quiescent: bool,
@@ -413,6 +430,7 @@ impl Engine {
                 kodi: None,
                 trakt: None,
                 sign_in: None,
+                trakt_device: None,
                 quick: None,
                 discord: Discord::default(),
                 update_quiescent: false,
@@ -527,6 +545,23 @@ impl Engine {
                         self.emit();
                         let _ = reply.send(result);
                         if quitting { break; }
+                    }
+                    result = async {
+                        match self.trakt_device.as_mut() {
+                            Some(device) => (&mut device.task).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        let device = self.trakt_device.take().expect("pending Trakt device task");
+                        self.state.signing_in = false;
+                        self.state.trakt_device = None;
+                        let result = match result {
+                            Ok(Ok(token)) => self.finish_trakt_sign_in(device.client_id.clone(), token).await,
+                            Ok(Err(error)) => Err(display(error)),
+                            Err(_) => Err("Trakt sign-in stopped. Start again in Settings.".into()),
+                        };
+                        self.state.trakt_issue = result.err();
+                        self.emit();
                     }
                     result = async {
                         match self.pending_metadata.as_mut() {
@@ -796,6 +831,7 @@ impl Engine {
                 self.state.jellyfin_issue = None;
             }
             Action::Trakt { client } => {
+                self.cancel_trakt_sign_in();
                 self.state.trakt_issue = None;
                 let flow = trakt::SignIn::new(&client);
                 let url = flow.url();
@@ -803,9 +839,29 @@ impl Engine {
                 self.state.signing_in = true;
                 return Ok(Some(url.into()));
             }
+            Action::TraktDevice { client } => {
+                self.cancel_trakt_sign_in();
+                self.state.trakt_issue = None;
+                let client_id = trakt::client_id(&client).to_owned();
+                let provider = trakt::Trakt::new(self.http.clone(), client_id.clone());
+                let grant = provider.device_code().await.map_err(display)?;
+                self.state.trakt_device = Some(grant.prompt.clone());
+                self.state.signing_in = true;
+                self.trakt_device = Some(PendingTraktDevice {
+                    client_id,
+                    task: tokio::spawn(async move { provider.poll_device(grant).await }),
+                });
+            }
+            Action::TraktDevicePage => {
+                let prompt = self
+                    .state
+                    .trakt_device
+                    .as_ref()
+                    .ok_or("Start QR sign-in first.")?;
+                return Ok(Some(prompt.verification_url.clone()));
+            }
             Action::CancelTrakt => {
-                self.sign_in = None;
-                self.state.signing_in = false;
+                self.cancel_trakt_sign_in();
                 self.state.trakt_issue = None;
             }
             Action::Disconnect { source } => {
@@ -825,7 +881,10 @@ impl Engine {
                     Source::Jellyfin => self.jellyfin = None,
                     Source::Emby => self.emby = None,
                     Source::Kodi => self.kodi = None,
-                    Source::Trakt => self.trakt = None,
+                    Source::Trakt => {
+                        self.trakt = None;
+                        self.cancel_trakt_sign_in();
+                    }
                     Source::Nuvio | Source::Stremio => unreachable!(),
                 }
                 self.connection(source, false);
@@ -1155,14 +1214,25 @@ impl Engine {
         self.state.signing_in = false;
         let client = trakt::Trakt::new(self.http.clone(), flow.client_id.clone());
         let token = client.sign_in(&flow, &code).await.map_err(display)?;
+        self.finish_trakt_sign_in(flow.client_id, token).await
+    }
+
+    fn cancel_trakt_sign_in(&mut self) {
+        self.sign_in = None;
+        self.trakt_device = None;
+        self.state.trakt_device = None;
+        self.state.signing_in = false;
+    }
+
+    async fn finish_trakt_sign_in(&mut self, client_id: String, token: trakt::Token) -> Reply {
         self.store()?
-            .save_secret(&trakt::account(&flow.client_id), &token)
+            .save_secret(&trakt::account(&client_id), &token)
             .map_err(display)?;
         self.preferences(|prefs| {
-            prefs.trakt_client = if flow.client_id == trakt::DEFAULT_CLIENT_ID {
+            prefs.trakt_client = if client_id == trakt::DEFAULT_CLIENT_ID {
                 String::new()
             } else {
-                flow.client_id
+                client_id
             };
         })?;
         self.trakt = Some(token);
@@ -1955,6 +2025,25 @@ async fn trakt_recovers_after_outage_without_switching_the_manual_source() {
         engine.state.playback.as_ref().unwrap().source,
         Source::Nuvio
     );
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn cancelling_trakt_device_sign_in_aborts_its_pending_task() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let task = tokio::spawn(std::future::pending::<Result<trakt::Token, Failure>>());
+    let abort = task.abort_handle();
+    engine.trakt_device = Some(PendingTraktDevice {
+        client_id: "fixture".into(),
+        task,
+    });
+    engine.state.signing_in = true;
+    engine.cancel_trakt_sign_in();
+    tokio::task::yield_now().await;
+    assert!(abort.is_finished());
+    assert!(engine.trakt_device.is_none());
+    assert!(!engine.state.signing_in);
+    assert!(engine.state.trakt_device.is_none());
 }
 
 fn snooze_ended(
