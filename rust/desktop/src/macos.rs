@@ -8,7 +8,8 @@ use objc2_app_kit::{
     NSWorkspace, NSWorkspaceDidActivateApplicationNotification,
 };
 use objc2_foundation::{
-    MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSRectEdge, NSSize, ns_string,
+    MainThreadMarker, NSNotification, NSObject, NSObjectProtocol, NSRectEdge, NSSize, NSString,
+    ns_string,
 };
 use std::cell::OnceCell;
 use tauri::{AppHandle, WebviewWindow};
@@ -94,7 +95,7 @@ impl PopoverController {
         }
     }
 
-    fn badge(&self, available: bool) {
+    fn badge(&self, available: bool, update_label: &str) {
         let Controls {
             button, fixture, ..
         } = self.ivars();
@@ -103,13 +104,12 @@ impl PopoverController {
         } else {
             ns_string!("play.tv")
         };
-        let label = if available {
-            ns_string!("ReelSignal update available")
-        } else if *fixture {
+        let translated = available.then(|| NSString::from_str(update_label));
+        let label = translated.as_deref().unwrap_or(if *fixture {
             ns_string!("ReelSignal Rust Fixture")
         } else {
             ns_string!("ReelSignal")
-        };
+        });
         let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(name, Some(label));
         if let Some(image) = &image {
             image.setTemplate(true);
@@ -178,7 +178,7 @@ pub fn install(window: &WebviewWindow, fixture: bool) -> tauri::Result<()> {
                     None,
                 );
         }
-        controller.badge(false);
+        controller.badge(false, "ReelSignal");
         PANEL.with(|panel| assert!(panel.set(controller).is_ok()));
     })
 }
@@ -226,6 +226,8 @@ pub fn resize(app: &AppHandle, height: u32) {
     });
 }
 
-pub fn badge(app: &AppHandle, available: bool) {
-    on_panel(app, move |controller| controller.badge(available));
+pub fn badge(app: &AppHandle, available: bool, update_label: String) {
+    on_panel(app, move |controller| {
+        controller.badge(available, &update_label)
+    });
 }

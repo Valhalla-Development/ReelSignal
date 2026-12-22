@@ -63,11 +63,14 @@ pub fn install(app: &AppHandle, demo: bool) -> Result<(), glib::Error> {
         .property(move |_, _, _, _, property| {
             let update = properties.state::<Tray>().update.load(Ordering::Relaxed);
             let title = if update {
-                "ReelSignal update available"
+                crate::locale::text(
+                    &properties.state::<crate::Handle>().snapshot(),
+                    "ReelSignal update available",
+                )
             } else if demo {
-                "ReelSignal (fixture)"
+                "ReelSignal (fixture)".to_owned()
             } else {
-                "ReelSignal"
+                "ReelSignal".to_owned()
             };
             match property {
                 "Category" => "ApplicationStatus".to_variant(),

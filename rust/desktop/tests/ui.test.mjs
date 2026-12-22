@@ -246,6 +246,7 @@ test("movie subtitle displays the rating the same way for OMDb and TMDB", () => 
     notice() {},
     renderPoster() {},
   });
+  runInContext(script.match(/function displayPlaybackTitle\(item, metadata\) \{[\s\S]*?\n\}/)[0], fixture);
   runInContext(script.match(/function playback\(\) \{[\s\S]*?\n\}/)[0], fixture);
   for (const tmdb of [false, true]) {
     fixture.snapshot.metadata.rating.tmdb = tmdb;
@@ -276,6 +277,7 @@ test("active source wins on macOS for Nuvio alone or alongside other providers",
     status: (target, state, label) => Object.assign(target, { state, label }),
     text() {}, notice() {}, renderDiscord() {}, renderPoster() {}, clock() {},
   });
+  runInContext(script.match(/function displayPlaybackTitle\(item, metadata\) \{[\s\S]*?\n\}/)[0], fixture);
   runInContext(script.match(/function playback\(\) \{[\s\S]*?\n\}/)[0], fixture);
   for (const services of [{ Nuvio: nuvio }, { Nuvio: nuvio, Trakt: nuvio, Plex: nuvio }]) {
     fixture.snapshot.services = services;
@@ -418,6 +420,49 @@ test("language selection follows supported system preferences and falls back saf
   assert.equal(runInContext('ReelI18n.translate("fr","Unrecognised provider error")', context), "Unrecognised provider error");
   assert.match(script, /literalActivityIds = new Set\(\["title", "subtitle", "episode-detail", "discord-preview-app"/);
   assert.match(script, /literalActivityIds\.has\(id\) \? value : t\(value\)/);
+});
+
+test("translation catalogue covers all locales and composed backend messages", async () => {
+  const catalogue = await readFile(new URL("../ui/i18n.js", import.meta.url), "utf8");
+  const context = createContext();
+  runInContext(catalogue, context);
+  const strings = JSON.parse(catalogue.split("const entries = ")[1].split(";\n")[0]);
+  for (const [key, translations] of Object.entries(strings)) {
+    assert.equal(translations.length, 3, key);
+    assert.ok(translations.every(Boolean), key);
+    const placeholders = value => [...value.matchAll(/\{(\w+)\}/g)].map(m=>m[1]).sort();
+    for (const value of translations) assert.deepEqual(placeholders(value), placeholders(key), key);
+  }
+  const samples = [
+    "Signed updates are unavailable in this build.",
+    "You’re up to date",
+    "Version 1.0.0-rc.2 is available.",
+    "TMDB returned HTTP 429 Too Many Requests.",
+    "TMDB rejected this credential. Your settings were kept.",
+    "Could not reach Trakt. Check your connection and try again.",
+    "Could not open the browser for Plex sign-in.",
+    "Verified package saved in Downloads. Quit ReelSignal, run sudo apt install ./ReelSignal-v1.0.0-linux-x86_64-deb.deb from Downloads, then reopen ReelSignal.",
+    "Could not read the saved Nuvio pairing.",
+    "Discord desktop is unavailable.",
+  ];
+  const translate = (language, message) => runInContext(`ReelI18n.translate(${JSON.stringify(language)}, ${JSON.stringify(message)})`, context);
+  for (const language of ["es", "fr", "vi"]) {
+    for (const sample of samples) assert.notEqual(translate(language, sample), sample, `${language}: ${sample}`);
+    assert.ok(translate(language, samples[2]).includes("1.0.0-rc.2"));
+    assert.ok(translate(language, samples[3]).includes("TMDB"));
+    assert.ok(translate(language, samples[7]).includes("sudo apt install ./ReelSignal-v1.0.0-linux-x86_64-deb.deb"));
+    assert.equal(translate(language,"Trakt"), "Trakt");
+    assert.equal(translate(language,"Discord"), "Discord");
+    assert.equal(translate(language,"Unknown provider-specific error"), "Unknown provider-specific error");
+  }
+  assert.equal(translate("vi", samples[0]), "Bản dựng này không hỗ trợ cập nhật có chữ ký.");
+  assert.equal(translate("en",samples[2]), samples[2]);
+  assert.equal(translate("vi", "Movie on Nuvio"), "Phim lẻ trên Nuvio");
+  const fn = script.match(/function displayPlaybackTitle\(item, metadata\) \{[\s\S]*?\n\}/)[0];
+  const titles = createContext({ t: value => translate("vi", value) });
+  runInContext(fn, titles);
+  assert.equal(runInContext('displayPlaybackTitle({source:"Nuvio",title:"Movie on Nuvio",content:{kind:"movie"}}, {})',titles), "Phim lẻ trên Nuvio");
+  assert.equal(runInContext('displayPlaybackTitle({source:"Nuvio",title:"Movie on Nuvio",content:{kind:"movie"}}, {title:"Movie on Nuvio"})',titles), "Movie on Nuvio");
 });
 
 test("Nuvio suggests discovered hostnames in Advanced without overwriting manual edits", () => {

@@ -119,12 +119,11 @@ pub async fn refresh(app: &AppHandle) {
                 .as_ref()
                 .is_none_or(|(last, _)| last.version != update.version)
             {
-                let _ = app
-                    .notification()
-                    .builder()
-                    .title("ReelSignal update available")
-                    .body(&message)
-                    .show();
+                let snapshot = app.state::<Handle>().snapshot();
+                let title = crate::locale::text(&snapshot, "ReelSignal update available");
+                let body = crate::locale::text(&snapshot, "Version {version} is available.")
+                    .replace("{version}", &update.version);
+                let _ = app.notification().builder().title(title).body(body).show();
             }
             inner.status.manual = package.manual();
             inner.status.message = message;

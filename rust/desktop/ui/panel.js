@@ -239,9 +239,9 @@ function statusSuffix(state) {
 }
 
 function discordDetail(state, now = Date.now()) {
-  if (state.discord !== "Unavailable") return state.discord;
+  if (state.discord !== "Unavailable") return t(state.discord);
   if (state.discord_retry_at == null) {
-    return state.discord_issue || "Open Discord desktop to connect.";
+    return t(state.discord_issue || "Open Discord desktop to connect.");
   }
   const seconds = Math.ceil((state.discord_retry_at - now) / 1000);
   return seconds > 0 ? t("Retry in") + " " + seconds + "s" : t("Retrying…");
@@ -272,7 +272,7 @@ function renderDiscord() {
     : title;
   const badgeLabel = badge.querySelector("span");
   if (badgeLabel.textContent !== labelText) badgeLabel.textContent = labelText;
-  const description = [title, snooze, snapshot.discord_issue, detail].filter(Boolean);
+  const description = [title, snooze, t(snapshot.discord_issue), detail].filter(Boolean);
   const label = [...new Set(description)].join(" · ");
   if (badge.title !== label) badge.title = label;
   if (badge.getAttribute("aria-label") !== label) badge.setAttribute("aria-label", label);
@@ -280,6 +280,16 @@ function renderDiscord() {
   text("home-discord-detail", warning ? detail : "");
   $("discord-connection-card").dataset.status = snapshot.discord;
   text("discord-connection-state", label);
+}
+
+// Translate only app-generated tracking placeholders, not genuine titles or the
+// Discord payload. Source/title matching prevents unrelated movie names changing.
+function displayPlaybackTitle(item, metadata) {
+  if (!metadata?.title && ["Nuvio", "Stremio"].includes(item.source)) {
+    const fallback = (item.content.kind === "episode" ? "Series on " : "Movie on ") + item.source;
+    if (item.title === fallback) return t(fallback);
+  }
+  return item.title;
 }
 
 function playback() {
@@ -314,13 +324,14 @@ function playback() {
       ? "Add a TMDB credential in Settings for title, artwork and ratings."
       : "");
     const { content } = item;
-    text("title", item.title);
+    const displayTitle = displayPlaybackTitle(item, metadata);
+    text("title", displayTitle);
     const type = t(content.kind === "episode" ? "Series" : "Movie");
     const rating = content.kind === "movie" && metadata.rating && ("★ " + metadata.rating.value.toFixed(1));
     text("subtitle", [item.year, type, item.source, rating].filter(Boolean).join(" · "));
     notice("episode-detail", content.kind === "episode" ?
       ["S" + content.season + " E" + content.number, content.title].filter(Boolean).join(" · ") : "");
-    $("active-link").setAttribute("aria-label", t("Open") + " " + item.title + " " + t("on") + " " + item.source);
+    $("active-link").setAttribute("aria-label", t("Open") + " " + displayTitle + " " + t("on") + " " + item.source);
     renderPoster(demo ? "assets/fixture-poster.png" : metadata.poster);
     clock();
   }
@@ -370,7 +381,7 @@ function clock() {
   const length = timeLabel(duration);
   text("elapsed", position + (current.paused_at == null ? " " + t("elapsed") : " · " + t("Paused")));
   text("duration", length + " " + t("total"));
-  progress.setAttribute("aria-valuetext", position + " of " + length);
+  progress.setAttribute("aria-valuetext", position + " " + t("of") + " " + length);
 }
 
 function preferences() {

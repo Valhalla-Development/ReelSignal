@@ -121,6 +121,23 @@ import WebKit
                 return results.join('\\n');
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(device ?? "")
+                let statuses = try await view.callAsyncJavaScript("""
+                snapshot = {settings:{sharing:true, snooze:null,movie_id:'fixture',series_id:'fixture',trakt_client:''}, discord:'Connected',discord_issue:null, discord_retry_at:null, demo:false};
+                navigate('settings','general');
+                const cases = [['en','Connected','Signed updates are unavailable in this build.'],['es','Conectado','Las actualizaciones firmadas no están disponibles en esta versión.'],['fr','Connecté','Les mises à jour signées ne sont pas disponibles dans cette version.'],['vi','Đã kết nối','Bản dựng này không hỗ trợ cập nhật có chữ ký.']];
+                const results = [];
+                for (const [language,connected,update] of cases) {
+                  applyUiLanguage(language);
+                  renderDiscord();
+                  text('update-message','Signed updates are unavailable in this build.');
+                  if (document.getElementById('discord-connection-state').textContent !== 'Discord · '+connected) throw new Error('Discord status not localized: '+language);
+                  if (document.getElementById('discord-status').title !== 'Discord · '+connected) throw new Error('Discord tooltip not localized: '+language);
+                  if (document.getElementById('update-message').textContent !== update) throw new Error('Update message not localized: '+language);
+                  results.push(language+' Discord status and signed update notice OK');
+                }
+                return results.join('\\n');
+                """, arguments: [:], in: nil, contentWorld: .page)
+                print(statuses ?? "")
                 exit(0)
             } catch { print(error); exit(1) }
         }

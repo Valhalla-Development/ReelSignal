@@ -2,6 +2,7 @@
 
 #[cfg(target_os = "linux")]
 mod linux;
+mod locale;
 #[cfg(target_os = "macos")]
 mod macos;
 mod nuvio;
@@ -499,17 +500,25 @@ fn tray_image(update: bool) -> Image<'static> {
 
 fn update_badge(app: &AppHandle, available: bool) {
     #[cfg(target_os = "macos")]
-    macos::badge(app, available);
+    macos::badge(
+        app,
+        available,
+        locale::text(
+            &app.state::<Handle>().snapshot(),
+            "ReelSignal update available",
+        ),
+    );
     #[cfg(target_os = "linux")]
     linux::badge(app, available);
     #[cfg(windows)]
     if let Some(tray) = app.tray_by_id(TRAY) {
         let _ = tray.set_icon(Some(tray_image(available)));
-        let _ = tray.set_tooltip(Some(if available {
+        let key = if available {
             "ReelSignal update available"
         } else {
             "ReelSignal"
-        }));
+        };
+        let _ = tray.set_tooltip(Some(locale::text(&app.state::<Handle>().snapshot(), key)));
     }
 }
 
