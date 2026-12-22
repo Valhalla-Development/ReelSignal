@@ -141,6 +141,17 @@
           <div id="discord-connection-card" class="connection-card" data-status="Checking">
             <strong>Discord</strong>
             <small id="discord-connection-state">Checking</small>
+            <form id="snooze-form">
+              <label>Snooze sharing
+                <select name="duration">
+                  <option value="half_hour">30 minutes</option>
+                  <option value="hour">1 hour</option>
+                  <option value="until_next_title">Until next title</option>
+                </select>
+              </label>
+              <button type="submit">Snooze</button>
+            </form>
+            <button id="resume-sharing" type="button" hidden>End Snooze</button>
           </div>
         </div>
       </div>

@@ -32,6 +32,7 @@ pub struct Settings {
     pub source: Option<Source>,
     pub sharing: bool,
     pub show_paused: bool,
+    pub snooze: Option<Snooze>,
     pub movie_id: String,
     pub series_id: String,
     pub trakt_client: String,
@@ -43,11 +44,19 @@ impl Default for Settings {
             source: None,
             sharing: true,
             show_paused: false,
+            snooze: None,
             movie_id: discord::MOVIE_ID.into(),
             series_id: discord::SERIES_ID.into(),
             trakt_client: String::new(),
         }
     }
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Snooze {
+    Timed { until: i64 },
+    UntilNextTitle,
 }
 
 pub struct Store {

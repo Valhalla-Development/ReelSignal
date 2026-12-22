@@ -50,6 +50,19 @@ pub struct Playback {
 }
 
 impl Playback {
+    pub fn title_identity(&self) -> String {
+        let id = self
+            .imdb
+            .as_ref()
+            .map(|imdb| format!("imdb:{imdb}"))
+            .or_else(|| self.tmdb.map(|tmdb| format!("tmdb:{tmdb}")))
+            .unwrap_or_else(|| self.metadata_key());
+        match self.content {
+            Content::Movie => id,
+            Content::Episode { season, number, .. } => format!("{id}:{season}:{number}"),
+        }
+    }
+
     pub fn metadata_key(&self) -> String {
         format!(
             "{}#{}",

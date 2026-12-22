@@ -4,7 +4,7 @@ use crate::{
     metadata::{self, Lookup},
     now, preferred_playback,
     providers::{Failure, http_client, jellyfin, plex, trakt},
-    storage::{self, Store},
+    storage::{self, Snooze, Store},
 };
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -44,6 +44,7 @@ pub struct Snapshot {
     pub discord: Status,
     pub discord_issue: Option<String>,
     pub discord_retry_at: Option<u64>,
+    pub snooze_needs_resume: bool,
     pub playback: Option<Playback>,
     pub metadata: Metadata,
     pub message: String,
@@ -67,6 +68,7 @@ impl Default for Snapshot {
             discord: Status::Checking,
             discord_issue: None,
             discord_retry_at: None,
+            snooze_needs_resume: false,
             playback: None,
             metadata: Metadata::default(),
             message: "No playback service connected".into(),
@@ -112,6 +114,10 @@ pub enum Action {
     Share {
         enabled: bool,
     },
+    Snooze {
+        duration: SnoozeDuration,
+    },
+    ResumeSharing,
     ShowPaused {
         enabled: bool,
     },
@@ -130,6 +136,14 @@ pub enum Action {
         active: bool,
     },
     Quit,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SnoozeDuration {
+    HalfHour,
+    Hour,
+    UntilNextTitle,
 }
 
 enum Command {
@@ -203,6 +217,7 @@ pub struct Engine {
     quick: Option<Quick>,
     discord: Discord,
     update_quiescent: bool,
+    snoozed_title: Option<String>,
     reports: HashMap<Source, Playback>,
     outage_deadlines: HashMap<Source, Instant>,
     trakt_failures: u32,
@@ -242,6 +257,7 @@ impl Engine {
                 quick: None,
                 discord: Discord::default(),
                 update_quiescent: false,
+                snoozed_title: None,
                 reports: HashMap::new(),
                 outage_deadlines: HashMap::new(),
                 trakt_failures: 0,
@@ -273,6 +289,12 @@ impl Engine {
                 .map(|quick| quick.check)
                 .unwrap_or_else(|| Instant::now() + WAIT);
             let outage = self.outage_deadlines.values().copied().min();
+            let snooze_deadline = match self.state.settings.snooze {
+                Some(Snooze::Timed { until }) if until > now() => {
+                    Instant::now() + Duration::from_secs((until - now()).max(0) as u64)
+                }
+                _ => Instant::now() + WAIT,
+            };
             let deadline = if self.state.demo {
                 Instant::now() + WAIT
             } else {
@@ -282,6 +304,7 @@ impl Engine {
                     self.next_discord.unwrap_or_else(|| Instant::now() + WAIT),
                     next_quick,
                     outage.unwrap_or_else(|| Instant::now() + WAIT),
+                    snooze_deadline,
                 ]
                 .into_iter()
                 .min()
@@ -344,7 +367,11 @@ impl Engine {
     fn load(&mut self) {
         let Some(store) = &self.store else { return };
         match store.settings() {
-            Ok(settings) => self.state.settings = settings,
+            Ok(settings) => {
+                self.state.snooze_needs_resume =
+                    matches!(settings.snooze, Some(Snooze::UntilNextTitle));
+                self.state.settings = settings;
+            }
             Err(error) => self.state.startup_issue = Some(error.to_string()),
         }
         let trakt_account = self.trakt_account();
@@ -484,6 +511,27 @@ impl Engine {
             Action::Source { source } => {
                 self.preferences(|prefs| prefs.source = source)?;
                 self.restart().await;
+            }
+            Action::Snooze { duration } => {
+                let state = match duration {
+                    SnoozeDuration::HalfHour => Snooze::Timed {
+                        until: now() + 30 * 60,
+                    },
+                    SnoozeDuration::Hour => Snooze::Timed {
+                        until: now() + 60 * 60,
+                    },
+                    SnoozeDuration::UntilNextTitle => Snooze::UntilNextTitle,
+                };
+                let persisted = self.preferences(|settings| settings.snooze = Some(state));
+                self.state.settings.snooze = Some(state);
+                self.state.snooze_needs_resume = false;
+                self.snoozed_title = self.state.playback.as_ref().map(Playback::title_identity);
+                let _ = self.discord.clear().await;
+                persisted?;
+            }
+            Action::ResumeSharing => {
+                self.end_snooze()?;
+                self.refresh_presence().await;
             }
             Action::ShowPaused { enabled } => {
                 self.preferences(|settings| settings.show_paused = enabled)?;
@@ -800,6 +848,16 @@ impl Engine {
             },
             selected,
         );
+        if snooze_ended(
+            self.state.settings.snooze,
+            self.state.snooze_needs_resume,
+            self.snoozed_title.as_deref(),
+            item.as_ref().map(Playback::title_identity).as_deref(),
+            current,
+        ) {
+            // Keep privacy active if writing the updated preference fails.
+            let _ = self.end_snooze();
+        }
         let previous_key = self.state.playback.as_ref().map(Playback::metadata_key);
         if previous_key != item.as_ref().map(Playback::metadata_key) {
             self.last_rating_log = None;
@@ -853,6 +911,13 @@ impl Engine {
                 self.discord_status(&id, result);
             }
         }
+    }
+
+    fn end_snooze(&mut self) -> Result<(), String> {
+        self.preferences(|settings| settings.snooze = None)?;
+        self.state.snooze_needs_resume = false;
+        self.snoozed_title = None;
+        Ok(())
     }
 
     fn discord_due(&self, id: &str, now: Instant) -> bool {
@@ -927,7 +992,10 @@ impl Engine {
         self.state.metadata = metadata;
         if item.paused_at.is_some() && !self.state.settings.show_paused {
             let _ = self.discord.clear().await;
-        } else if self.state.settings.sharing && !self.update_quiescent {
+        } else if self.state.settings.sharing
+            && self.state.settings.snooze.is_none()
+            && !self.update_quiescent
+        {
             let id = match item.content {
                 Content::Movie => self.state.settings.movie_id.clone(),
                 Content::Episode { .. } => self.state.settings.series_id.clone(),
@@ -1077,6 +1145,34 @@ async fn provider_outage_grace_cannot_extend_and_stop_clears_immediately() {
     engine.store_report(source, Ok(None));
     assert!(!engine.reports.contains_key(&source));
     assert!(!engine.outage_deadlines.contains_key(&source));
+}
+
+fn snooze_ended(
+    snooze: Option<Snooze>,
+    needs_resume: bool,
+    previous: Option<&str>,
+    playing: Option<&str>,
+    now: i64,
+) -> bool {
+    match snooze {
+        Some(Snooze::Timed { until }) => now >= until,
+        Some(Snooze::UntilNextTitle) => !needs_resume && playing.is_some() && playing != previous,
+        None => false,
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn snooze_expires_at_the_deadline_or_the_next_distinct_title() {
+    let timed = Some(Snooze::Timed { until: 101 });
+    assert!(!snooze_ended(timed, false, None, None, 100));
+    assert!(snooze_ended(timed, false, None, None, 101));
+    let title = Some(Snooze::UntilNextTitle);
+    assert!(!snooze_ended(title, false, Some("A"), None, 100));
+    assert!(!snooze_ended(title, false, Some("A"), Some("A"), 100));
+    assert!(snooze_ended(title, false, Some("A"), Some("B"), 100));
+    assert!(snooze_ended(title, false, None, Some("A"), 100));
+    assert!(!snooze_ended(title, true, None, Some("B"), 100));
 }
 
 fn validated_id(value: &str, default: &str) -> Result<String, String> {

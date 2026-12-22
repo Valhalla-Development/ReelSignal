@@ -120,24 +120,37 @@ function discordDetail(state, now = Date.now()) {
   return seconds > 0 ? "Retry in " + seconds + "s" : "Retrying…";
 }
 
+function snoozeDetail(state, now = Date.now()) {
+  const snooze = state.settings.snooze;
+  if (!snooze) return "";
+  if (snooze.kind === "timed") {
+    const minutes = Math.ceil((snooze.until * 1000 - now) / 60_000);
+    return minutes > 0 ? minutes + " min remaining" : "Ending snooze…";
+  }
+  return state.snooze_needs_resume ? "End snooze to share after restart" : "Until the next title";
+}
+
 function renderDiscord() {
   if (!snapshot) return;
   const badge = $("discord-status");
   const detail = discordDetail(snapshot);
-  const title = snapshot.settings.sharing ? "Discord" : "Discord paused";
+  const snooze = snoozeDetail(snapshot);
+  const title = !snapshot.settings.sharing ? "Discord paused" : snooze ? "Discord snoozed" : "Discord";
+  $("snooze-form").hidden = Boolean(snooze) || !snapshot.settings.sharing || snapshot.demo;
+  $("resume-sharing").hidden = !snooze || snapshot.demo;
   const warning = snapshot.discord === "Unavailable";
   badge.dataset.status = snapshot.discord;
   const labelText = title;
   const badgeLabel = badge.querySelector("span");
   if (badgeLabel.textContent !== labelText) badgeLabel.textContent = labelText;
-  const description = [title, snapshot.discord_issue, detail].filter(Boolean);
+  const description = [title, snooze, snapshot.discord_issue, detail].filter(Boolean);
   const label = [...new Set(description)].join(" · ");
   if (badge.title !== label) badge.title = label;
   if (badge.getAttribute("aria-label") !== label) badge.setAttribute("aria-label", label);
   $("home-discord-warning").hidden = !warning;
   text("home-discord-detail", warning ? detail : "");
   $("discord-connection-card").dataset.status = snapshot.discord;
-  text("discord-connection-state", warning ? label : title + " · " + detail);
+  text("discord-connection-state", label);
 }
 
 function playback() {
@@ -406,6 +419,11 @@ $("view-log").addEventListener("click", () => { navigate("log"); void loadLog();
 $("log-file").addEventListener("change", loadLog);
 $("reload-log").addEventListener("click", loadLog);
 $("select-source").addEventListener("change", () => void act(() => send("source", { source: $("select-source").value || null })));
+$("snooze-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void act(() => send("snooze", { duration: event.currentTarget.elements.duration.value }));
+});
+$("resume-sharing").addEventListener("click", () => void act(() => send("resume_sharing")));
 $("show-paused").addEventListener("change", () => void act(() => send("show_paused", { enabled: $("show-paused").checked })));
 $("sharing").addEventListener("change", () => void act(() => send("share", { enabled: $("sharing").checked })));
 $("login").addEventListener("change", async () => {
