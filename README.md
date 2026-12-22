@@ -1,151 +1,57 @@
-<div align="center">
-  <img id="top" src="ReelSignal/Assets.xcassets/AppIcon.appiconset/AppIcon-256.png" width="112" alt="ReelSignal icon">
-  <h1>ReelSignal</h1>
-  <p>Connect Trakt, Plex or Jellyfin and share what you're watching as Discord Rich Presence.</p>
-  <p>
-    <a href="https://discord.gg/Q3ZhdRJ"><img src="https://img.shields.io/discord/495602800802398212.svg?colorB=5865F2&amp;logo=discord&amp;logoColor=white&amp;style=for-the-badge" alt="Discord"></a>
-    <a href="https://github.com/Valhalla-Development/ReelSignal/stargazers"><img src="https://img.shields.io/github/stars/Valhalla-Development/ReelSignal?style=for-the-badge&amp;color=yellow" alt="Stars"></a>
-    <a href="https://github.com/Valhalla-Development/ReelSignal/network/members"><img src="https://img.shields.io/github/forks/Valhalla-Development/ReelSignal?style=for-the-badge&amp;color=orange" alt="Forks"></a>
-    <a href="https://github.com/Valhalla-Development/ReelSignal/issues"><img src="https://img.shields.io/github/issues/Valhalla-Development/ReelSignal?style=for-the-badge&amp;color=red" alt="Issues"></a>
-    <a href="https://github.com/Valhalla-Development/ReelSignal/releases/latest"><img src="https://img.shields.io/github/v/release/Valhalla-Development/ReelSignal?style=for-the-badge&color=5865F2" alt="Latest release"></a>
-    <a href="https://github.com/Valhalla-Development/ReelSignal/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Valhalla-Development/ReelSignal?style=for-the-badge&color=blue" alt="GPL-3.0 licence"></a>
-  </p>
-  <p><strong>macOS 14+</strong> · Apple Silicon &nbsp; | &nbsp; <strong>Windows 11 and Linux</strong> · x64 &amp; ARM64</p>
-  <p><a href="#installation">Installation</a> · <a href="#connect-a-service">Connections</a> · <a href="#artwork-and-ratings">Artwork &amp; ratings</a> · <a href="#build-from-source">Build from source</a></p>
-</div>
+# ReelSignal
 
----
+ReelSignal shows what you are watching on Discord. Open its menu-bar or system-tray icon to check playback, switch sources, or pause sharing.
 
-## 🎬 ReelSignal
+![ReelSignal’s General settings in its native macOS menu-bar popover](docs/images/rust-general-daylight.png)
 
-ReelSignal runs in your menu bar or system tray and updates your Discord activity as playback changes.
+## Install and update
 
-<table>
-  <tr>
-    <td align="center"><strong>In your menu bar</strong></td>
-    <td align="center"><strong>On Discord</strong></td>
-  </tr>
-  <tr>
-    <td align="center"><img src="docs/images/menu-bar.png" width="360" alt="ReelSignal menu showing the current episode and connection status"></td>
-    <td align="center"><img src="docs/images/discord-presence.png" width="360" alt="Discord activity showing the series, episode, artwork and playback progress"></td>
-  </tr>
-</table>
+Choose the package for your computer from [GitHub Releases](https://github.com/Valhalla-Development/ReelSignal/releases). Check the assets listed on the release you are opening. Rust release filenames use `aarch64` for ARM64 and `x86_64` for x64.
 
-## ✨ Features
-
-<table>
-  <tr>
-    <td width="50%">
-      <h3>📺 Discord Rich Presence</h3>
-      <p>Share films and TV shows with episode details and playback progress.</p>
-    </td>
-    <td width="50%">
-      <h3>🔗 Multiple Connections</h3>
-      <p>Connect Trakt, Plex or Jellyfin and choose which service to use.</p>
-    </td>
-  </tr>
-  <tr>
-    <td width="50%">
-      <h3>🎨 Artwork &amp; Ratings</h3>
-      <p>Show TMDB artwork and optional IMDb ratings from OMDb.</p>
-    </td>
-    <td width="50%">
-      <h3>🖥️ Menu Bar &amp; System Tray</h3>
-      <p>Check playback and connection status without opening a full window.</p>
-    </td>
-  </tr>
-</table>
-
-ReelSignal also supports custom Discord application IDs, custom metadata keys and signed update checks on macOS, Windows and Linux.
-
-<a id="installation"></a>
-
-## 🛠️ Installation
-
-Choose the Rust package for your OS and processor from [GitHub Releases](https://github.com/Valhalla-Development/ReelSignal/releases). The filenames use `aarch64` for ARM64 and `x86_64` for x64.
-
-| Platform | Package | Install |
+| Platform | Packages | Install |
 | --- | --- | --- |
-| macOS 14+, Apple Silicon | `darwin-aarch64.dmg` | Open the DMG, drag ReelSignal into Applications, then launch from Applications. |
-| Windows 11, x64 or ARM64 | `windows-…-nsis.exe` | Run the installer, then launch ReelSignal from Start. It uses Microsoft Edge WebView2. |
-| Debian 12+ and compatible Ubuntu/Pop!_OS, x64 or ARM64 | `linux-…-deb.deb` | From the download folder, install with `sudo apt install ./<filename>.deb`. |
-| Fedora, x64 or ARM64 | `linux-…-rpm.rpm` | From the download folder, install with `sudo dnf install ./<filename>.rpm`. |
+| macOS 14+, Apple Silicon or Intel | DMG | Open the DMG, then drag ReelSignal into Applications. |
+| Windows 11, ARM64 or x64 | NSIS installer | Run the matching installer, then launch ReelSignal from Start. Microsoft Edge WebView2 is required. |
+| Debian 12+ or a compatible Ubuntu or Pop!_OS release, ARM64 or x64 | DEB | Run `sudo apt install ./<filename>.deb`. |
+| Fedora, ARM64 or x64 | RPM | Run `sudo dnf install ./<filename>.rpm`. |
+| Compatible Linux desktop, ARM64 or x64 | AppImage | Make the downloaded file executable and run it. Linux still needs a tray host and an unlocked Secret Service keyring. |
 
-Click the icon in the menu bar or system tray. On Linux, use a desktop session with a StatusNotifier tray host and an unlocked Secret Service keyring. Wayland placement depends on the compositor's layer-shell support and the tray host's coordinates.
+On a signed Rust build, **Settings → Advanced → Check for Updates** selects and verifies the update for the installed format and architecture. macOS, Windows and AppImage use **Install and Relaunch**. DEB and RPM use **Download Verified Package**. Quit ReelSignal, install that verified file with your package manager, then reopen the app. Local builds require their own updater key to check signed updates. Prereleases are available from the relevant release page.
 
-Keep official Discord desktop open in the same session. Linux tries the established desktop, Flatpak and Snap Discord sockets first, then the Vesktop Flatpak socket at `$XDG_RUNTIME_DIR/.flatpak/dev.vencord.Vesktop/xdg-run/discord-ipc-N`. The packaged app has completed a handshake and ping against that socket layout in a local fixture without a symlink. Other Vesktop distributions and other Discord clients are outside verified support.
+See the [build and verification guide](docs/rust-rewrite.md) for local development and limitations.
 
-<a id="connect-a-service"></a>
+## Connect a playback service
 
-## 🔗 Connect a Service
+Open **Settings → Connections**. Start a film or episode in your player and leave official Discord desktop open in the same session.
 
-Open **Settings → Connections** and connect your playback service.
-
-| Service | What you'll need |
+| Service | Setup |
 | --- | --- |
-| **Trakt** | Sign in through your browser and use a player that scrobbles playback to Trakt. |
-| **Plex** | Enter your server address, Plex username and Plex token. |
-| **Jellyfin** | Enter your server address and connect using Quick Connect or your Jellyfin username and password. |
+| Trakt | Sign in through the browser. Your player must scrobble to that account. |
+| Plex | Use browser sign-in and choose a discovered Plex server. Advanced manual setup accepts a server URL, username and token. |
+| Jellyfin | Use Quick Connect or sign in with your server username and password. |
+| Emby | Enter the server URL and credentials for the account whose sessions ReelSignal should read. |
+| Kodi | Enter the URL of an existing Kodi web interface you control. ReelSignal uses read-only playback queries. |
 
-Start a film or episode, keep Discord open and enable **Share on Discord** in ReelSignal's settings. The menu shows the current playback and connection status. If you connect more than one service, **Presence Source** lets you select one or use **Automatic**, which checks Plex, Jellyfin and then Trakt for active playback.
+**Presence Source** can pin one provider. **Automatic** uses the first provider reporting playback in ReelSignal’s priority order. **Share on Discord** controls sharing. Click the Discord status indicator to open the timed and next-title snooze controls. The paused-playback preference applies when the provider explicitly reports a pause.
 
-The default Discord applications include the `reelsignal_playback` image for titles without a poster. A custom Discord application would need that asset uploaded separately. ReelSignal omits the large image when a custom application has no poster.
+The Linux tray needs a StatusNotifier host. Wayland popover positioning depends on layer-shell support and the tray host. ReelSignal looks for the established desktop, Flatpak and Snap Discord sockets before the Vesktop Flatpak fallback. The Vesktop socket path works without a compatibility symlink. Other Vesktop packages and clients need separate validation.
 
-<a id="artwork-and-ratings"></a>
+## Artwork, ratings and privacy
 
-## 🎨 Artwork and Ratings
+Open **Settings → General → Artwork and Ratings**. Builds with a bundled TMDB credential can retrieve metadata and artwork without an override. OMDb is optional. Add an [OMDb key](https://www.omdbapi.com/apikey.aspx) to prefer IMDb movie ratings when available. ReelSignal otherwise uses the TMDB rating when available.
 
-Release builds include TMDB access for artwork, so a separate key is not required for posters. You can use your own TMDB key in **Settings → Artwork and Ratings** if you prefer.
+Use **Settings → Advanced → Discord Presence** to preview the fields ReelSignal sends, hide details and test the IPC connection. Discord controls how the activity is displayed in its own client. See [custom Discord applications](docs/custom-discord-apps.md) for your own application names and artwork.
 
-For movies, ReelSignal uses the IMDb rating when OMDb provides one. Add your own [OMDb API key](https://www.omdbapi.com/apikey.aspx) in the same settings to enable that lookup. If OMDb is unavailable or has no rating, ReelSignal uses the TMDB score when available. TMDB attribution appears under **Settings → Credits**.
+ReelSignal keeps credentials in the OS credential store. Provider credentials and private server links are excluded from Discord activity. **Settings → Advanced → Diagnostic Log** shows redacted current and previous events. **Copy Diagnostics** omits account credentials, private titles and paths.
 
-## 🔄 Updates
-
-ReelSignal checks for updates automatically. To check on demand, open **Settings → Check for Updates**. Signed builds select an asset for the installed package format and processor and verify its signature and version before use.
-
-- **macOS and Windows:** Use **Install and Relaunch** to apply a matching signed update.
-- **Fedora and Debian-based Linux:** Use **Download Verified Package**. ReelSignal verifies the download before saving it in Downloads. Quit ReelSignal, install the file with `dnf` or `apt` as above, then reopen it.
-- Local builds without an updater public key report that signed updates are unavailable. GitHub’s stable update feed offers stable releases; use the release page for prerelease downloads.
-
-## 🔧 Troubleshooting
-
-- **No Discord activity:** Make sure Discord's desktop app is open in the same session, **Share on Discord** is enabled, and your selected source is connected and playing something.
-- **Trakt shows nothing:** Confirm that your player is scrobbling to the Trakt account connected to ReelSignal.
-- **No artwork or rating:** Open **Settings → View Log** to see which metadata lookup succeeded or failed. The viewer has current and previous logs, each capped at 512 KiB.
-- **No Linux panel icon:** Check that your desktop provides a StatusNotifier tray host.
-
-<a id="build-from-source"></a>
-
-## 💻 Build from Source
-
-The Rust desktop app targets macOS, Windows and Linux. See the [Rust build and verification guide](docs/rust-rewrite.md) for dependencies, platform bundles and the account-free fixture. To launch the Rust tray app from this checkout:
+## Developer checks
 
 ```sh
 cargo run --locked -p reelsignal --features custom-protocol
-```
-
-Run the workspace and panel checks from the repository root:
-
-```sh
 cargo fmt --all -- --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace --all-targets
 node --test rust/desktop/tests/ui.test.mjs
 ```
 
-## 🙏 Credits
-
-ReelSignal uses [Trakt](https://trakt.tv/), [OMDb](https://www.omdbapi.com/) and [TMDB](https://www.themoviedb.org/). This product uses the TMDB API but is not endorsed or certified by TMDB.
-
-## 📜 Licence
-
-ReelSignal is open source under the [GNU General Public License v3.0](LICENSE).
-
----
-
-<div align="center">
-  <a href="https://github.com/Valhalla-Development/ReelSignal/issues">🐛 Report an issue</a> &nbsp; | &nbsp;
-  <a href="https://github.com/Valhalla-Development/ReelSignal/issues">💡 Suggest a feature</a> &nbsp; | &nbsp;
-  <a href="https://discord.gg/Q3ZhdRJ">💬 Join our Discord</a>
-  <p><a href="#top">🔝 Back to top</a></p>
-</div>
+ReelSignal is licensed under [GPL-3.0](LICENSE). This product uses the [TMDB](https://www.themoviedb.org/) API but is not endorsed or certified by TMDB. Open **Settings → Advanced → Credits** for attribution.
