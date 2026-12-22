@@ -413,3 +413,29 @@ test("language selection follows supported system preferences and falls back saf
   assert.match(script, /literalActivityIds = new Set\(\["title", "subtitle", "episode-detail", "discord-preview-app"/);
   assert.match(script, /literalActivityIds\.has\(id\) \? value : t\(value\)/);
 });
+
+test("Nuvio suggests discovered hostnames in Advanced without overwriting manual edits", () => {
+  const local = { value: "", dataset: {} };
+  const tv = { value: "", dataset: {} };
+  const elements = {
+    "nuvio-form": { elements: { local, tv } },
+    "nuvio-interface": { value: "10.42.0.10" },
+    "nuvio-device": { value: "10.42.0.20" },
+  };
+  const context = createContext({
+    $: (id) => elements[id],
+    nuvioNetworks: {
+      host_hint: { address: "10.42.0.10", hostname: "computer.local" },
+      devices: [{ interface: "10.42.0.10", address: "10.42.0.20", hostname: "tv.local" }],
+    },
+  });
+  runInContext(script.match(/function suggestNuvioAddresses\(\) \{[\s\S]*?(?=\nfunction selectNuvioInterface)/)[0], context);
+  runInContext("suggestNuvioAddresses()", context);
+  assert.equal(local.value, "computer.local");
+  assert.equal(tv.value, "tv.local");
+  tv.value = "10.42.0.33";
+  const updated = { interface: "10.42.0.10", address: "10.42.0.20", hostname: "other-tv.local" };
+  context.nuvioNetworks.devices = [updated];
+  runInContext("suggestNuvioAddresses()", context);
+  assert.equal(tv.value, "10.42.0.33");
+});

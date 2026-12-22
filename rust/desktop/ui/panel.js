@@ -677,11 +677,29 @@ function fillOptions(select, choices, emptyLabel) {
   }
 }
 
+function suggestNuvioAddresses() {
+  if (!nuvioNetworks) return;
+  const form = $("nuvio-form");
+  const local = $("nuvio-interface").value;
+  const device = nuvioNetworks.devices.find((item) =>
+    item.interface === local && item.address === $("nuvio-device").value);
+  const host = nuvioNetworks.host_hint?.address === local ? nuvioNetworks.host_hint.hostname : null;
+  for (const [input, suggestion] of [[form.elements.local, host || local], [form.elements.tv, device?.hostname || device?.address || ""]]) {
+    // Prefill Advanced for intentional hostname use, but never replace a custom
+    // manual edit or silently change the standard numeric pairing path.
+    if (!input.value || input.value === input.dataset.suggested) {
+      input.value = suggestion;
+      input.dataset.suggested = suggestion;
+    }
+  }
+}
+
 function selectNuvioInterface() {
   const address = $("nuvio-interface").value;
   const devices = nuvioNetworks.devices.filter(device => device.interface === address);
   fillOptions($("nuvio-device"), devices, devices.length === 1 ? "" : "Choose a playback device");
   $("nuvio-device-choice").hidden = devices.length === 0;
+  suggestNuvioAddresses();
   $("nuvio-start").disabled = !$("nuvio-device").value && !$("nuvio-manual").open;
   text("nuvio-discovery", devices.length ? "" : "No supported playback devices found on this network. Enter the address in Advanced network setup.");
 }
@@ -715,6 +733,7 @@ $("nuvio-connect").addEventListener("click", (event) => {
 });
 $("nuvio-interface").addEventListener("change", selectNuvioInterface);
 $("nuvio-device").addEventListener("change", () => {
+  suggestNuvioAddresses();
   $("nuvio-start").disabled = !$("nuvio-device").value && !$("nuvio-manual").open;
 });
 $("nuvio-manual").addEventListener("toggle", () => {

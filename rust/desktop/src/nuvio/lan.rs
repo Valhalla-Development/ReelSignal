@@ -53,12 +53,21 @@ pub struct Device {
     kind: &'static str,
     address: Ipv4Addr,
     interface: Ipv4Addr,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hostname: Option<String>,
+}
+
+#[derive(Serialize)]
+struct HostHint {
+    hostname: String,
+    address: Ipv4Addr,
 }
 
 #[derive(Serialize)]
 pub struct NetworkSetup {
     interfaces: Vec<Lan>,
     devices: Vec<Device>,
+    host_hint: Option<HostHint>,
 }
 
 #[tauri::command]
@@ -66,11 +75,61 @@ pub async fn nuvio_network() -> NetworkSetup {
     let interfaces = tauri::async_runtime::spawn_blocking(interfaces)
         .await
         .unwrap_or_default();
-    let devices = discover(&interfaces).await;
+    let (devices, host_hint) = tokio::join!(discover(&interfaces), verified_host_hint(&interfaces));
     NetworkSetup {
         interfaces,
         devices,
+        host_hint,
     }
+}
+
+fn computer_hostname() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    let output = std::process::Command::new("/usr/sbin/scutil")
+        .args(["--get", "LocalHostName"])
+        .output()
+        .ok()?;
+    #[cfg(not(target_os = "macos"))]
+    let output = std::process::Command::new("hostname").output().ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let name = String::from_utf8(output.stdout).ok()?;
+    let short = name.trim().split('.').next()?;
+    local_hostname(&format!("{short}.local"))
+}
+
+async fn verified_host_hint(interfaces: &[Lan]) -> Option<HostHint> {
+    let hostname = tauri::async_runtime::spawn_blocking(computer_hostname)
+        .await
+        .ok()??;
+    let mut addresses: Vec<_> = tokio::time::timeout(
+        Duration::from_secs(2),
+        tokio::net::lookup_host((format!("{hostname}."), 0)),
+    )
+    .await
+    .ok()?
+    .ok()?
+    .filter_map(|socket| match socket.ip() {
+        IpAddr::V4(ip) if ip.is_private() => Some(ip),
+        _ => None,
+    })
+    .collect();
+    addresses.sort();
+    addresses.dedup();
+    let [address] = addresses.as_slice() else {
+        return None;
+    };
+    if !interfaces
+        .iter()
+        .any(|interface| interface.address == *address)
+    {
+        return None;
+    }
+    Some(HostHint {
+        hostname,
+        address: *address,
+    })
 }
 
 fn interfaces() -> Vec<Lan> {
@@ -222,6 +281,9 @@ async fn discover(interfaces: &[Lan]) -> Vec<Device> {
                         kind: "Apple TV",
                         address,
                         interface: lan.address,
+                        hostname: (service.get_addresses_v4().len() == 1)
+                            .then(|| local_hostname(service.get_hostname()))
+                            .flatten(),
                     });
                 }
             }

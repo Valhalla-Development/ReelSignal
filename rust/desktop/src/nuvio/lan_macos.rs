@@ -213,7 +213,7 @@ pub(super) async fn discover(interfaces: &[Lan]) -> Vec<Device> {
                             .ok()??;
                     let address = tokio::time::timeout(
                         Duration::from_secs(1),
-                        tokio::net::lookup_host((host, 0)),
+                        tokio::net::lookup_host((host.as_str(), 0)),
                     )
                     .await
                     .ok()?
@@ -227,6 +227,7 @@ pub(super) async fn discover(interfaces: &[Lan]) -> Vec<Device> {
                         kind: "Apple TV",
                         address,
                         interface: lan.address,
+                        hostname: super::local_hostname(&host),
                     })
                 });
             }
