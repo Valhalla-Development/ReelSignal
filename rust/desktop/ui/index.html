@@ -80,7 +80,11 @@
         <details id="artwork" class="setting-card">
           <summary><svg><use href="#photo"/></svg>Artwork and Ratings</summary>
           <form id="metadata-form">
-            <label>OMDb API key <input name="omdb" type="password" autocomplete="off"></label>
+            <div class="omdb-field">
+              <label for="omdb-key">OMDb API key</label>
+              <span class="info-tip" tabindex="0" aria-label="Optional. Use OMDb to prefer IMDb ratings over TMDB ratings." title="Optional. Use OMDb to prefer IMDb ratings over TMDB ratings.">ⓘ</span>
+              <input name="omdb" type="password" id="omdb-key" autocomplete="off">
+            </div>
             <label>TMDB API key <input name="tmdb" type="password" autocomplete="off"></label>
             <button type="submit" disabled>Save Metadata Keys</button>
             <small id="artwork-issue" role="status" hidden></small>

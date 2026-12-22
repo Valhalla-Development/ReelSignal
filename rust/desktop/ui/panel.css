@@ -1,6 +1,6 @@
 :root {
   color-scheme: light;
-  --translucent-panel: rgba(245, 249, 252, .88);
+  --translucent-panel: rgba(245, 249, 252, .25);
   font: 13px system-ui, sans-serif;
   --text: #142638;
   --secondary: #40586b;
@@ -18,7 +18,7 @@
 }
 :root[data-palette=dark] {
     color-scheme: dark;
-    --translucent-panel: rgba(19, 26, 35, .86);
+    --translucent-panel: rgba(19, 26, 35, .28);
     --text: #f0f6fc;
     --secondary: #b5c9d8;
     --line: #354a5b;
@@ -178,3 +178,8 @@ footer[data-page]:not([data-page=home]) .status { display: none; }
 .presence-preview { display: flex; align-items: start; gap: 8px; }
 .presence-preview img { width: 42px; height: 42px; object-fit: cover; border-radius: 4px; }
 .presence-preview .stack { margin: 0; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
+
+.omdb-field { display: grid; grid-template-columns: auto 1fr 56%; align-items: center; gap: 4px; }
+.omdb-field .info-tip { color: var(--secondary); justify-self: start; cursor: help; }
+#discord-test-result[data-outcome=success] { color: var(--green); }
+#discord-test-result[data-outcome=error] { color: var(--red); }

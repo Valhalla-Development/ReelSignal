@@ -178,14 +178,13 @@ impl Playback {
         }
         let state = match self.paused_at {
             Some(position) => {
-                let time = |value: i64| format!("{}:{:02}", value / 60, value % 60);
                 let progress = if visibility.hide_progress {
                     "Paused".to_owned()
                 } else {
                     format!(
                         "Paused · {} / {}",
-                        time(position),
-                        time(self.end - self.start)
+                        duration_label(position),
+                        duration_label(self.end - self.start)
                     )
                 };
                 Some(
@@ -233,6 +232,26 @@ pub fn now() -> i64 {
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
         .as_secs() as i64
+}
+
+fn duration_label(seconds: i64) -> String {
+    let seconds = seconds.max(0);
+    let minutes = seconds / 60;
+    let tail = seconds % 60;
+    if minutes < 60 {
+        format!("{minutes}:{tail:02}")
+    } else {
+        format!("{}:{:02}:{tail:02}", minutes / 60, minutes % 60)
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn duration_uses_hour_format_at_the_boundary() {
+    assert_eq!(duration_label(3599), "59:59");
+    assert_eq!(duration_label(3600), "1:00:00");
+    assert_eq!(duration_label(5030), "1:23:50");
+    assert_eq!(duration_label(8638), "2:23:58");
 }
 
 fn presence_text(value: &str) -> &str {

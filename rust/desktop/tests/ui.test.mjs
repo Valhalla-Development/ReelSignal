@@ -272,3 +272,15 @@ test("Home only shows portrait artwork that can render at native pixel density",
   assert.doesNotMatch(html, /backdrop-image|cinema-art/);
   assert.equal((html.match(/id="poster-image"/g) || []).length, 1);
 });
+
+test("timed Discord snooze shows seconds and survives panel reopening", () => {
+  const context = createContext({});
+  for (const name of ["timeLabel", "snoozeDetail"]) {
+    const declaration = script.match(new RegExp("function " + name + "\\([\\s\\S]*?\\n\\}"))[0];
+    runInContext(declaration, context);
+  }
+  assert.equal(runInContext("snoozeDetail({ settings: { snooze: {kind: 'timed', until: 4000} } }, 400000)", context), "1:00:00 remaining");
+  assert.equal(runInContext("snoozeDetail({ settings: { snooze: {kind: 'timed', until: 4000} } }, 400999)", context), "1:00:00 remaining");
+  assert.equal(runInContext("snoozeDetail({ settings: { snooze: {kind: 'timed', until: 4000} } }, 401000)", context), "59:59 remaining");
+  assert.equal(runInContext("snoozeDetail({ settings: { snooze: {kind: 'timed', until: 4000} } }, 4000000)", context), "Ending snooze…");
+});

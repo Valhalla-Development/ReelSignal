@@ -125,7 +125,7 @@ function navigate(view, tab = "general") {
   notice("home-error", "");
   notice("settings-error", "");
   if (view === "settings") {
-    invoke("autostart", { enabled: null }).then((enabled) => { $("login").checked = enabled; })
+    invoke("autostart", { enabled: null }).then((enabled) => { $("login").checked = enabled; $("login").indeterminate = false; })
       .catch((error) => notice("settings-error", String(error)));
     if (snapshot) {
       $("ids-form").elements.movie.value = snapshot.settings.movie_id;
@@ -161,8 +161,8 @@ function snoozeDetail(state, now = Date.now()) {
   const snooze = state.settings.snooze;
   if (!snooze) return "";
   if (snooze.kind === "timed") {
-    const minutes = Math.ceil((snooze.until * 1000 - now) / 60_000);
-    return minutes > 0 ? minutes + " min remaining" : "Ending snooze…";
+    const seconds = Math.ceil((snooze.until * 1000 - now) / 1000);
+    return seconds > 0 ? timeLabel(seconds) + " remaining" : "Ending snooze…";
   }
   return state.snooze_needs_resume ? "End snooze to share after restart" : "Until the next title";
 }
@@ -177,7 +177,9 @@ function renderDiscord() {
   $("resume-sharing").hidden = !snooze || snapshot.demo;
   const warning = snapshot.discord === "Unavailable";
   badge.dataset.status = snapshot.discord;
-  const labelText = title;
+  const labelText = snapshot.settings.sharing && snapshot.settings.snooze?.kind === "timed"
+    ? "Discord snoozed · " + snooze.replace(/ remaining$/, "")
+    : title;
   const badgeLabel = badge.querySelector("span");
   if (badgeLabel.textContent !== labelText) badgeLabel.textContent = labelText;
   const description = [title, snooze, snapshot.discord_issue, detail].filter(Boolean);
@@ -325,6 +327,7 @@ function preferences() {
 }
 
 let discordTesting = false;
+let discordTestFeedback;
 
 function renderPresencePreview() {
   const preview = snapshot.discord_preview;
@@ -562,10 +565,17 @@ $("discord-test").addEventListener("click", async () => {
   if (discordTesting) return;
   discordTesting = true;
   $("discord-test").disabled = true;
+  const result = $("discord-test-result");
+  clearTimeout(discordTestFeedback);
+  delete result.dataset.outcome;
   notice("discord-test-result", "Checking Discord…");
   try {
-    notice("discord-test-result", await send("test_discord"));
+    const message = await send("test_discord");
+    result.dataset.outcome = "success";
+    notice("discord-test-result", "✓ " + message);
+    discordTestFeedback = setTimeout(() => notice("discord-test-result", ""), 4500);
   } catch (error) {
+    result.dataset.outcome = "error";
     notice("discord-test-result", String(error));
   } finally {
     discordTesting = false;
@@ -584,9 +594,22 @@ $("appearance").addEventListener("change", () => {
 $("show-paused").addEventListener("change", () => void act(() => send("show_paused", { enabled: $("show-paused").checked })));
 $("sharing").addEventListener("change", () => void act(() => send("share", { enabled: $("sharing").checked })));
 $("login").addEventListener("change", async () => {
-  const desired = $("login").checked;
-  const succeeded = await act(() => invoke("autostart", { enabled: desired }));
-  $("login").checked = succeeded ? desired : !desired;
+  const toggle = $("login");
+  const desired = toggle.checked;
+  toggle.disabled = true;
+  try {
+    toggle.checked = await invoke("autostart", { enabled: desired });
+    notice("settings-error", toggle.checked === desired ? "" : "Launch at Login registration did not change.");
+  } catch (error) {
+    try {
+      toggle.checked = await invoke("autostart", { enabled: null });
+    } catch {
+      toggle.indeterminate = true;
+    }
+    notice("settings-error", String(error));
+  } finally {
+    toggle.disabled = false;
+  }
 });
 $("update-check").addEventListener("click", () => void act(() => invoke("check")));
 $("update-install").addEventListener("click", () => void act(() => invoke("install")));
@@ -645,6 +668,7 @@ window.reelSignalPrepareOpen = (request) => {
   for (const section of $("settings").querySelectorAll("details[open]")) section.open = false;
   if (page !== "home") navigate("home");
   selectTab("general");
+  renderDiscord();
   void refresh();
   height = panelHeight();
   void invoke("present_panel", { request, height }).catch(console.error);

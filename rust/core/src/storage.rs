@@ -33,6 +33,7 @@ pub struct Settings {
     pub source: Option<Source>,
     pub appearance: Appearance,
     pub sharing: bool,
+    #[serde(default)]
     pub show_paused: bool,
     pub presence_visibility: PresenceVisibility,
     pub snooze: Option<Snooze>,
@@ -48,7 +49,7 @@ impl Default for Settings {
             source: None,
             appearance: Appearance::System,
             sharing: true,
-            show_paused: false,
+            show_paused: true,
             presence_visibility: PresenceVisibility::default(),
             snooze: None,
             movie_id: discord::MOVIE_ID.into(),
@@ -74,6 +75,24 @@ pub enum Appearance {
     Midnight,
     Daylight,
     Glass,
+}
+
+#[cfg(test)]
+#[test]
+fn fresh_settings_show_paused_and_existing_preferences_are_preserved() {
+    assert!(Settings::default().show_paused);
+    for (document, expected) in [
+        ("{}", false),
+        (r#"{"show_paused":false}"#, false),
+        (r#"{"show_paused":true}"#, true),
+    ] {
+        assert_eq!(
+            serde_json::from_str::<Settings>(document)
+                .unwrap()
+                .show_paused,
+            expected
+        );
+    }
 }
 
 pub struct Store {
