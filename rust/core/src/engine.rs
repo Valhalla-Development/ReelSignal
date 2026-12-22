@@ -54,6 +54,8 @@ pub struct Snapshot {
     pub quick_code: Option<String>,
     pub signing_in: bool,
     pub jellyfin_issue: Option<String>,
+    pub plex_signing_in: bool,
+    pub plex_servers: Vec<plex::account::ServerChoice>,
     pub trakt_issue: Option<String>,
     pub startup_issue: Option<String>,
     pub demo: bool,
@@ -79,6 +81,8 @@ impl Default for Snapshot {
             quick_code: None,
             signing_in: false,
             jellyfin_issue: None,
+            plex_signing_in: false,
+            plex_servers: Vec::new(),
             trakt_issue: None,
             startup_issue: None,
             demo: false,
@@ -93,6 +97,11 @@ pub enum Action {
         server: String,
         username: String,
         token: String,
+    },
+    PlexPin,
+    CancelPlexPin,
+    PlexSelect {
+        server: String,
     },
     JellyfinPassword {
         server: String,
@@ -200,6 +209,13 @@ impl Handle {
     }
 }
 
+struct PlexSignIn {
+    account: plex::account::Account,
+    pin: plex::account::Pin,
+    deadline: Instant,
+    check: Instant,
+}
+
 struct Quick {
     client: jellyfin::Jellyfin,
     challenge: jellyfin::Challenge,
@@ -228,6 +244,8 @@ pub struct Engine {
     requests: mpsc::Receiver<(Command, oneshot::Sender<Reply>)>,
     output: watch::Sender<Snapshot>,
     plex: Option<plex::Plex>,
+    plex_sign_in: Option<PlexSignIn>,
+    plex_candidates: Vec<plex::account::Server>,
     jellyfin: Option<jellyfin::Jellyfin>,
     trakt: Option<trakt::Token>,
     sign_in: Option<trakt::SignIn>,
@@ -273,6 +291,8 @@ impl Engine {
                 requests,
                 output,
                 plex: None,
+                plex_sign_in: None,
+                plex_candidates: Vec::new(),
                 jellyfin: None,
                 trakt: None,
                 sign_in: None,
@@ -310,6 +330,11 @@ impl Engine {
                 .as_ref()
                 .map(|quick| quick.check)
                 .unwrap_or_else(|| Instant::now() + WAIT);
+            let next_plex = self
+                .plex_sign_in
+                .as_ref()
+                .map(|flow| flow.check)
+                .unwrap_or_else(|| Instant::now() + WAIT);
             let outage = self.outage_deadlines.values().copied().min();
             let snooze_deadline = match self.state.settings.snooze {
                 Some(Snooze::Timed { until }) if until > now() => {
@@ -325,6 +350,7 @@ impl Engine {
                     self.next_trakt,
                     self.next_discord.unwrap_or_else(|| Instant::now() + WAIT),
                     next_quick,
+                    next_plex,
                     outage.unwrap_or_else(|| Instant::now() + WAIT),
                     snooze_deadline,
                 ]
@@ -368,6 +394,7 @@ impl Engine {
                         self.refresh_presence().await;
                     }
                     if next_quick <= Instant::now() { self.check_quick().await; }
+                    if next_plex <= Instant::now() { self.check_plex_pin().await; }
                     self.poll().await;
                     self.emit();
                 }
@@ -450,6 +477,53 @@ impl Engine {
             return Ok(None);
         }
         match action {
+            Action::PlexPin => {
+                self.cancel_plex_pin();
+                if self.state.settings.plex_client.is_empty() {
+                    let client_id = uuid::Uuid::new_v4().to_string();
+                    self.preferences(|settings| settings.plex_client = client_id)?;
+                }
+                let account = plex::account::Account::new(
+                    self.http.clone(),
+                    self.state.settings.plex_client.clone(),
+                );
+                let pin = account.create_pin().await.map_err(display)?;
+                let url = account.browser_url(&pin);
+                let now = Instant::now();
+                self.plex_sign_in = Some(PlexSignIn {
+                    deadline: now + Duration::from_secs(pin.expires_in.clamp(1, 600)),
+                    check: now + Duration::from_secs(3),
+                    account,
+                    pin,
+                });
+                self.state.plex_signing_in = true;
+                self.report(Source::Plex, Status::Checking, None);
+                return Ok(Some(url.to_string()));
+            }
+            Action::CancelPlexPin => self.cancel_plex_pin(),
+            Action::PlexSelect { server } => {
+                let options = self
+                    .plex_candidates
+                    .iter()
+                    .find(|candidate| candidate.choice.id == server)
+                    .map(|candidate| candidate.candidates.clone())
+                    .ok_or("Select a server returned by Plex.")?;
+                let mut connected = false;
+                for credential in options.into_iter().take(4) {
+                    let mut client = plex::Plex::new(self.http.clone(), credential.clone());
+                    if client.watching().await.is_ok() {
+                        self.save_plex(credential, client).await?;
+                        connected = true;
+                        break;
+                    }
+                }
+                if !connected {
+                    return Err(
+                        "Could not reach the selected Plex server over a direct secure connection."
+                            .into(),
+                    );
+                }
+            }
             Action::Plex {
                 server,
                 username,
@@ -459,12 +533,7 @@ impl Engine {
                     plex::Credentials::new(&server, &token, &username).map_err(display)?;
                 let mut client = plex::Plex::new(self.http.clone(), credential.clone());
                 client.watching().await.map_err(display)?;
-                self.store()?
-                    .save_secret(storage::PLEX, &credential)
-                    .map_err(display)?;
-                self.plex = Some(client);
-                self.connection(Source::Plex, true);
-                self.restart().await;
+                self.save_plex(credential, client).await?;
             }
             Action::JellyfinPassword {
                 server,
@@ -675,6 +744,63 @@ impl Engine {
             },
             None,
         );
+    }
+
+    fn cancel_plex_pin(&mut self) {
+        self.plex_sign_in = None;
+        self.plex_candidates.clear();
+        self.state.plex_signing_in = false;
+        self.state.plex_servers.clear();
+        if self.plex.is_none() {
+            self.report(Source::Plex, Status::SignedOut, None);
+        }
+    }
+
+    async fn check_plex_pin(&mut self) {
+        let Some(mut flow) = self.plex_sign_in.take() else {
+            return;
+        };
+        let result = if flow.deadline <= Instant::now() {
+            Err("Plex sign-in expired. Start again.".to_owned())
+        } else {
+            match flow.account.servers(&flow.pin).await {
+                Ok(None) | Err(Failure::Network(_)) => {
+                    flow.check = Instant::now() + Duration::from_secs(3);
+                    self.plex_sign_in = Some(flow);
+                    return;
+                }
+                Ok(Some(servers)) if servers.is_empty() => {
+                    Err("No direct secure Plex servers were found. Check your server or use Advanced setup.".to_owned())
+                }
+                Ok(Some(servers)) => Ok(servers),
+                Err(error) => Err(error.to_string()),
+            }
+        };
+        self.state.plex_signing_in = false;
+        match result {
+            Ok(servers) => {
+                self.state.plex_servers =
+                    servers.iter().map(|server| server.choice.clone()).collect();
+                self.plex_candidates = servers;
+                self.report(Source::Plex, Status::Checking, None);
+            }
+            Err(issue) => self.report(Source::Plex, Status::Unavailable, Some(issue)),
+        }
+    }
+
+    async fn save_plex(
+        &mut self,
+        credential: plex::Credentials,
+        client: plex::Plex,
+    ) -> Result<(), String> {
+        self.store()?
+            .save_secret(storage::PLEX, &credential)
+            .map_err(display)?;
+        self.cancel_plex_pin();
+        self.plex = Some(client);
+        self.connection(Source::Plex, true);
+        self.restart().await;
+        Ok(())
     }
 
     async fn save_jellyfin(&mut self, credential: jellyfin::Credentials) -> Result<(), String> {

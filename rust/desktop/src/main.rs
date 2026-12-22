@@ -162,12 +162,18 @@ async fn perform(
     engine: tauri::State<'_, Handle>,
     action: Action,
 ) -> Result<Option<String>, String> {
-    let sign_in = matches!(action, Action::Trakt { .. });
+    let sign_in = match &action {
+        Action::Trakt { .. } => Some(("Trakt", Action::CancelTrakt)),
+        Action::PlexPin => Some(("Plex", Action::CancelPlexPin)),
+        _ => None,
+    };
     let result = engine.action(action).await?;
-    if sign_in && let Some(url) = result {
+    if let (Some((provider, cancel)), Some(url)) = (sign_in, result.as_ref()) {
         if app.opener().open_url(url, None::<&str>).is_err() {
-            let _ = engine.action(Action::CancelTrakt).await;
-            return Err("Could not open the browser for Trakt sign-in.".into());
+            let _ = engine.action(cancel).await;
+            return Err(format!(
+                "Could not open the browser for {provider} sign-in."
+            ));
         }
         return Ok(None);
     }

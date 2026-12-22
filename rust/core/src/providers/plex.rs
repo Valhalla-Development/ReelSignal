@@ -5,6 +5,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use url::Url;
 
+#[path = "plex_account.rs"]
+pub mod account;
+
 const NAME: &str = "Plex";
 
 #[derive(Clone, Deserialize, Serialize)]

@@ -279,6 +279,18 @@ function preferences() {
   $("show-paused").checked = settings.show_paused;
   refreshMetadataFields(keys);
   if (services.Trakt.connected) $("trakt-form").hidden = true;
+  const discovered = snapshot.plex_servers || [];
+  const plexServers = $("plex-server");
+  const selectedPlex = plexServers.value;
+  if ([...plexServers.options].map((option) => option.value).join("\n") !== discovered.map((server) => server.id).join("\n")) {
+    plexServers.replaceChildren(...discovered.map((server) => new Option(server.name, server.id)));
+    if (discovered.some((server) => server.id === selectedPlex)) plexServers.value = selectedPlex;
+  }
+  $("plex-server-form").hidden = discovered.length === 0;
+  $("plex-sign-in").hidden = discovered.length > 0;
+  $("plex-sign-in").disabled = snapshot.plex_signing_in || pending.has("Plex");
+  text("plex-sign-in", snapshot.plex_signing_in ? "Waiting for browser…" : "Sign In to Plex");
+  if (services.Plex.connected) $("plex-setup").hidden = true;
   $("quick-instructions").hidden = !quick;
   text("quick-code", quick || "");
   if (quick && !quickWasVisible) $("jellyfin-form").hidden = true;
@@ -289,13 +301,15 @@ function preferences() {
     : snapshot.metadata.artwork_issue);
   for (const [name, row] of rows) {
     const service = services[name];
-    const waiting = name === "Trakt" && snapshot.signing_in;
+    const waiting = (name === "Trakt" && snapshot.signing_in) ||
+      (name === "Plex" && snapshot.plex_signing_in);
     const status = row.querySelector(".provider-status");
     status.dataset.status = service.status;
     status.textContent = waiting ? "Waiting for browser" : service.status.replace("SignedOut", "Signed out");
     const button = row.querySelector(".connection");
-    const editing = name === "Trakt" && !$("trakt-form").hidden || name === "Jellyfin" && quick ||
-      (name === "Plex" || name === "Jellyfin") && !$(name.toLowerCase() + "-form").hidden;
+    const editing = name === "Plex" && !$("plex-setup").hidden ||
+      name === "Trakt" && !$("trakt-form").hidden || name === "Jellyfin" && quick ||
+      name === "Jellyfin" && !$("jellyfin-form").hidden;
     button.textContent = pending.has(name) ? "Connecting…" :
       service.connected ? "Disconnect" : editing || waiting ? "Cancel" : "Connect";
     button.disabled = pending.has(name) || demo;
@@ -367,6 +381,20 @@ for (const [source, row] of rows) {
       preferences();
       return;
     }
+    if (source === "Plex") {
+      const setup = $("plex-setup");
+      delete localErrors.Plex;
+      setup.hidden = !setup.hidden;
+      if (setup.hidden) {
+        $("plex-manual").open = false;
+        $("plex-form").reset();
+        void act(() => send("cancel_plex_pin"), source);
+      } else {
+        $("plex-sign-in").focus();
+      }
+      preferences();
+      return;
+    }
     const form = $(source.toLowerCase() + "-form");
     delete localErrors[source];
     if (source === "Jellyfin" && snapshot.quick_code) {
@@ -387,12 +415,18 @@ $("trakt-form").addEventListener("submit", (event) => {
   }
 });
 
+$("plex-sign-in").addEventListener("click", () => void act(() => send("plex_pin"), "Plex"));
+$("plex-server-form").addEventListener("submit", (event) => {
+  event.preventDefault();
+  void act(() => send("plex_select", { server: $("plex-server").value }), "Plex");
+});
 $("plex-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   if (await act(() => send("plex", values(form)), "Plex")) {
     form.reset();
-    form.hidden = true;
+    $("plex-manual").open = false;
+    $("plex-setup").hidden = true;
     preferences();
   }
 });

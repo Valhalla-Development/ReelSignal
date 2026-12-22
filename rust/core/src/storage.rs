@@ -37,6 +37,7 @@ pub struct Settings {
     pub movie_id: String,
     pub series_id: String,
     pub trakt_client: String,
+    pub plex_client: String,
 }
 
 impl Default for Settings {
@@ -50,6 +51,7 @@ impl Default for Settings {
             movie_id: discord::MOVIE_ID.into(),
             series_id: discord::SERIES_ID.into(),
             trakt_client: String::new(),
+            plex_client: String::new(),
         }
     }
 }

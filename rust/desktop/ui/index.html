@@ -132,12 +132,22 @@
             <img src="assets/plex.svg" alt=""><div><strong>Plex</strong><small class="provider-status">Signed out</small></div>
             <button class="connection">Connect</button>
           </article>
-          <form id="plex-form" hidden>
+          <div id="plex-setup" class="setting-card stack" hidden>
+            <button id="plex-sign-in" type="button">Sign In to Plex</button>
+            <form id="plex-server-form" hidden>
+              <label>Plex Server <select id="plex-server"></select></label>
+              <button type="submit">Connect to Server</button>
+            </form>
+            <details id="plex-manual" class="advanced">
+              <summary>Advanced manual connection</summary>
+              <form id="plex-form">
             <label>Server URL <input name="server" placeholder="http://plex.local:32400" required></label>
             <label>Plex username <input name="username" autocomplete="username" required></label>
             <label>Plex token <input name="token" type="password" autocomplete="off" required></label>
-            <button type="submit">Save Plex Connection</button>
-          </form>
+                <button type="submit">Save Plex Connection</button>
+              </form>
+            </details>
+          </div>
           <p id="plex-error" class="error" role="alert" hidden></p>
           <label id="source-picker">Presence Source
             <select id="select-source"><option value="">Automatic</option><option>Plex</option><option>Jellyfin</option><option>Trakt</option></select>
