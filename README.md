@@ -10,7 +10,7 @@
     <a href="https://github.com/Valhalla-Development/ReelSignal/releases/latest"><img src="https://img.shields.io/github/v/release/Valhalla-Development/ReelSignal?style=for-the-badge&color=5865F2" alt="Latest release"></a>
     <a href="https://github.com/Valhalla-Development/ReelSignal/blob/main/LICENSE"><img src="https://img.shields.io/github/license/Valhalla-Development/ReelSignal?style=for-the-badge&color=blue" alt="GPL-3.0 licence"></a>
   </p>
-  <p><strong>macOS 14+</strong> · Apple Silicon &amp; Intel &nbsp; | &nbsp; <strong>Linux</strong> · x64 &amp; ARM64</p>
+  <p><strong>macOS 14+</strong> · Apple Silicon &nbsp; | &nbsp; <strong>Windows 11 and Linux</strong> · x64 &amp; ARM64</p>
   <p><a href="#installation">Installation</a> · <a href="#connect-a-service">Connections</a> · <a href="#artwork-and-ratings">Artwork &amp; ratings</a> · <a href="#build-from-source">Build from source</a></p>
 </div>
 
@@ -56,35 +56,24 @@ ReelSignal runs in your menu bar or system tray and updates your Discord activit
   </tr>
 </table>
 
-ReelSignal also supports custom Discord application IDs, a custom TMDB key and update checks on macOS and Linux.
+ReelSignal also supports custom Discord application IDs, custom metadata keys and signed update checks on macOS, Windows and Linux.
 
 <a id="installation"></a>
 
 ## 🛠️ Installation
 
-Download the latest build from [GitHub Releases](https://github.com/Valhalla-Development/ReelSignal/releases/latest). Discord's desktop app needs to be running in the same session as ReelSignal.
+Choose the Rust package for your OS and processor from [GitHub Releases](https://github.com/Valhalla-Development/ReelSignal/releases). The filenames use `aarch64` for ARM64 and `x86_64` for x64.
 
-### macOS
+| Platform | Package | Install |
+| --- | --- | --- |
+| macOS 14+, Apple Silicon | `darwin-aarch64.dmg` | Open the DMG, drag ReelSignal into Applications, then launch from Applications. |
+| Windows 11, x64 or ARM64 | `windows-…-nsis.exe` | Run the installer, then launch ReelSignal from Start. It uses Microsoft Edge WebView2. |
+| Debian 12+ and compatible Ubuntu/Pop!_OS, x64 or ARM64 | `linux-…-deb.deb` | From the download folder, install with `sudo apt install ./<filename>.deb`. |
+| Fedora, x64 or ARM64 | `linux-…-rpm.rpm` | From the download folder, install with `sudo dnf install ./<filename>.rpm`. |
 
-1. Download the **universal DMG** for Apple Silicon and Intel Macs.
-2. Open it and drag **ReelSignal** into **Applications**.
-3. Launch ReelSignal and click its icon in the menu bar.
+Click the icon in the menu bar or system tray. On Linux, use a desktop session with a StatusNotifier tray host and an unlocked Secret Service keyring. Wayland placement depends on the compositor's layer-shell support and the tray host's coordinates.
 
-ReelSignal is not notarised by Apple. If macOS blocks it on the first launch, open **System Settings → Privacy & Security** and use **Open Anyway** for ReelSignal.
-
-### Linux
-
-Choose the archive for your machine: **x64** for Intel or AMD, or **arm64** for 64-bit ARM. The Linux release is tested on Debian and Ubuntu-based systems and needs a desktop with a system tray or AppIndicator support. Wayland dropdown placement depends on desktop support for layer shell.
-
-Extract the archive, open the extracted folder in a terminal and run:
-
-```sh
-./install.sh
-```
-
-On Debian and Ubuntu, the installer checks for missing dependencies and installs them if needed. It will ask for your password when administrator access is required. On other distributions, install the equivalent GTK 3, Python GObject, AppIndicator, SVG, curl and XDG packages with your package manager.
-
-Launch **ReelSignal** from your application menu, then open it from the panel. The installer also registers the browser callback used by Trakt sign-in. The Wayland dropdown library is included in release builds.
+Keep official Discord desktop open in the same session. Linux tries the established desktop, Flatpak and Snap Discord sockets first, then the Vesktop Flatpak socket at `$XDG_RUNTIME_DIR/.flatpak/dev.vencord.Vesktop/xdg-run/discord-ipc-N`. The packaged app has completed a handshake and ping against that socket layout in a local fixture without a symlink. Other Vesktop distributions and other Discord clients are outside verified support.
 
 <a id="connect-a-service"></a>
 
@@ -110,14 +99,18 @@ For movies, ReelSignal uses the IMDb rating when OMDb provides one. Add your own
 
 ## 🔄 Updates
 
-ReelSignal checks for updates automatically and notifies you when one is available. You can also select **Check for Updates** in Settings. On Linux, use **Install Update** when it appears. If an update cannot be verified or installed, ReelSignal offers the download instead.
+ReelSignal checks for updates automatically. To check on demand, open **Settings → Check for Updates**. Signed builds select an asset for the installed package format and processor and verify its signature and version before use.
+
+- **macOS and Windows:** Use **Install and Relaunch** to apply a matching signed update.
+- **Fedora and Debian-based Linux:** Use **Download Verified Package**. ReelSignal verifies the download before saving it in Downloads. Quit ReelSignal, install the file with `dnf` or `apt` as above, then reopen it.
+- Local builds without an updater public key report that signed updates are unavailable. GitHub’s stable update feed offers stable releases; use the release page for prerelease downloads.
 
 ## 🔧 Troubleshooting
 
 - **No Discord activity:** Make sure Discord's desktop app is open in the same session, **Share on Discord** is enabled, and your selected source is connected and playing something.
 - **Trakt shows nothing:** Confirm that your player is scrobbling to the Trakt account connected to ReelSignal.
 - **No artwork or rating:** Open **Settings → View Log** to see which metadata lookup succeeded or failed. The viewer has current and previous logs, each capped at 512 KiB.
-- **No Linux panel icon:** Check that your desktop provides a system tray or AppIndicator support.
+- **No Linux panel icon:** Check that your desktop provides a StatusNotifier tray host.
 
 <a id="build-from-source"></a>
 
@@ -129,26 +122,13 @@ The Rust desktop app targets macOS, Windows and Linux. See the [Rust build and v
 cargo run --locked -p reelsignal --features custom-protocol
 ```
 
-The Swift/Xcode app and Python/GTK launcher below remain available as references for comparing the Rust version. The release installation instructions above describe the existing published builds.
-
-### Swift macOS reference
-
-Open `ReelSignal.xcodeproj` in Xcode, select the **ReelSignal** scheme and **My Mac**, then run the project. The app appears in the menu bar. A local build can use your own TMDB key in Settings.
-
-### Swift and GTK Linux reference
-
-Build the engine with Swift 6.1 or later:
+Run the workspace and panel checks from the repository root:
 
 ```sh
-swift build -c release --static-swift-stdlib
-```
-
-See [Linux/README.md](Linux/README.md) for packaging details and Linux dependencies.
-
-Run the project checks from the repository root:
-
-```sh
-Tests/run.sh
+cargo fmt --all -- --check
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace --all-targets
+node --test rust/desktop/tests/ui.test.mjs
 ```
 
 ## 🙏 Credits

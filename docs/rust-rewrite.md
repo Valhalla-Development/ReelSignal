@@ -13,7 +13,7 @@
 | Settings | Provider connections, selected source, metadata keys, custom Discord IDs, sharing, login item, updates and bounded diagnostics | Same roles, with XDG login and log locations |
 | Updates | Daily/manual release checks, Sparkle signed installation in configured packages, browser fallback | Daily/manual release checks, verified packaged updates and browser fallback |
 
-The checked-in [menu screenshot](images/menu-bar.png) defines the playback panel's size, content and visual hierarchy. The [Discord screenshot](images/discord-presence.png) shows the output for active TV playback. The Swift app and Linux launcher remain in the checkout as the parity reference.
+The checked-in [menu screenshot](images/menu-bar.png) defines the playback panel's size, content and visual hierarchy. The [Discord screenshot](images/discord-presence.png) shows the output for active TV playback. The original macOS and Linux parity reference is preserved at the v0.1.12 tag.
 
 ## Build and run the Rust app
 
@@ -35,11 +35,10 @@ For packaged builds, run the following commands from `rust/desktop` using Node.j
 
 | Platform | Prerequisites | Local bundle command |
 | --- | --- | --- |
-| macOS 14+ | Xcode command-line tools | `npx --yes @tauri-apps/cli@2 build --bundles app,dmg -- --locked` |
-| macOS universal | Xcode command-line tools and both Rust macOS architecture targets | `npx --yes @tauri-apps/cli@2 build --target universal-apple-darwin --bundles app,dmg -- --locked` |
-| Windows | Visual Studio C++ Build Tools with the Windows SDK, Rust MSVC target, Microsoft Edge WebView2 | `npx --yes @tauri-apps/cli@2 build --bundles nsis -- --locked` |
-| Debian 12+ and Ubuntu | GTK 3, WebKitGTK 4.1, Ayatana AppIndicator, D-Bus and an unlocked Secret Service keyring | `npx --yes @tauri-apps/cli@2 build --bundles deb,appimage -- --locked` |
-| Fedora | GTK 3, WebKitGTK 4.1, GTK layer-shell, D-Bus and an unlocked Secret Service keyring | `npx --yes @tauri-apps/cli@2 build --bundles rpm -- --locked` |
+| macOS 14+ | Xcode command-line tools | `npx --yes @tauri-apps/cli@2.13.1 build --bundles app,dmg -- --locked` |
+| Windows | Visual Studio C++ Build Tools with the Windows SDK, Rust MSVC target, Microsoft Edge WebView2 | `npx --yes @tauri-apps/cli@2.13.1 build --bundles nsis -- --locked` |
+| Debian 12+ and Ubuntu | GTK 3, WebKitGTK 4.1, Ayatana AppIndicator, D-Bus and an unlocked Secret Service keyring | `npx --yes @tauri-apps/cli@2.13.1 build --bundles deb -- --locked` |
+| Fedora | GTK 3, WebKitGTK 4.1, GTK layer-shell, D-Bus and an unlocked Secret Service keyring | `npx --yes @tauri-apps/cli@2.13.1 build --bundles rpm -- --locked` |
 
 Debian/Ubuntu developers can install the native build libraries with `sudo apt install build-essential libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev`. The [Tauri prerequisites](https://v2.tauri.app/start/prerequisites/) cover equivalent packages for other distributions. On Linux, start the installed app and click the ReelSignal tray icon to toggle the popout. Quit is in the playback footer. The desktop must provide a StatusNotifier tray host. Placement uses the coordinates sent by that host. On Wayland the compact surface uses version 4 or newer of the layer-shell protocol. If the tray host supplies no coordinates, layer-shell placement uses the top-right area of the primary output, as in the GTK reference. Compositors without compatible layer-shell choose the ordinary window's position.
 
@@ -49,8 +48,8 @@ Use an installed bundle for browser callback testing. It registers `reelsignal:/
 
 - Open **Settings → Connections** to connect a playback service. ReelSignal uses Keychain on macOS, Credential Manager on Windows and Secret Service on Linux.
 - For local artwork, add a TMDB credential in Settings. To supply default artwork access in packaged builds, provide the existing release build variable `REELSIGNAL_TMDB_KEY`. A user key takes precedence. An OMDb key is optional.
-- ReelSignal checks for updates at startup and daily. It can install updates when configured with a Tauri updater public key and a matching signed asset for its platform. Signed release builds use a local Tauri configuration override with `bundle.createUpdaterArtifacts` enabled and `plugins.updater.pubkey` set. The release must include the generated signatures and a compatible `latest.json` manifest. Installation requires the signed version to match the offered version. Without signed assets, ReelSignal opens the release download for a compatible platform package. See [Tauri updater configuration](https://v2.tauri.app/plugin/updater/).
-- The Xcode scheme and prior Linux installer target the reference implementations. They can still be used to compare existing release behavior.
+- ReelSignal checks for updates at startup and daily. The pinned Tauri updater verifies the package signature against the configured public key and requires the signature to bind the offered version. macOS and Windows apply the matching update and relaunch. DEB and RPM builds save a verified package in Downloads for installation through the package manager. A configured build reports missing, invalid or incompatible update metadata in Settings. See [Tauri updater configuration](https://v2.tauri.app/plugin/updater/).
+- Use the tagged reference commit to reproduce previous release builds.
 
 ## Local verification
 
@@ -79,7 +78,7 @@ The macOS branch uses an AppKit status item with the system `play.tv` symbol. Ru
 The debug fixture has a separate bundle identifier and no Trakt URL registration. Build it from `rust/desktop`:
 
 ```sh
-npx --yes @tauri-apps/cli@2 build --debug --bundles app \
+npx --yes @tauri-apps/cli@2.13.1 build --debug --bundles app \
   --config '{"productName":"ReelSignal Rust Fixture","identifier":"org.valhalladev.ReelSignal.RustFixture","plugins":{"deep-link":{"desktop":{"schemes":[]}}}}' \
   -- --locked
 ```
