@@ -89,6 +89,8 @@ Open **Settings → Connections** and connect your playback service.
 
 Start a film or episode, keep Discord open and enable **Share on Discord** in ReelSignal's settings. The menu shows the current playback and connection status. If you connect more than one service, **Presence Source** lets you select one or use **Automatic**, which checks Plex, Jellyfin and then Trakt for active playback.
 
+The default Discord applications include the `reelsignal_playback` image for titles without a poster. A custom Discord application would need that asset uploaded separately. ReelSignal omits the large image when a custom application has no poster.
+
 <a id="artwork-and-ratings"></a>
 
 ## 🎨 Artwork and Ratings

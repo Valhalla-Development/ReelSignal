@@ -20,18 +20,6 @@ impl Source {
             Self::Trakt => "Trakt",
         }
     }
-
-    fn fallback_art(self) -> &'static str {
-        match self {
-            Self::Plex => {
-                "https://www.plex.tv/wp-content/themes/plex/assets/img/favicons/plex-192.png"
-            }
-            Self::Jellyfin => {
-                "https://raw.githubusercontent.com/jellyfin/jellyfin-ux/master/logos/PNG-4x/jellyfin-icon--color-on-dark.png"
-            }
-            Self::Trakt => "trakt",
-        }
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -86,7 +74,7 @@ impl Playback {
         self
     }
 
-    pub fn activity(&self, metadata: &Metadata) -> Value {
+    pub fn activity(&self, metadata: &Metadata, application_id: &str) -> Value {
         let details = match self.year {
             Some(year) => format!("{} ({year})", self.title),
             None => self.title.clone(),
@@ -114,11 +102,21 @@ impl Playback {
             "details": details,
             "timestamps": {"start": self.start, "end": self.end},
             "assets": {
-                "large_image": metadata.poster.as_deref().unwrap_or_else(|| self.source.fallback_art()),
                 "small_image": metadata.still.as_deref().unwrap_or("play"),
             },
             "buttons": [{"label": format!("View on {}", self.source.name()), "url": self.link}],
         });
+        let default_app = matches!(
+            application_id,
+            crate::discord::MOVIE_ID | crate::discord::SERIES_ID
+        );
+        if let Some(image) = metadata
+            .poster
+            .as_deref()
+            .or(default_app.then_some("reelsignal_playback"))
+        {
+            activity["assets"]["large_image"] = json!(image);
+        }
         if let Some(state) = state {
             activity["state"] = json!(state);
         }
@@ -207,9 +205,12 @@ mod tests {
             }),
             ..Default::default()
         };
-        let activity = movie(Source::Plex).activity(&metadata);
+        let activity = movie(Source::Plex).activity(&metadata, crate::discord::MOVIE_ID);
         metadata.rating.as_mut().unwrap().tmdb = true;
-        assert_eq!(movie(Source::Plex).activity(&metadata)["state"], "⭐ 8.3");
+        assert_eq!(
+            movie(Source::Plex).activity(&metadata, crate::discord::MOVIE_ID)["state"],
+            "⭐ 8.3"
+        );
         assert_eq!(activity["type"], 3);
         assert_eq!(activity["status_display_type"], 2);
         assert_eq!(activity["details"], "Arrival (2016)");
@@ -218,11 +219,41 @@ mod tests {
         assert_eq!(activity["buttons"][0]["label"], "View on Plex");
         assert!(
             !movie(Source::Plex)
-                .activity(&Metadata::default())
+                .activity(&Metadata::default(), crate::discord::MOVIE_ID)
                 .as_object()
                 .unwrap()
                 .contains_key("state")
         );
+    }
+
+    #[test]
+    fn defaults_use_shared_art_and_custom_apps_preserve_real_posters() {
+        let still = "https://image.tmdb.org/t/p/w500/still.jpg";
+        let poster = "https://image.tmdb.org/t/p/w500/poster.jpg";
+        for source in Source::PRIORITY {
+            let item = movie(source);
+            let mut metadata = Metadata {
+                still: Some(still.into()),
+                ..Default::default()
+            };
+            for id in [crate::discord::MOVIE_ID, crate::discord::SERIES_ID] {
+                let activity = item.activity(&metadata, id);
+                assert_eq!(activity["assets"]["large_image"], "reelsignal_playback");
+                assert_eq!(activity["assets"]["small_image"], still);
+            }
+            assert!(
+                item.activity(&metadata, "123")["assets"]
+                    .get("large_image")
+                    .is_none()
+            );
+            metadata.poster = Some(poster.into());
+            for id in [crate::discord::MOVIE_ID, crate::discord::SERIES_ID, "123"] {
+                assert_eq!(
+                    item.activity(&metadata, id)["assets"]["large_image"],
+                    poster
+                );
+            }
+        }
     }
 
     #[test]
@@ -240,6 +271,9 @@ mod tests {
         };
         let localized = item.clone().localized(&metadata);
         assert_eq!(localized.metadata_key(), item.metadata_key());
-        assert_eq!(localized.activity(&metadata)["state"], "S4 E7 · Translated");
+        assert_eq!(
+            localized.activity(&metadata, crate::discord::MOVIE_ID)["state"],
+            "S4 E7 · Translated"
+        );
     }
 }

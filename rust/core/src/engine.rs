@@ -830,7 +830,7 @@ impl Engine {
             if self.state.discord == Status::Connected || self.discord_due(&id, Instant::now()) {
                 let result = self
                     .discord
-                    .publish(&id, item.activity(&details.metadata))
+                    .publish(&id, item.activity(&details.metadata, &id))
                     .await;
                 self.discord_status(&id, result);
             }
