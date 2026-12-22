@@ -14,6 +14,7 @@ use std::{
 };
 use tokio::{
     sync::{mpsc, oneshot, watch},
+    task::JoinHandle,
     time::{Instant, sleep_until},
 };
 use url::Url;
@@ -172,6 +173,17 @@ struct Quick {
     check: Instant,
 }
 
+struct PendingMetadata {
+    key: String,
+    task: JoinHandle<metadata::Details>,
+}
+
+impl Drop for PendingMetadata {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
 pub struct Engine {
     store: Option<Store>,
     http: Client,
@@ -193,6 +205,7 @@ pub struct Engine {
     trakt_failures: u32,
     cache: HashMap<String, (metadata::Details, Instant)>,
     last_rating_log: Option<String>,
+    pending_metadata: Option<PendingMetadata>,
     next_local: Instant,
     next_trakt: Instant,
     next_discord: Option<Instant>,
@@ -231,6 +244,7 @@ impl Engine {
                 trakt_failures: 0,
                 cache: HashMap::new(),
                 last_rating_log: None,
+                pending_metadata: None,
                 next_local: time,
                 next_trakt: time,
                 next_discord: Some(time),
@@ -271,6 +285,7 @@ impl Engine {
                 .unwrap()
             };
             tokio::select! {
+                biased;
                 request = self.requests.recv() => {
                     let Some((command, reply)) = request else { break };
                     let quitting = matches!(command, Command::Action(Action::Quit));
@@ -285,6 +300,19 @@ impl Engine {
                     self.emit();
                     let _ = reply.send(result);
                     if quitting { break; }
+                }
+                result = async {
+                    match self.pending_metadata.as_mut() {
+                        Some(pending) => (&mut pending.task).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let pending = self.pending_metadata.take().expect("pending metadata task");
+                    if let Ok(details) = result {
+                        self.cache_metadata(pending.key.clone(), details);
+                        self.refresh_presence().await;
+                        self.emit();
+                    }
                 }
                 () = sleep_until(deadline), if !self.state.demo => {
                     if outage.is_some_and(|deadline| deadline <= Instant::now()) {
@@ -486,6 +514,7 @@ impl Engine {
                 }
                 self.credentials = keys;
                 self.state.keys = self.credentials.saved();
+                self.pending_metadata = None;
                 self.cache.clear();
                 self.restart().await;
             }
@@ -779,6 +808,7 @@ impl Engine {
         if let Some(item) = item {
             self.publish(item).await;
         } else {
+            self.pending_metadata = None;
             let _ = self.discord.clear().await;
             self.state.playback = None;
             self.state.metadata = Metadata::default();
@@ -816,32 +846,52 @@ impl Engine {
         self.discord_id != id || self.next_discord.is_some_and(|deadline| deadline <= now)
     }
 
-    async fn publish(&mut self, item: Playback) {
-        let key = item.metadata_key();
+    fn queue_metadata(&mut self, item: &Playback, key: &str) {
+        if self
+            .pending_metadata
+            .as_ref()
+            .is_some_and(|pending| pending.key == key)
+        {
+            return;
+        }
+        self.pending_metadata = None;
         if self
             .cache
-            .get(&key)
-            .is_none_or(|(_, expiry)| *expiry <= Instant::now())
+            .get(key)
+            .is_some_and(|(_, expires)| *expires > Instant::now())
         {
-            let lookup = Lookup::new(
-                self.http.clone(),
-                self.credentials.clone(),
-                self.language.clone(),
-                &self.bundled_tmdb,
-            );
-            let details = lookup.get(&item).await;
-            if let Some(issue) = &details.metadata.artwork_issue {
-                self.record("TMDB", issue);
-            }
-            let deadline = Instant::now() + details.ttl;
-            if self.cache.len() >= 32 {
-                self.cache.retain(|_, (_, expiry)| *expiry > Instant::now());
-                if self.cache.len() >= 32 {
-                    self.cache.clear();
-                }
-            }
-            self.cache.insert(key.clone(), (details, deadline));
+            return;
         }
+        let lookup = Lookup::new(
+            self.http.clone(),
+            self.credentials.clone(),
+            self.language.clone(),
+            &self.bundled_tmdb,
+        );
+        let item = item.clone();
+        self.pending_metadata = Some(PendingMetadata {
+            key: key.to_owned(),
+            task: tokio::spawn(async move { lookup.get(&item).await }),
+        });
+    }
+
+    fn cache_metadata(&mut self, key: String, details: metadata::Details) {
+        if let Some(issue) = &details.metadata.artwork_issue {
+            self.record("TMDB", issue);
+        }
+        if self.cache.len() >= 32 {
+            self.cache.retain(|_, (_, expiry)| *expiry > Instant::now());
+            if self.cache.len() >= 32 {
+                self.cache.clear();
+            }
+        }
+        let deadline = Instant::now() + details.ttl;
+        self.cache.insert(key, (details, deadline));
+    }
+
+    async fn publish(&mut self, item: Playback) {
+        let key = item.metadata_key();
+        self.queue_metadata(&item, &key);
         if item.end <= now() {
             let _ = self.discord.clear().await;
             self.state.playback = None;
@@ -849,16 +899,19 @@ impl Engine {
             self.state.message = "Nothing playing".into();
             return;
         }
-        let (details, _) = &self.cache[&key];
-        if self.last_rating_log != details.rating_log {
-            if let Some(log) = &details.rating_log {
-                self.record("Ratings", log);
-            }
-            self.last_rating_log = details.rating_log.clone();
+        let details = self.cache.get(&key).map(|(details, _)| details);
+        let rating_log = details.and_then(|details| details.rating_log.clone());
+        if let Some(log) = rating_log
+            .as_ref()
+            .filter(|_| self.last_rating_log != rating_log)
+        {
+            self.record("Ratings", log);
         }
-        let item = item.localized(&details.metadata);
+        self.last_rating_log = rating_log;
+        let metadata = details.map_or_else(Metadata::default, |details| details.metadata.clone());
+        let item = item.localized(&metadata);
         self.state.message.clone_from(&item.title);
-        self.state.metadata.clone_from(&details.metadata);
+        self.state.metadata = metadata;
         if self.state.settings.sharing && !self.update_quiescent {
             let id = match item.content {
                 Content::Movie => self.state.settings.movie_id.clone(),
@@ -867,7 +920,7 @@ impl Engine {
             if self.state.discord == Status::Connected || self.discord_due(&id, Instant::now()) {
                 let result = self
                     .discord
-                    .publish(&id, item.activity(&details.metadata, &id))
+                    .publish(&id, item.activity(&self.state.metadata, &id))
                     .await;
                 self.discord_status(&id, result);
             }
@@ -945,6 +998,47 @@ impl Engine {
             }
         }
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn stopping_playback_cancels_pending_metadata() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    engine.state.settings.sharing = false;
+    engine
+        .discord_id
+        .clone_from(&engine.state.settings.movie_id);
+    let source = Source::Trakt;
+    let item = Playback {
+        source,
+        title: "Playback fixture".into(),
+        year: None,
+        imdb: None,
+        tmdb: None,
+        content: Content::Movie,
+        link: Url::parse("https://example.test/watch").unwrap(),
+        start: now(),
+        end: now() + 600,
+        item_id: None,
+    };
+    engine.store_report(source, Ok(Some(item.clone())));
+    let task = tokio::spawn(std::future::pending::<metadata::Details>());
+    let abort_handle = task.abort_handle();
+    engine.pending_metadata = Some(PendingMetadata {
+        key: item.metadata_key(),
+        task,
+    });
+
+    tokio::time::timeout(Duration::from_millis(250), engine.refresh_presence())
+        .await
+        .expect("playback must not await enrichment");
+    assert!(engine.state.playback.is_some());
+    engine.store_report(source, Ok(None));
+    engine.refresh_presence().await;
+    assert!(engine.state.playback.is_none());
+    assert!(engine.pending_metadata.is_none());
+    tokio::task::yield_now().await;
+    assert!(abort_handle.is_finished());
 }
 
 #[cfg(test)]
