@@ -206,7 +206,58 @@ fn autostart(
         Some(false) => login.disable().map_err(error)?,
         None => {}
     }
-    login.is_enabled().map_err(error)
+    let registered = login.is_enabled().map_err(error)?;
+    #[cfg(target_os = "macos")]
+    if registered {
+        return launch_agent_enabled(&app.package_info().name);
+    }
+    Ok(registered)
+}
+
+#[cfg(target_os = "macos")]
+fn launch_agent_enabled(label: &str) -> Result<bool, String> {
+    use std::process::Command;
+    let unavailable = || "Could not read the macOS Launch at Login registration.".to_owned();
+    let out = Command::new("/usr/bin/id")
+        .arg("-u")
+        .output()
+        .map_err(|_| unavailable())?;
+    if !out.status.success() {
+        return Err(unavailable());
+    }
+    let uid = std::str::from_utf8(&out.stdout)
+        .map_err(|_| unavailable())?
+        .trim()
+        .parse::<u32>()
+        .map_err(|_| unavailable())?;
+    let out = Command::new("/bin/launchctl")
+        .args(["print-disabled", &format!("gui/{uid}")])
+        .output()
+        .map_err(|_| unavailable())?;
+    if !out.status.success() {
+        return Err(unavailable());
+    }
+    let list = std::str::from_utf8(&out.stdout).map_err(|_| unavailable())?;
+    Ok(!launch_agent_disabled(list, label))
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn launch_agent_disabled(list: &str, label: &str) -> bool {
+    list.lines()
+        .filter_map(|line| line.trim().split_once("=>"))
+        .any(|(key, value)| {
+            key.trim().trim_matches('"') == label
+                && matches!(value.trim().trim_end_matches(','), "disabled" | "true")
+        })
+}
+
+#[cfg(test)]
+#[test]
+fn launch_agent_status_matches_the_exact_label_and_disabled_override() {
+    let list = "disabled services = {\n \"ReelSignal Nuvio Test\" => disabled\n \"ReelSignal\" => enabled\n}";
+    assert!(launch_agent_disabled(list, "ReelSignal Nuvio Test"));
+    assert!(!launch_agent_disabled(list, "ReelSignal"));
+    assert!(!launch_agent_disabled(list, "ReelSignal Nuvio"));
 }
 
 #[tauri::command]
