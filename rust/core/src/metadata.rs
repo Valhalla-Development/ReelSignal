@@ -2,7 +2,7 @@ use crate::{
     Content, Metadata, Playback, Rating,
     providers::{Failure, append, decode, status_error},
 };
-use reqwest::{Client, StatusCode};
+use reqwest::{Client, RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::time::Duration;
 use url::Url;
@@ -285,23 +285,95 @@ impl Lookup {
         if imdb {
             request = request.query(&[("external_source", "imdb_id")]);
         }
-        let token = self.credentials.tmdb_key.trim();
-        if token
-            .get(..7)
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bearer "))
-        {
-            request = request.bearer_auth(token[7..].trim());
-        } else if token.split('.').count() == 3 {
-            request = request.bearer_auth(token);
-        } else {
-            request = request.query(&[("api_key", token)]);
-        }
-        let response = request.send().await.map_err(|_| Failure::Network("TMDB"))?;
+        let response = tmdb_auth(request, &self.credentials.tmdb_key)
+            .send()
+            .await
+            .map_err(|_| Failure::Network("TMDB"))?;
         if response.status() == StatusCode::OK {
             decode(response, "TMDB").await
         } else {
             Err(status_error(&response, "TMDB"))
         }
+    }
+}
+
+fn tmdb_auth(request: RequestBuilder, token: &str) -> RequestBuilder {
+    let token = token.trim();
+    if token
+        .get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("bearer "))
+    {
+        request.bearer_auth(token[7..].trim())
+    } else if token.split('.').count() == 3 {
+        request.bearer_auth(token)
+    } else {
+        request.query(&[("api_key", token)])
+    }
+}
+
+#[derive(Deserialize)]
+struct TmdbAuthentication {
+    success: bool,
+}
+
+async fn checked_response(
+    request: RequestBuilder,
+    provider: &str,
+) -> Result<reqwest::Response, String> {
+    let response = request.send().await.map_err(|error| {
+        if error.is_timeout() {
+            format!("{provider} did not respond in time. Try again.")
+        } else {
+            format!("Could not reach {provider}. Check your connection and try again.")
+        }
+    })?;
+    match response.status() {
+        StatusCode::OK => Ok(response),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(rejected(provider)),
+        StatusCode::TOO_MANY_REQUESTS => Err(format!(
+            "{provider} is rate limiting requests. Try again later."
+        )),
+        _ => Err(format!("{provider} is unavailable. Try again later.")),
+    }
+}
+
+fn rejected(provider: &str) -> String {
+    format!("{provider} rejected this credential. Your settings were kept.")
+}
+
+impl Lookup {
+    pub async fn validate_keys(&self) -> Result<(), String> {
+        let check_tmdb = async {
+            let key = self.credentials.tmdb_key.trim();
+            if key.is_empty() {
+                return Ok(());
+            }
+            let request = tmdb_auth(self.http.get(append(&self.tmdb, &["authentication"])), key);
+            let response = checked_response(request, "TMDB").await?;
+            let result: TmdbAuthentication = decode(response, "TMDB")
+                .await
+                .map_err(|error| error.to_string())?;
+            result.success.then_some(()).ok_or_else(|| rejected("TMDB"))
+        };
+        let check_omdb = async {
+            let key = self.credentials.omdb_key.trim();
+            if key.is_empty() {
+                return Ok(());
+            }
+            // Public reference title used only for credential verification.
+            let request = self
+                .http
+                .get(self.omdb.clone())
+                .query(&[("apikey", key), ("i", "tt0111161")]);
+            let response = checked_response(request, "OMDb").await?;
+            let result: OmdbMovie = decode(response, "OMDb")
+                .await
+                .map_err(|error| error.to_string())?;
+            (result.response == "True")
+                .then_some(())
+                .ok_or_else(|| rejected("OMDb"))
+        };
+        tokio::try_join!(check_tmdb, check_omdb).map(|_| ())
     }
 }
 
@@ -345,6 +417,81 @@ mod tests {
         Source,
         providers::{fixture::serve, http_client},
     };
+
+    #[tokio::test]
+    async fn validates_tmdb_key_and_bearer_at_authentication() {
+        for (credential, expected) in [
+            ("fixture-v3-key", "api_key=fixture-v3-key"),
+            (
+                "Bearer fixture-read-token",
+                "authorization: Bearer fixture-read-token",
+            ),
+        ] {
+            let (base, task) = serve(&[("200 OK", r#"{"success":true}"#)]);
+            let mut lookup = Lookup::new(
+                http_client(),
+                Credentials {
+                    tmdb_key: credential.into(),
+                    ..Default::default()
+                },
+                "en-US".into(),
+                "",
+            );
+            lookup.tmdb = base;
+            lookup.validate_keys().await.unwrap();
+            let requests = task.join().unwrap();
+            assert!(requests[0].starts_with("GET /proxy/authentication"));
+            assert!(requests[0].contains(expected));
+        }
+    }
+
+    #[tokio::test]
+    async fn rejected_rate_limited_and_offline_metadata_keys_are_distinct() {
+        for (status, expected) in [
+            ("401 Unauthorized", "rejected"),
+            ("429 Too Many Requests", "rate limiting"),
+        ] {
+            let (base, task) = serve(&[(status, r#"{}"#)]);
+            let mut lookup = Lookup::new(
+                http_client(),
+                Credentials {
+                    tmdb_key: "test-key".into(),
+                    ..Default::default()
+                },
+                "en-US".into(),
+                "",
+            );
+            lookup.tmdb = base;
+            assert!(lookup.validate_keys().await.unwrap_err().contains(expected));
+            task.join().unwrap();
+            assert!(
+                lookup
+                    .validate_keys()
+                    .await
+                    .unwrap_err()
+                    .contains("Could not reach")
+            );
+            lookup.credentials.tmdb_key.clear();
+            lookup.validate_keys().await.unwrap();
+        }
+
+        let (base, task) = serve(&[(
+            "200 OK",
+            r#"{"Response":"False","Error":"Invalid API key!"}"#,
+        )]);
+        let mut lookup = Lookup::new(
+            http_client(),
+            Credentials {
+                omdb_key: "test-key".into(),
+                ..Default::default()
+            },
+            "en-US".into(),
+            "",
+        );
+        lookup.omdb = base;
+        assert_eq!(lookup.validate_keys().await.unwrap_err(), rejected("OMDb"));
+        task.join().unwrap();
+    }
 
     #[tokio::test]
     async fn resolves_an_imdb_episode_through_its_exact_tmdb_show() {

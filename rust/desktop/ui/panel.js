@@ -169,6 +169,9 @@ function playback() {
   renderDiscord();
 
   if (item) {
+    notice("home-artwork-issue", !demo && snapshot.tmdb_configured === false
+      ? "Add a TMDB credential in Settings for title, artwork and ratings."
+      : "");
     const { content } = item;
     text("title", item.title);
     const type = content.kind === "episode" ? "Series" : "Movie";
@@ -242,7 +245,9 @@ function preferences() {
   if (quick && !quickWasVisible) $("jellyfin-form").hidden = true;
   quickWasVisible = Boolean(quick);
   notice("app-issue", issue);
-  notice("artwork-issue", snapshot.metadata.artwork_issue);
+  notice("artwork-issue", snapshot.tmdb_configured === false && !demo
+    ? "Add a TMDB credential for artwork and ratings. Playback works without it."
+    : snapshot.metadata.artwork_issue);
   for (const [name, row] of rows) {
     const service = services[name];
     const waiting = name === "Trakt" && snapshot.signing_in;

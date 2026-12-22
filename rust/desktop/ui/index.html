@@ -48,6 +48,7 @@
             </span>
             <svg class="open-icon" aria-hidden="true"><use href="#external"/></svg>
           </button>
+          <small id="home-artwork-issue" hidden></small>
           <div class="progress">
             <progress id="played" aria-label="Playback progress" max="1" value="0"></progress>
             <div class="progress-times">
@@ -82,7 +83,7 @@
             <label>OMDb API key <input name="omdb" type="password" autocomplete="off"></label>
             <label>TMDB API key <input name="tmdb" type="password" autocomplete="off"></label>
             <button type="submit" disabled>Save Metadata Keys</button>
-            <small id="artwork-issue" hidden></small>
+            <small id="artwork-issue" role="status" hidden></small>
           </form>
         </details>
         <div class="setting-card toggle-list">

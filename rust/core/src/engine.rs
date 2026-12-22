@@ -50,6 +50,7 @@ pub struct Snapshot {
     pub message: String,
     pub settings: storage::Settings,
     pub keys: (bool, bool),
+    pub tmdb_configured: bool,
     pub quick_code: Option<String>,
     pub signing_in: bool,
     pub jellyfin_issue: Option<String>,
@@ -74,6 +75,7 @@ impl Default for Snapshot {
             message: "No playback service connected".into(),
             settings: storage::Settings::default(),
             keys: (false, false),
+            tmdb_configured: false,
             quick_code: None,
             signing_in: false,
             jellyfin_issue: None,
@@ -157,6 +159,7 @@ type Requests = mpsc::Sender<(Command, oneshot::Sender<Reply>)>;
 pub struct Handle {
     tx: Requests,
     snapshot: watch::Receiver<Snapshot>,
+    http: Client,
 }
 
 impl Handle {
@@ -165,6 +168,17 @@ impl Handle {
     }
 
     pub async fn action(&self, action: Action) -> Reply {
+        if let Action::Metadata { omdb, tmdb } = &action
+            && !self.snapshot.borrow().demo
+        {
+            let credentials = metadata::Credentials {
+                omdb_key: omdb.as_deref().unwrap_or_default().trim().to_owned(),
+                tmdb_key: tmdb.as_deref().unwrap_or_default().trim().to_owned(),
+            };
+            Lookup::new(self.http.clone(), credentials, String::new(), "")
+                .validate_keys()
+                .await?;
+        }
         self.request(Command::Action(action)).await
     }
 
@@ -238,12 +252,17 @@ impl Engine {
         } else {
             Snapshot::default()
         };
+        let state = Snapshot {
+            tmdb_configured: !bundled_tmdb.trim().is_empty(),
+            ..state
+        };
         let (output, snapshot) = watch::channel(state.clone());
+        let http = http_client();
         let time = Instant::now();
         (
             Self {
                 store: None,
-                http: http_client(),
+                http: http.clone(),
                 language,
                 bundled_tmdb,
                 credentials: metadata::Credentials::default(),
@@ -269,7 +288,7 @@ impl Engine {
                 next_discord: Some(time),
                 discord_id: String::new(),
             },
-            Handle { tx, snapshot },
+            Handle { tx, snapshot, http },
         )
     }
 
@@ -391,6 +410,7 @@ impl Engine {
             Err(error) => self.state.startup_issue = Some(error.to_string()),
         }
         self.state.keys = self.credentials.saved();
+        self.state.tmdb_configured = self.state.keys.1 || !self.bundled_tmdb.trim().is_empty();
     }
 
     fn load_result<T>(
@@ -569,6 +589,8 @@ impl Engine {
                 }
                 self.credentials = keys;
                 self.state.keys = self.credentials.saved();
+                self.state.tmdb_configured =
+                    self.state.keys.1 || !self.bundled_tmdb.trim().is_empty();
                 self.pending_metadata = None;
                 self.cache.clear();
                 self.restart().await;
