@@ -3,7 +3,7 @@ use crate::{
     discord::{self, Discord},
     metadata::{self, Lookup},
     now, preferred_playback,
-    providers::{Failure, http_client, jellyfin, plex, trakt},
+    providers::{Failure, http_client, jellyfin, kodi, plex, trakt},
     storage::{self, Snooze, Store},
 };
 use reqwest::Client;
@@ -131,6 +131,11 @@ pub enum Action {
         server: String,
     },
     CancelJellyfin,
+    Kodi {
+        server: String,
+        username: String,
+        password: String,
+    },
     Emby {
         server: String,
         username: String,
@@ -277,6 +282,7 @@ pub struct Engine {
     plex_candidates: Vec<plex::account::Server>,
     jellyfin: Option<jellyfin::Jellyfin>,
     emby: Option<jellyfin::Jellyfin>,
+    kodi: Option<kodi::Kodi>,
     trakt: Option<trakt::Token>,
     sign_in: Option<trakt::SignIn>,
     quick: Option<Quick>,
@@ -325,6 +331,7 @@ impl Engine {
                 plex_candidates: Vec::new(),
                 jellyfin: None,
                 emby: None,
+                kodi: None,
                 trakt: None,
                 sign_in: None,
                 quick: None,
@@ -458,6 +465,7 @@ impl Engine {
         let plex = store.secret::<plex::Credentials>(storage::PLEX);
         let jellyfin = store.secret::<jellyfin::Credentials>(storage::JELLYFIN);
         let emby = store.secret::<jellyfin::Credentials>(storage::EMBY);
+        let kodi = store.secret::<kodi::Credentials>(storage::KODI);
         let trakt = store.secret::<trakt::Token>(&trakt_account);
         let keys = store.secret::<metadata::Credentials>(storage::METADATA);
         self.plex = self
@@ -469,6 +477,9 @@ impl Engine {
         self.emby = self
             .load_result(Source::Emby, emby)
             .map(|value| jellyfin::Jellyfin::new_emby(self.http.clone(), value));
+        self.kodi = self
+            .load_result(Source::Kodi, kodi)
+            .map(|value| kodi::Kodi::new(self.http.clone(), value));
         self.trakt = self.load_result(Source::Trakt, trakt);
         match keys {
             Ok(keys) => self.credentials = keys.unwrap_or_default(),
@@ -570,6 +581,22 @@ impl Engine {
                 client.watching().await.map_err(display)?;
                 self.save_plex(credential, client).await?;
             }
+            Action::Kodi {
+                server,
+                username,
+                password,
+            } => {
+                let credential =
+                    kodi::Credentials::new(&server, username, password).map_err(display)?;
+                let client = kodi::Kodi::new(self.http.clone(), credential.clone());
+                client.watching().await.map_err(display)?;
+                self.store()?
+                    .save_secret(storage::KODI, &credential)
+                    .map_err(display)?;
+                self.kodi = Some(client);
+                self.connection(Source::Kodi, true);
+                self.restart().await;
+            }
             Action::Emby {
                 server,
                 username,
@@ -645,6 +672,7 @@ impl Engine {
                     Source::Plex => storage::PLEX.into(),
                     Source::Jellyfin => storage::JELLYFIN.into(),
                     Source::Emby => storage::EMBY.into(),
+                    Source::Kodi => storage::KODI.into(),
                     Source::Trakt => self.trakt_account(),
                 };
                 self.store()?.delete_secret(&account).map_err(display)?;
@@ -652,6 +680,7 @@ impl Engine {
                     Source::Plex => self.plex = None,
                     Source::Jellyfin => self.jellyfin = None,
                     Source::Emby => self.emby = None,
+                    Source::Kodi => self.kodi = None,
                     Source::Trakt => self.trakt = None,
                 }
                 self.connection(source, false);
@@ -1017,7 +1046,7 @@ impl Engine {
     async fn poll(&mut self) {
         let instant = Instant::now();
         if self.next_local <= instant {
-            let (plex, jellyfin, emby) = tokio::join!(
+            let (plex, jellyfin, emby, kodi) = tokio::join!(
                 async {
                     match &mut self.plex {
                         Some(client) => Some(client.watching().await),
@@ -1036,6 +1065,12 @@ impl Engine {
                         None => None,
                     }
                 },
+                async {
+                    match &self.kodi {
+                        Some(client) => Some(client.watching().await),
+                        None => None,
+                    }
+                },
             );
             if let Some(plex) = plex {
                 self.store_report(Source::Plex, plex);
@@ -1046,8 +1081,15 @@ impl Engine {
             if let Some(emby) = emby {
                 self.store_report(Source::Emby, emby);
             }
+            if let Some(kodi) = kodi {
+                self.store_report(Source::Kodi, kodi);
+            }
             self.next_local = Instant::now()
-                + if self.plex.is_some() || self.jellyfin.is_some() || self.emby.is_some() {
+                + if self.plex.is_some()
+                    || self.jellyfin.is_some()
+                    || self.emby.is_some()
+                    || self.kodi.is_some()
+                {
                     Duration::from_secs(10)
                 } else {
                     WAIT

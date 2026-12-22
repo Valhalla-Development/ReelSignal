@@ -9,17 +9,25 @@ pub enum Source {
     Plex,
     Jellyfin,
     Emby,
+    Kodi,
     Trakt,
 }
 
 impl Source {
-    pub const PRIORITY: [Self; 4] = [Self::Plex, Self::Jellyfin, Self::Emby, Self::Trakt];
+    pub const PRIORITY: [Self; 5] = [
+        Self::Plex,
+        Self::Jellyfin,
+        Self::Emby,
+        Self::Kodi,
+        Self::Trakt,
+    ];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Plex => "Plex",
             Self::Jellyfin => "Jellyfin",
             Self::Emby => "Emby",
+            Self::Kodi => "Kodi",
             Self::Trakt => "Trakt",
         }
     }
@@ -149,17 +157,19 @@ impl Playback {
             }
         }
         let public_link = match self.source {
-            Source::Plex | Source::Jellyfin | Source::Emby => self.imdb.as_deref().and_then(|id| {
-                let digits = id.strip_prefix("tt")?;
-                (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())).then(
-                    || {
-                        (
-                            "View on IMDb".to_owned(),
-                            format!("https://www.imdb.com/title/{id}/"),
-                        )
-                    },
-                )
-            }),
+            Source::Plex | Source::Jellyfin | Source::Emby | Source::Kodi => {
+                self.imdb.as_deref().and_then(|id| {
+                    let digits = id.strip_prefix("tt")?;
+                    (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())).then(
+                        || {
+                            (
+                                "View on IMDb".to_owned(),
+                                format!("https://www.imdb.com/title/{id}/"),
+                            )
+                        },
+                    )
+                })
+            }
             Source::Trakt => Some(("View on Trakt".to_owned(), self.link.to_string())),
         };
         if let Some((label, url)) = public_link {

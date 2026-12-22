@@ -1,4 +1,5 @@
 pub mod jellyfin;
+pub mod kodi;
 pub mod plex;
 pub mod trakt;
 

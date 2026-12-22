@@ -172,8 +172,22 @@
             </form>
             <p id="emby-error" class="error" role="alert" hidden></p>
           </article>
+          <article class="provider-card" aria-label="Kodi">
+            <div class="service" data-service="Kodi">
+              <img src="assets/kodi.png" alt=""><div><strong>Kodi</strong><small class="provider-status">Signed out</small></div>
+              <button class="connection">Connect</button>
+            </div>
+            <form id="kodi-form" hidden>
+              <small>Use an existing Kodi web interface that you control. ReelSignal only reads playback.</small>
+              <label>Server URL <input name="server" placeholder="http://192.168.1.20:8080" required></label>
+              <label>Username <input name="username" autocomplete="username"></label>
+              <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+              <button type="submit">Connect to Kodi</button>
+            </form>
+            <p id="kodi-error" class="error" role="alert" hidden></p>
+          </article>
           <label id="source-picker">Presence Source
-            <select id="select-source"><option value="">Automatic</option><option>Plex</option><option>Emby</option><option>Jellyfin</option><option>Trakt</option></select>
+            <select id="select-source"><option value="">Automatic</option><option>Plex</option><option>Emby</option><option>Kodi</option><option>Jellyfin</option><option>Trakt</option></select>
           </label>
           <div id="discord-connection-card" class="connection-card" data-status="Checking">
             <strong>Discord</strong>
