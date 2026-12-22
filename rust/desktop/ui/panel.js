@@ -153,7 +153,7 @@ function playback() {
     text("title", item.title);
     const subtitle = content.kind === "episode" ?
       ["S" + content.season + " E" + content.number, content.title].filter(Boolean).join(" · ") :
-      [item.year || "Movie", metadata.rating && ("★ " + metadata.rating.value.toFixed(1) + (metadata.rating.tmdb ? " TMDB" : ""))]
+      [item.year || "Movie", metadata.rating && ("★ " + metadata.rating.value.toFixed(1))]
         .filter(Boolean).join("   ·   ");
     text("subtitle", subtitle);
     $("active-link").setAttribute("aria-label", "Open " + item.title + " on " + item.source);

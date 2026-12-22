@@ -95,10 +95,7 @@ impl Playback {
             Content::Movie => metadata
                 .rating
                 .filter(|r| (0.0..=10.0).contains(&r.value))
-                .map(|rating| {
-                    let attribution = if rating.tmdb { " · TMDB" } else { "" };
-                    format!("⭐ {:.1}{attribution}", rating.value)
-                }),
+                .map(|rating| format!("⭐ {:.1}", rating.value)),
             Content::Episode {
                 season,
                 number,
@@ -202,19 +199,21 @@ mod tests {
     }
 
     #[test]
-    fn movie_activity_keeps_discord_wire_format_and_labels_rating() {
-        let metadata = Metadata {
+    fn movie_activity_keeps_discord_wire_format() {
+        let mut metadata = Metadata {
             rating: Some(Rating {
                 value: 8.26,
-                tmdb: true,
+                tmdb: false,
             }),
             ..Default::default()
         };
         let activity = movie(Source::Plex).activity(&metadata);
+        metadata.rating.as_mut().unwrap().tmdb = true;
+        assert_eq!(movie(Source::Plex).activity(&metadata)["state"], "⭐ 8.3");
         assert_eq!(activity["type"], 3);
         assert_eq!(activity["status_display_type"], 2);
         assert_eq!(activity["details"], "Arrival (2016)");
-        assert_eq!(activity["state"], "⭐ 8.3 · TMDB");
+        assert_eq!(activity["state"], "⭐ 8.3");
         assert_eq!(activity["timestamps"], json!({"start": 500, "end": 700}));
         assert_eq!(activity["buttons"][0]["label"], "View on Plex");
         assert!(

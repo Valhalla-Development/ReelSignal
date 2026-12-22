@@ -160,3 +160,35 @@ test("Discord countdown follows the real deadline and clears on recovery", () =>
   assert.equal(runInContext("state.discord_retry_at = null; discordDetail(state, 11000)", context), "Open Discord.");
   assert.equal(runInContext("state.discord = 'Connected'; discordDetail(state, 11000)", context), "Connected");
 });
+
+test("movie subtitle displays the rating the same way for OMDb and TMDB", () => {
+  const text = {};
+  const fixture = createContext({
+    snapshot: {
+      playback: { source: "Plex", content: { kind: "movie" }, title: "Fixture", year: 2016 },
+      metadata: { rating: { value: 7.8, tmdb: false } },
+      services: { Plex: { connected: true, status: "Connected" } },
+      settings: {},
+    },
+    macos: false,
+    $: () => ({ setAttribute() {}, removeAttribute() {} }),
+    status() {},
+    text: (id, value) => { text[id] = value; },
+    renderDiscord() {},
+    clock() {},
+  });
+  runInContext(script.match(/function playback\(\) \{[\s\S]*?\n\}/)[0], fixture);
+  for (const tmdb of [false, true]) {
+    fixture.snapshot.metadata.rating.tmdb = tmdb;
+    runInContext("playback()", fixture);
+    assert.equal(text.subtitle, "2016   ·   ★ 7.8");
+  }
+});
+
+test("Credits displays the bundled TMDB logo and API notice", async () => {
+  const credits = html.match(/<details id="credits">([\s\S]*?)<\/details>/)[1];
+  assert.match(credits, /src="assets\/tmdb\.svg"[^>]*alt="The Movie Database"/);
+  assert.match(credits, /This product uses the TMDB API but is not endorsed or certified by TMDB\./);
+  const logo = await readFile(new URL("../ui/assets/tmdb.svg", import.meta.url), "utf8");
+  assert.match(logo, /<svg\b/);
+});

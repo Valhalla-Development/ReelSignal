@@ -95,7 +95,7 @@ Start a film or episode, keep Discord open and enable **Share on Discord** in Re
 
 Release builds include TMDB access for artwork, so a separate key is not required for posters. You can use your own TMDB key in **Settings → Artwork and Ratings** if you prefer.
 
-For movies, ReelSignal uses the IMDb rating when OMDb provides one. Add your own [OMDb API key](https://www.omdbapi.com/apikey.aspx) in the same settings to enable that lookup. If OMDb is unavailable or has no rating, ReelSignal uses the TMDB score when available and labels it **TMDB**.
+For movies, ReelSignal uses the IMDb rating when OMDb provides one. Add your own [OMDb API key](https://www.omdbapi.com/apikey.aspx) in the same settings to enable that lookup. If OMDb is unavailable or has no rating, ReelSignal uses the TMDB score when available. TMDB attribution appears under **Settings → Credits**.
 
 ## 🔄 Updates
 
