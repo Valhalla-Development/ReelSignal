@@ -174,3 +174,7 @@ footer[data-page]:not([data-page=home]) .status { display: none; }
 #log-text { margin-bottom: 2px; }
 
 #home-discord-warning { margin: 0 15px; }
+
+.presence-preview { display: flex; align-items: start; gap: 8px; }
+.presence-preview img { width: 42px; height: 42px; object-fit: cover; border-radius: 4px; }
+.presence-preview .stack { margin: 0; gap: 3px; min-width: 0; overflow-wrap: anywhere; }

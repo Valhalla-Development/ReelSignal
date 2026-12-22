@@ -1,5 +1,5 @@
 use crate::{
-    Content, Metadata, Playback, Source,
+    Content, Metadata, Playback, PresenceVisibility, Source,
     discord::{self, Discord},
     metadata::{self, Lookup},
     now, preferred_playback,
@@ -39,11 +39,18 @@ pub struct Service {
 }
 
 #[derive(Clone, Serialize)]
+pub struct DiscordPreview {
+    application: String,
+    activity: serde_json::Value,
+}
+
+#[derive(Clone, Serialize)]
 pub struct Snapshot {
     pub services: HashMap<Source, Service>,
     pub discord: Status,
     pub discord_issue: Option<String>,
     pub discord_retry_at: Option<u64>,
+    pub discord_preview: Option<DiscordPreview>,
     pub snooze_needs_resume: bool,
     pub playback: Option<Playback>,
     pub metadata: Metadata,
@@ -71,6 +78,7 @@ impl Default for Snapshot {
             discord: Status::Checking,
             discord_issue: None,
             discord_retry_at: None,
+            discord_preview: None,
             snooze_needs_resume: false,
             playback: None,
             metadata: Metadata::default(),
@@ -135,6 +143,10 @@ pub enum Action {
     ShowPaused {
         enabled: bool,
     },
+    DiscordVisibility {
+        visibility: PresenceVisibility,
+    },
+    TestDiscord,
     DiscordIds {
         movie: String,
         series: String,
@@ -620,6 +632,7 @@ impl Engine {
                 self.state.snooze_needs_resume = false;
                 self.snoozed_title = self.state.playback.as_ref().map(Playback::title_identity);
                 let _ = self.discord.clear().await;
+                self.state.discord_preview = None;
                 persisted?;
             }
             Action::ResumeSharing => {
@@ -636,6 +649,24 @@ impl Engine {
             Action::Share { enabled } => {
                 self.preferences(|prefs| prefs.sharing = enabled)?;
                 self.restart().await;
+            }
+            Action::DiscordVisibility { visibility } => {
+                self.preferences(|settings| settings.presence_visibility = visibility)?;
+                self.refresh_presence().await;
+            }
+            Action::TestDiscord => {
+                let id = if self.discord_id.is_empty() {
+                    self.state.settings.movie_id.clone()
+                } else {
+                    self.discord_id.clone()
+                };
+                let result = self.discord.verify(&id).await;
+                let reply = result
+                    .as_ref()
+                    .map(|_| Some("Discord desktop replied.".into()))
+                    .map_err(ToString::to_string);
+                self.discord_status(&id, result);
+                return reply;
             }
             Action::DiscordIds { movie, series } => {
                 let movie = validated_id(&movie, discord::MOVIE_ID)?;
@@ -1029,6 +1060,7 @@ impl Engine {
             self.publish(item).await;
         } else {
             self.pending_metadata = None;
+            self.state.discord_preview = None;
             let _ = self.discord.clear().await;
             self.state.playback = None;
             self.state.metadata = Metadata::default();
@@ -1130,6 +1162,7 @@ impl Engine {
             self.state.playback = None;
             self.state.metadata = Metadata::default();
             self.state.message = "Nothing playing".into();
+            self.state.discord_preview = None;
             return;
         }
         let details = self.cache.get(&key).map(|(details, _)| details);
@@ -1145,6 +1178,7 @@ impl Engine {
         let item = item.localized(&metadata);
         self.state.message.clone_from(&item.title);
         self.state.metadata = metadata;
+        self.state.discord_preview = None;
         if item.paused_at.is_some() && !self.state.settings.show_paused {
             let _ = self.discord.clear().await;
         } else if self.state.settings.sharing
@@ -1155,11 +1189,21 @@ impl Engine {
                 Content::Movie => self.state.settings.movie_id.clone(),
                 Content::Episode { .. } => self.state.settings.series_id.clone(),
             };
+            let activity = item.activity(
+                &self.state.metadata,
+                &id,
+                self.state.settings.presence_visibility,
+            );
+            self.state.discord_preview = Some(DiscordPreview {
+                application: match id.as_str() {
+                    discord::MOVIE_ID => "a Movie".into(),
+                    discord::SERIES_ID => "a Series".into(),
+                    _ => format!("Discord application {id}"),
+                },
+                activity: activity.clone(),
+            });
             if self.state.discord == Status::Connected || self.discord_due(&id, Instant::now()) {
-                let result = self
-                    .discord
-                    .publish(&id, item.activity(&self.state.metadata, &id))
-                    .await;
+                let result = self.discord.publish(&id, activity).await;
                 self.discord_status(&id, result);
             }
         }

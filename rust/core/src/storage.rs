@@ -1,4 +1,4 @@
-use crate::{Source, discord};
+use crate::{PresenceVisibility, Source, discord};
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -33,6 +33,7 @@ pub struct Settings {
     pub appearance: Appearance,
     pub sharing: bool,
     pub show_paused: bool,
+    pub presence_visibility: PresenceVisibility,
     pub snooze: Option<Snooze>,
     pub movie_id: String,
     pub series_id: String,
@@ -47,6 +48,7 @@ impl Default for Settings {
             appearance: Appearance::System,
             sharing: true,
             show_paused: false,
+            presence_visibility: PresenceVisibility::default(),
             snooze: None,
             movie_id: discord::MOVIE_ID.into(),
             series_id: discord::SERIES_ID.into(),

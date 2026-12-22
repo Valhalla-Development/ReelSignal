@@ -273,6 +273,12 @@ function preferences() {
   const { services, settings, keys, quick_code: quick, startup_issue: issue, demo } = snapshot;
   $("source-picker").hidden = false;
   $("select-source").value = settings.source || "";
+  const visibility = settings.presence_visibility || {};
+  $("discord-hide-episode").checked = Boolean(visibility.hide_episode_name);
+  $("discord-hide-rating").checked = Boolean(visibility.hide_rating);
+  $("discord-hide-progress").checked = Boolean(visibility.hide_progress);
+  $("discord-test").disabled = demo || discordTesting;
+  renderPresencePreview();
   $("appearance").value = settings.appearance || "system";
   appearance();
   $("sharing").checked = settings.sharing;
@@ -316,6 +322,33 @@ function preferences() {
     const issue = name === "Trakt" ? snapshot.trakt_issue : name === "Jellyfin" ? snapshot.jellyfin_issue : null;
     notice(errors[name], localErrors[name] || issue || service.issue);
   }
+}
+
+let discordTesting = false;
+
+function renderPresencePreview() {
+  const preview = snapshot.discord_preview;
+  $("discord-preview-card").hidden = !preview;
+  const muted = !snapshot.settings.sharing || snapshot.settings.snooze ||
+    (snapshot.playback?.paused_at != null && !snapshot.settings.show_paused);
+  text("discord-preview-status", preview ?
+    (snapshot.discord === "Connected" ? "Activity sent to Discord" : "Activity ready · Discord unavailable")
+    : muted ? "Sharing is paused." : "Start playback to preview the Discord activity.");
+  if (!preview) return;
+  const activity = preview.activity;
+  const art = activity.assets.large_image;
+  const image = $("discord-preview-art");
+  const source = art === "reelsignal_playback" ? "assets/discord-playback.png" :
+    art?.startsWith("https://image.tmdb.org/") ? art : "";
+  image.hidden = !source;
+  if (source && image.getAttribute("src") !== source) image.setAttribute("src", source);
+  text("discord-preview-app", preview.application);
+  text("discord-preview-details", activity.details);
+  notice("discord-preview-state", activity.state);
+  const timestamps = activity.timestamps;
+  notice("discord-preview-time", timestamps ? timeLabel(timestamps.end - timestamps.start) + " total · Live progress" : "");
+  notice("discord-preview-image", activity.assets.small_text || (activity.assets.small_image ? "Episode artwork" : ""));
+  notice("discord-preview-buttons", (activity.buttons || []).map((button) => button.label).join(" · "));
 }
 
 let refreshInFlight;
@@ -506,6 +539,29 @@ $("view-log").addEventListener("click", () => { navigate("log"); void loadLog();
 $("log-file").addEventListener("change", loadLog);
 $("reload-log").addEventListener("click", loadLog);
 $("select-source").addEventListener("change", () => void act(() => send("source", { source: $("select-source").value || null })));
+for (const id of ["discord-hide-episode", "discord-hide-rating", "discord-hide-progress"]) {
+  $(id).addEventListener("change", () => void act(() => send("discord_visibility", {
+    visibility: {
+      hide_episode_name: $("discord-hide-episode").checked,
+      hide_rating: $("discord-hide-rating").checked,
+      hide_progress: $("discord-hide-progress").checked,
+    },
+  })));
+}
+$("discord-test").addEventListener("click", async () => {
+  if (discordTesting) return;
+  discordTesting = true;
+  $("discord-test").disabled = true;
+  notice("discord-test-result", "Checking Discord…");
+  try {
+    notice("discord-test-result", await send("test_discord"));
+  } catch (error) {
+    notice("discord-test-result", String(error));
+  } finally {
+    discordTesting = false;
+    await refresh();
+  }
+});
 $("snooze-form").addEventListener("submit", (event) => {
   event.preventDefault();
   void act(() => send("snooze", { duration: event.currentTarget.elements.duration.value }));

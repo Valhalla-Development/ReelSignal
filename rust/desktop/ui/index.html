@@ -176,6 +176,28 @@
         </div>
       </div>
       <div id="advanced" class="tab-content" role="tabpanel" aria-labelledby="tab-advanced" hidden>
+        <details id="discord-preview" class="setting-card">
+          <summary>Discord Presence</summary>
+          <div class="stack">
+            <label class="check-row"><span>Hide episode names</span><input id="discord-hide-episode" class="switch" type="checkbox"></label>
+            <label class="check-row"><span>Hide ratings</span><input id="discord-hide-rating" class="switch" type="checkbox"></label>
+            <label class="check-row"><span>Hide playback time</span><input id="discord-hide-progress" class="switch" type="checkbox"></label>
+            <button id="discord-test" type="button">Test Connection</button>
+            <small id="discord-test-result" role="status" hidden></small>
+            <small id="discord-preview-status">Start playback to preview the Discord activity.</small>
+            <div id="discord-preview-card" class="presence-preview" hidden>
+              <img id="discord-preview-art" alt="" hidden>
+              <div class="stack">
+                <strong id="discord-preview-app"></strong>
+                <span id="discord-preview-details"></span>
+                <small id="discord-preview-state" hidden></small>
+                <small id="discord-preview-time" hidden></small>
+                <small id="discord-preview-image" hidden></small>
+                <small id="discord-preview-buttons" hidden></small>
+              </div>
+            </div>
+          </div>
+        </details>
         <details id="application-ids" class="setting-card">
           <summary><svg><use href="#sliders"/></svg>Discord Application IDs</summary>
           <form id="ids-form">
