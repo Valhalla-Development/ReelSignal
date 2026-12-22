@@ -119,7 +119,7 @@ pub fn install(app: &AppHandle, demo: bool) -> Result<(), glib::Error> {
 fn pixmaps(update: bool) -> Vec<(i32, i32, Vec<u8>)> {
     if !update && let Ok(loader) = gtk::gdk_pixbuf::PixbufLoader::with_type("svg") {
         use gtk::gdk_pixbuf::prelude::PixbufLoaderExt;
-        const ICON: &[u8] = include_bytes!("../../../../Linux/reelsignal.svg");
+        const ICON: &[u8] = include_bytes!("../../icons/tray-linux.svg");
         loader.set_size(48, 48);
         if loader.write(ICON).and_then(|()| loader.close()).is_ok()
             && let Some(pixbuf) = loader.pixbuf().filter(|pixbuf| pixbuf.has_alpha())
