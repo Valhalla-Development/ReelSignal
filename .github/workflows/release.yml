@@ -55,6 +55,10 @@ jobs:
             runner: macos-15
             target: aarch64-apple-darwin
             bundles: app,dmg
+          - platform: darwin-x86_64
+            runner: macos-15-intel
+            target: x86_64-apple-darwin
+            bundles: app,dmg
           - platform: windows-aarch64
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc
@@ -67,12 +71,12 @@ jobs:
             runner: ubuntu-24.04-arm
             container: debian:bookworm
             target: aarch64-unknown-linux-gnu
-            bundles: deb,rpm
+            bundles: deb,rpm,appimage
           - platform: linux-x86_64
             runner: ubuntu-24.04
             container: debian:bookworm
             target: x86_64-unknown-linux-gnu
-            bundles: deb,rpm
+            bundles: deb,rpm,appimage
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
     timeout-minutes: 40
@@ -101,25 +105,6 @@ jobs:
           python-version: "3.12"
       - run: rustup target add ${{ matrix.target }}
 
-      - name: Import Windows code-signing certificate
-        if: inputs.mode == 'publish' && runner.os == 'Windows'
-        shell: pwsh
-        env:
-          WINDOWS_CERT: ${{ secrets.REELSIGNAL_WINDOWS_CERTIFICATE }}
-          WINDOWS_CERT_PASSWORD: ${{ secrets.REELSIGNAL_WINDOWS_CERTIFICATE_PASSWORD }}
-        run: |
-          if (!$env:WINDOWS_CERT -or !$env:WINDOWS_CERT_PASSWORD) { throw "Configure the Windows signing certificate and password." }
-          $pfx = Join-Path $env:RUNNER_TEMP 'reelsignal-code-signing.pfx'
-          try {
-            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT))
-            $password = ConvertTo-SecureString $env:WINDOWS_CERT_PASSWORD -AsPlainText -Force
-            $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password $password
-            if (!$cert.Thumbprint) { throw "Windows code-signing certificate import failed." }
-            "REELSIGNAL_WINDOWS_THUMBPRINT=$($cert.Thumbprint)" >> $env:GITHUB_ENV
-          } finally {
-            if (Test-Path $pfx) { Remove-Item $pfx }
-          }
-
       - name: Build and sign installer and updater assets
         env:
           MODE: ${{ inputs.mode }}
@@ -130,13 +115,8 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.mode == 'publish' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           REELSIGNAL_TAURI_UPDATE_PUBLIC_KEY: ${{ inputs.mode == 'publish' && vars.REELSIGNAL_TAURI_UPDATE_PUBLIC_KEY || '' }}
           REELSIGNAL_TMDB_KEY: ${{ inputs.mode == 'publish' && secrets.REELSIGNAL_TMDB_KEY || '' }}
-          REELSIGNAL_WINDOWS_TIMESTAMP_URL: ${{ vars.REELSIGNAL_WINDOWS_TIMESTAMP_URL }}
-          APPLE_CERTIFICATE: ${{ inputs.mode == 'publish' && runner.os == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
-          APPLE_CERTIFICATE_PASSWORD: ${{ inputs.mode == 'publish' && runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
-          APPLE_SIGNING_IDENTITY: ${{ inputs.mode == 'publish' && runner.os == 'macOS' && vars.APPLE_SIGNING_IDENTITY || '' }}
-          APPLE_ID: ${{ inputs.mode == 'publish' && runner.os == 'macOS' && secrets.APPLE_ID || '' }}
-          APPLE_PASSWORD: ${{ inputs.mode == 'publish' && runner.os == 'macOS' && secrets.APPLE_PASSWORD || '' }}
-          APPLE_TEAM_ID: ${{ inputs.mode == 'publish' && runner.os == 'macOS' && vars.APPLE_TEAM_ID || '' }}
+          APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
+          APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -euo pipefail
           scratch="$(mktemp -d)"
@@ -148,15 +128,6 @@ jobs:
             python scripts/release/assemble.py configure "$PLATFORM" "$config" --key "$scratch/updater.key.pub"
           else
             test -n "$TAURI_SIGNING_PRIVATE_KEY" && test -n "$REELSIGNAL_TAURI_UPDATE_PUBLIC_KEY" || exit 1
-            if [[ "$PLATFORM" == darwin-* ]]; then
-              for value in "$APPLE_CERTIFICATE" "$APPLE_CERTIFICATE_PASSWORD" "$APPLE_SIGNING_IDENTITY" \
-                "$APPLE_ID" "$APPLE_PASSWORD" "$APPLE_TEAM_ID"; do
-                test -n "$value" || exit 1
-              done
-            fi
-            if [[ "$PLATFORM" == windows-* ]]; then
-              test -n "$REELSIGNAL_WINDOWS_THUMBPRINT" && test -n "$REELSIGNAL_WINDOWS_TIMESTAMP_URL" || exit 1
-            fi
             python scripts/release/assemble.py configure "$PLATFORM" "$config"
           fi
           (
@@ -167,9 +138,8 @@ jobs:
           python scripts/release/assemble.py stage "$PLATFORM" "$bundle" "$config" "dist/$PLATFORM"
           unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           REELSIGNAL_STAGED_UPDATES="$PWD/dist/$PLATFORM" cargo test --locked -p reelsignal verifies_staged_release_assets_when_supplied
-          if [[ "$MODE" == publish && "$PLATFORM" == darwin-* ]]; then
+          if [[ "$PLATFORM" == darwin-* ]]; then
             codesign --verify --deep --strict "$bundle/macos/ReelSignal.app"
-            xcrun stapler validate "$bundle/macos/ReelSignal.app"
           fi
 
       - uses: actions/upload-artifact@v7

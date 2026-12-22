@@ -122,6 +122,9 @@ pub enum Action {
     ReadLog {
         previous: bool,
     },
+    UpdateQuiescence {
+        active: bool,
+    },
     Quit,
 }
 
@@ -184,6 +187,7 @@ pub struct Engine {
     sign_in: Option<trakt::SignIn>,
     quick: Option<Quick>,
     discord: Discord,
+    update_quiescent: bool,
     reports: HashMap<Source, Playback>,
     cache: HashMap<String, (metadata::Details, Instant)>,
     last_rating_log: Option<String>,
@@ -219,6 +223,7 @@ impl Engine {
                 sign_in: None,
                 quick: None,
                 discord: Discord::default(),
+                update_quiescent: false,
                 reports: HashMap::new(),
                 cache: HashMap::new(),
                 last_rating_log: None,
@@ -475,6 +480,15 @@ impl Engine {
             }
             Action::ReadLog { previous } => {
                 return self.store()?.read_log(previous).map(Some).map_err(display);
+            }
+            Action::UpdateQuiescence { active } => {
+                self.update_quiescent = active;
+                if active {
+                    let _ = self.discord.clear().await;
+                } else {
+                    self.next_local = Instant::now();
+                    self.next_discord = Some(Instant::now());
+                }
             }
             Action::Quit => {
                 let _ = self.discord.clear().await;
@@ -766,7 +780,8 @@ impl Engine {
             });
         }
         // Publishing verifies the same socket when playback is being shared.
-        if self.state.playback.is_none() || !self.state.settings.sharing {
+        if !self.update_quiescent && (self.state.playback.is_none() || !self.state.settings.sharing)
+        {
             let id = self.state.settings.movie_id.clone();
             if self.discord_due(&id, Instant::now()) {
                 let result = self.discord.verify(&id).await;
@@ -822,7 +837,7 @@ impl Engine {
         let item = item.localized(&details.metadata);
         self.state.message.clone_from(&item.title);
         self.state.metadata.clone_from(&details.metadata);
-        if self.state.settings.sharing {
+        if self.state.settings.sharing && !self.update_quiescent {
             let id = match item.content {
                 Content::Movie => self.state.settings.movie_id.clone(),
                 Content::Episode { .. } => self.state.settings.series_id.clone(),

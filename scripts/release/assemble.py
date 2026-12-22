@@ -16,10 +16,11 @@ RELEASES = "https://github.com/Valhalla-Development/ReelSignal/releases"
 CLI = "@tauri-apps/cli@2.13.1"
 TARGETS = {
     "darwin-aarch64": ("app.tar.gz",),
+    "darwin-x86_64": ("app.tar.gz",),
     "windows-aarch64": ("nsis.exe",),
     "windows-x86_64": ("nsis.exe",),
-    "linux-aarch64": ("deb.deb", "rpm.rpm"),
-    "linux-x86_64": ("deb.deb", "rpm.rpm"),
+    "linux-aarch64": ("deb.deb", "rpm.rpm", "appimage.AppImage"),
+    "linux-x86_64": ("deb.deb", "rpm.rpm", "appimage.AppImage"),
 }
 
 
@@ -61,17 +62,9 @@ def configure(args):
     if not key:
         raise ValueError("A Tauri updater public key is required.")
     config = {
-        "bundle": {"createUpdaterArtifacts": args.platform == "darwin-aarch64"},
+        "bundle": {"createUpdaterArtifacts": args.platform.startswith("darwin-")},
         "plugins": {"updater": {"pubkey": key, "requireSignedVersion": True}},
     }
-    thumbprint = os.environ.get("REELSIGNAL_WINDOWS_THUMBPRINT")
-    if thumbprint and args.platform.startswith("windows-"):
-        config["bundle"]["windows"] = {
-            "certificateThumbprint": thumbprint,
-            "digestAlgorithm": "sha256",
-            "timestampUrl": os.environ["REELSIGNAL_WINDOWS_TIMESTAMP_URL"],
-            "tsp": True,
-        }
     args.output.write_text(json.dumps(config), encoding="utf-8")
 
 
@@ -82,6 +75,7 @@ def selection(root, folder, suffix):
         "deb": f"ReelSignal_{current}_*.deb",
         "rpm": f"ReelSignal-{current}-*.rpm",
         "dmg": f"ReelSignal_{current}_*.dmg",
+        "appimage": f"ReelSignal_{current}_*.AppImage",
     }.get(folder, f"*.{suffix}")
     candidates = sorted((root / folder).glob(pattern))
     if len(candidates) != 1:
@@ -168,8 +162,8 @@ def stage(args):
             "url": f"{RELEASES}/download/v{current}/{name}",
             "signature": signature.read_text(encoding="utf-8").strip(),
         }
-    if args.platform == "darwin-aarch64":
-        shutil.copy2(selection(args.bundle, "dmg", "dmg"), output / f"ReelSignal-v{current}-darwin-aarch64.dmg")
+    if args.platform.startswith("darwin-"):
+        shutil.copy2(selection(args.bundle, "dmg", "dmg"), output / f"ReelSignal-v{current}-{args.platform}.dmg")
     write_manifest(output, current, platforms)
     key = json.loads(args.config.read_text())["plugins"]["updater"]["pubkey"]
     (output / "test-pubkey").write_text(key, encoding="utf-8")

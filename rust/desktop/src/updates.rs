@@ -21,6 +21,7 @@ enum Package {
     Nsis,
     Deb,
     Rpm,
+    AppImage,
 }
 
 impl Package {
@@ -30,6 +31,7 @@ impl Package {
             BundleType::Nsis => Some(Self::Nsis),
             BundleType::Deb => Some(Self::Deb),
             BundleType::Rpm => Some(Self::Rpm),
+            BundleType::AppImage => Some(Self::AppImage),
             _ => None,
         }
     }
@@ -40,6 +42,7 @@ impl Package {
             Self::Nsis => format!("windows-{arch}-nsis"),
             Self::Deb => format!("linux-{arch}-deb"),
             Self::Rpm => format!("linux-{arch}-rpm"),
+            Self::AppImage => format!("linux-{arch}-appimage"),
         }
     }
 
@@ -50,6 +53,7 @@ impl Package {
             Self::Nsis => "exe",
             Self::Deb => "deb",
             Self::Rpm => "rpm",
+            Self::AppImage => "AppImage",
         };
         format!("ReelSignal-v{version}-{target}.{extension}")
     }
@@ -226,10 +230,24 @@ async fn deliver(
     }
     app.state::<Updates>().0.lock().unwrap().status.message =
         "Installing the verified update…".into();
-    tauri::async_runtime::spawn_blocking(move || update.install(bytes))
-        .await
-        .map_err(|_| "Could not start the update installer.")?
-        .map_err(|_| "The verified update could not be installed.")?;
+    let engine = app.state::<Handle>();
+    if package == Package::Nsis {
+        // The plugin exits the process after launching NSIS. Clear while this process still owns IPC.
+        engine
+            .action(Action::UpdateQuiescence { active: true })
+            .await
+            .map_err(|_| "Could not pause Rich Presence before starting the installer.")?;
+    }
+    let installed = tauri::async_runtime::spawn_blocking(move || update.install(bytes)).await;
+    let result = installed
+        .map_err(|_| "Could not start the update installer.")
+        .and_then(|result| result.map_err(|_| "The verified update could not be installed."));
+    if result.is_err() && package == Package::Nsis {
+        let _ = engine
+            .action(Action::UpdateQuiescence { active: false })
+            .await;
+    }
+    result?;
     let _ = app.state::<Handle>().action(Action::Quit).await;
     app.restart();
 }

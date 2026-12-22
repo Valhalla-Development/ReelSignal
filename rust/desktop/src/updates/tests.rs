@@ -109,12 +109,15 @@ async fn picks_each_package_and_architecture_with_a_version_bound_signature() {
     let signature = STANDARD.encode(signature.to_string());
     for (package, arch) in [
         (Package::Mac, "aarch64"),
+        (Package::Mac, "x86_64"),
         (Package::Nsis, "aarch64"),
         (Package::Nsis, "x86_64"),
         (Package::Deb, "aarch64"),
         (Package::Deb, "x86_64"),
         (Package::Rpm, "aarch64"),
         (Package::Rpm, "x86_64"),
+        (Package::AppImage, "aarch64"),
+        (Package::AppImage, "x86_64"),
     ] {
         let data = fixture_manifest(package, arch, version, &signature);
         let endpoint = fixture_server(data.to_string());
@@ -217,6 +220,11 @@ async fn verifies_staged_release_assets_when_supplied() {
             .and_then(|target| target.strip_suffix("-rpm"))
         {
             (Package::Rpm, arch)
+        } else if let Some(arch) = target
+            .strip_prefix("linux-")
+            .and_then(|target| target.strip_suffix("-appimage"))
+        {
+            (Package::AppImage, arch)
         } else {
             panic!("Unexpected fixture target: {target}");
         };
