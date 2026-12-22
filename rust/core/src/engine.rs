@@ -167,7 +167,6 @@ pub enum Action {
     DiscordVisibility {
         visibility: PresenceVisibility,
     },
-    TestDiscord,
     DismissSetup,
     DiscordIds {
         movie: String,
@@ -732,20 +731,6 @@ impl Engine {
             }
             Action::DismissSetup => {
                 self.preferences(|settings| settings.setup_dismissed = true)?;
-            }
-            Action::TestDiscord => {
-                let id = if self.discord_id.is_empty() {
-                    self.state.settings.movie_id.clone()
-                } else {
-                    self.discord_id.clone()
-                };
-                let result = self.discord.verify(&id).await;
-                let reply = result
-                    .as_ref()
-                    .map(|_| Some("Discord desktop replied.".into()))
-                    .map_err(ToString::to_string);
-                self.discord_status(&id, result);
-                return reply;
             }
             Action::DiscordIds { movie, series } => {
                 let movie = validated_id(&movie, discord::MOVIE_ID)?;

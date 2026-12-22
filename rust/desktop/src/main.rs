@@ -181,6 +181,24 @@ async fn perform(
 }
 
 #[tauri::command]
+async fn test_discord(engine: tauri::State<'_, Handle>) -> Result<&'static str, String> {
+    let snapshot = engine.snapshot();
+    if snapshot.demo {
+        return Err("Discord is unavailable in the preview.".into());
+    }
+    let id = match snapshot.playback.map(|item| item.content) {
+        Some(reelsignal_core::Content::Episode { .. }) => snapshot.settings.series_id,
+        _ => snapshot.settings.movie_id,
+    };
+    // The probe opens its own short-lived handshake. It never sets or clears activity.
+    reelsignal_core::discord::Discord::default()
+        .verify(&id)
+        .await
+        .map_err(|error| error.to_string())?;
+    Ok("Discord desktop replied.")
+}
+
+#[tauri::command]
 fn active_link(app: AppHandle, engine: tauri::State<'_, Handle>) -> Result<(), String> {
     if let Some(item) = engine.snapshot().playback {
         app.opener()
@@ -528,6 +546,7 @@ fn main() {
             app_version,
             perform,
             active_link,
+            test_discord,
             autostart,
             open_log_directory,
             open_presence_link,

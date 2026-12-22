@@ -662,7 +662,7 @@ $("discord-test").addEventListener("click", async () => {
   delete result.dataset.outcome;
   notice("discord-test-result", "Checking Discord…");
   try {
-    const message = await send("test_discord");
+    const message = await invoke("test_discord");
     result.dataset.outcome = "success";
     notice("discord-test-result", "✓ " + message);
     discordTestFeedback = setTimeout(() => notice("discord-test-result", ""), 4500);
