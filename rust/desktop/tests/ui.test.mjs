@@ -165,6 +165,36 @@ test("a new native presentation resets navigation before reporting the Home size
   assert.equal(messages.at(-1)[1].height, 244);
 });
 
+test("hidden panel has no refresh timer and a closed in-flight tick cannot reschedule", async () => {
+  const timers = new Map();
+  let next = 0;
+  let refreshes = 0;
+  let finish;
+  const context = createContext({
+    window: {},
+    setTimeout(fn) { timers.set(++next, fn); return next; },
+    clearTimeout(id) { timers.delete(id); },
+    clock() {},
+    renderDiscord() {},
+    refresh() {
+      refreshes++;
+      return new Promise((resolve) => { finish = resolve; });
+    },
+  });
+  runInContext(script.slice(script.indexOf("let refreshTimer;"), script.indexOf('void invoke("panel_ready");')), context);
+  assert.equal(timers.size, 0);
+  runInContext("window.reelSignalPanelVisibility(true)", context);
+  assert.equal(timers.size, 1);
+  const [[id, callback]] = timers;
+  timers.delete(id);
+  const ticking = callback();
+  assert.equal(refreshes, 1);
+  runInContext("window.reelSignalPanelVisibility(false)", context);
+  finish();
+  await ticking;
+  assert.equal(timers.size, 0);
+});
+
 test("Appearance follows the system, honors explicit palettes, and supports a solid fallback", () => {
   const testContext = createContext({});
   const fn = script.match(/function appearanceState\([\s\S]*?\n\}/)[0];

@@ -65,6 +65,7 @@ define_class!(
         #[unsafe(method(popoverWillClose:))]
         fn popover_will_close(&self, _notification: &NSNotification) {
             self.ivars().button.highlight(false);
+            crate::notify_panel_visibility(&self.ivars().webview, false);
         }
     }
 );

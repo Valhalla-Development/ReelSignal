@@ -54,12 +54,17 @@ fn send_open_request(window: &tauri::WebviewWindow) {
     }
 }
 
+fn notify_panel_visibility(window: &tauri::WebviewWindow, visible: bool) {
+    let _ = window.eval(format!("window.reelSignalPanelVisibility?.({visible})"));
+}
+
 fn cancel_open(window: &tauri::WebviewWindow) {
     window
         .state::<std::sync::Mutex<Presentation>>()
         .lock()
         .unwrap()
         .pending = None;
+    notify_panel_visibility(window, false);
 }
 
 #[tauri::command]
@@ -108,6 +113,7 @@ fn present_panel(window: tauri::WebviewWindow, request: u32, height: u32) {
             let _ = window.show();
             let _ = window.set_focus();
         }
+        notify_panel_visibility(&window, true);
     });
 }
 
@@ -251,6 +257,7 @@ fn show(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>, toggle: bool) {
     let panel = app.state::<Panel>();
     if window.is_visible().unwrap_or(false) {
         if toggle {
+            cancel_open(&window);
             let _ = window.hide();
         }
         return;
@@ -288,6 +295,7 @@ fn show(app: &AppHandle, anchor: Option<PhysicalPosition<f64>>, toggle: bool) {
                 panel
                     .focused
                     .store(false, std::sync::atomic::Ordering::Relaxed);
+                cancel_open(&window);
                 gtk.hide();
             }
             return;

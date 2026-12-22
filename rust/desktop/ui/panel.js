@@ -304,7 +304,15 @@ function preferences() {
   }
 }
 
-async function refresh() {
+let refreshInFlight;
+function refresh() {
+  if (!refreshInFlight) {
+    refreshInFlight = readPanelState().finally(() => { refreshInFlight = undefined; });
+  }
+  return refreshInFlight;
+}
+
+async function readPanelState() {
   try {
     snapshot = await invoke("snapshot");
     playback();
@@ -339,6 +347,7 @@ async function act(work, provider) {
     else notice(page === "home" ? "home-error" : "settings-error", String(error));
   } finally {
     pending.delete(provider);
+    if (refreshInFlight) await refreshInFlight;
     await refresh();
   }
   return succeeded;
@@ -536,12 +545,25 @@ window.reelSignalPrepareOpen = (request) => {
   for (const section of $("settings").querySelectorAll("details[open]")) section.open = false;
   if (page !== "home") navigate("home");
   selectTab("general");
+  void refresh();
   height = panelHeight();
   void invoke("present_panel", { request, height }).catch(console.error);
 };
 new ResizeObserver(sizePanel).observe($("shell"));
+let refreshTimer;
+let visibilityGeneration = 0;
+window.reelSignalPanelVisibility = (visible) => {
+  const generation = ++visibilityGeneration;
+  if (refreshTimer !== undefined) clearTimeout(refreshTimer);
+  refreshTimer = undefined;
+  if (!visible) return;
+  const tick = async () => {
+    if (generation !== visibilityGeneration) return;
+    clock();
+    renderDiscord();
+    await refresh();
+    if (generation === visibilityGeneration) refreshTimer = setTimeout(tick, 850);
+  };
+  refreshTimer = setTimeout(tick, 850);
+};
 void invoke("panel_ready");
-void refresh();
-setInterval(refresh, 850);
-setInterval(clock, 1000);
-setInterval(renderDiscord, 1000);
