@@ -190,3 +190,5 @@ footer[data-page]:not([data-page=home]) .status { display: none; }
 .presence-artwork > img:first-child { width: 48px; height: 48px; object-fit: contain; }
 .presence-artwork > img:last-child { width: 20px; height: 20px; position: absolute; bottom: -2px; right: -2px; border: 1px solid var(--panel); }
 .presence-actions { display: flex; flex-wrap: wrap; gap: 4px; }
+
+#first-run-setup { margin: 0 15px; }

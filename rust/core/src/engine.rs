@@ -168,6 +168,7 @@ pub enum Action {
         visibility: PresenceVisibility,
     },
     TestDiscord,
+    DismissSetup,
     DiscordIds {
         movie: String,
         series: String,
@@ -728,6 +729,9 @@ impl Engine {
             Action::DiscordVisibility { visibility } => {
                 self.preferences(|settings| settings.presence_visibility = visibility)?;
                 self.refresh_presence().await;
+            }
+            Action::DismissSetup => {
+                self.preferences(|settings| settings.setup_dismissed = true)?;
             }
             Action::TestDiscord => {
                 let id = if self.discord_id.is_empty() {

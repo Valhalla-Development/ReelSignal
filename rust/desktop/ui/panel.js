@@ -281,6 +281,14 @@ function preferences() {
   $("discord-hide-progress").checked = Boolean(visibility.hide_progress);
   $("discord-test").disabled = demo || discordTesting;
   renderPresencePreview();
+  const playerConnected = Object.values(services).some((service) => service.connected);
+  $("first-run-setup").hidden = demo || settings.setup_dismissed !== false;
+  $("setup-finish").hidden = demo || settings.setup_dismissed !== false;
+  text("setup-discord-state", snapshot.discord === "Connected"
+    ? "Discord desktop connected." : "Open Discord desktop in this session.");
+  text("setup-playback-state", snapshot.playback
+    ? "ReelSignal has received playback." : playerConnected
+      ? "Start playback in your connected service." : "Connect one of your playback services.");
   $("appearance").value = settings.appearance || "system";
   appearance();
   $("sharing").checked = settings.sharing;
@@ -588,6 +596,22 @@ async function loadLog() {
     text("log-text", String(error));
   }
 }
+$("open-setup").addEventListener("click", () => {
+  navigate("settings", "general");
+  $("setup-guide").open = true;
+  $("setup-guide").querySelector("summary").focus();
+});
+$("skip-setup").addEventListener("click", () => void act(() => send("dismiss_setup")));
+$("setup-finish").addEventListener("click", () => void act(async () => {
+  await send("dismiss_setup");
+  $("setup-guide").open = false;
+}));
+$("setup-connect").addEventListener("click", () => navigate("settings", "connections"));
+$("setup-test-discord").addEventListener("click", () => {
+  navigate("settings", "advanced");
+  $("discord-preview").open = true;
+  $("discord-test").focus();
+});
 $("view-log").addEventListener("click", () => { navigate("log"); void loadLog(); });
 $("log-file").addEventListener("change", loadLog);
 $("reload-log").addEventListener("click", loadLog);

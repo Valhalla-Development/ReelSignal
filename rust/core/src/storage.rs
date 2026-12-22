@@ -34,6 +34,8 @@ pub struct Settings {
     pub source: Option<Source>,
     pub appearance: Appearance,
     pub sharing: bool,
+    #[serde(default = "existing_setup_dismissed")]
+    pub setup_dismissed: bool,
     #[serde(default)]
     pub show_paused: bool,
     pub presence_visibility: PresenceVisibility,
@@ -44,12 +46,17 @@ pub struct Settings {
     pub plex_client: String,
 }
 
+fn existing_setup_dismissed() -> bool {
+    true
+}
+
 impl Default for Settings {
     fn default() -> Self {
         Self {
             source: None,
             appearance: Appearance::System,
             sharing: true,
+            setup_dismissed: false,
             show_paused: true,
             presence_visibility: PresenceVisibility::default(),
             snooze: None,
@@ -82,6 +89,17 @@ pub enum Appearance {
 #[test]
 fn fresh_settings_show_paused_and_existing_preferences_are_preserved() {
     assert!(Settings::default().show_paused);
+    assert!(!Settings::default().setup_dismissed);
+    assert!(
+        serde_json::from_str::<Settings>("{}")
+            .unwrap()
+            .setup_dismissed
+    );
+    assert!(
+        !serde_json::from_str::<Settings>(r#"{"setup_dismissed":false}"#)
+            .unwrap()
+            .setup_dismissed
+    );
     for (document, expected) in [
         ("{}", false),
         (r#"{"show_paused":false}"#, false),
