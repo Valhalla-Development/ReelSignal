@@ -18,6 +18,8 @@ pub struct Credentials {
     pub server: Url,
     token: String,
     username: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    jwt: Option<account::ServerAuth>,
 }
 
 impl Credentials {
@@ -32,6 +34,7 @@ impl Credentials {
             server,
             token: token.into(),
             username: username.into(),
+            jwt: None,
         })
     }
 }
@@ -93,6 +96,8 @@ pub struct Plex {
     credential: Credentials,
     ids: HashMap<String, Vec<String>>,
     devices: Vec<PlaybackDevice>,
+    refresh_retry: Option<std::time::Instant>,
+    credential_dirty: bool,
 }
 
 impl Plex {
@@ -102,6 +107,8 @@ impl Plex {
             credential,
             ids: HashMap::new(),
             devices: Vec::new(),
+            refresh_retry: None,
+            credential_dirty: false,
         }
     }
 
@@ -117,7 +124,25 @@ impl Plex {
         &mut self,
         selected: Option<&str>,
     ) -> Result<Option<Playback>, Failure> {
-        let response = self.fetch(&["status", "sessions"], &[]).await?;
+        if self
+            .credential
+            .jwt
+            .as_ref()
+            .is_some_and(|auth| auth.refresh_at <= now())
+        {
+            let _ = self.refresh_token().await;
+        }
+        let response = match self.fetch(&["status", "sessions"], &[]).await {
+            Err(error)
+                if self.credential.jwt.is_some()
+                    && (matches!(error, Failure::Unauthorized(_))
+                        || matches!(&error, Failure::Http { status, .. } if status.as_u16() == 498)) =>
+            {
+                self.refresh_token().await?;
+                self.fetch(&["status", "sessions"], &[]).await?
+            }
+            result => result?,
+        };
         let mut items: Vec<_> = response
             .container
             .items
@@ -162,6 +187,54 @@ impl Plex {
             }
         }
         Ok(None)
+    }
+
+    async fn refresh_token(&mut self) -> Result<(), Failure> {
+        if self
+            .refresh_retry
+            .is_some_and(|deadline| deadline > std::time::Instant::now())
+        {
+            return Err(Failure::Input(
+                "Plex token renewal is temporarily unavailable. Retrying shortly.",
+            ));
+        }
+        let auth = self
+            .credential
+            .jwt
+            .as_ref()
+            .ok_or(Failure::Unauthorized(NAME))?;
+        match account::Account::refresh_server(self.http.clone(), auth, &self.credential.server)
+            .await
+        {
+            Ok(credential) => {
+                self.credential = credential;
+                self.credential_dirty = true;
+                self.refresh_retry = None;
+                Ok(())
+            }
+            Err(error) => {
+                let delay = match &error {
+                    Failure::Http { retry_after, .. } => {
+                        retry_after.unwrap_or(std::time::Duration::from_secs(60))
+                    }
+                    _ => std::time::Duration::from_secs(60),
+                }
+                .clamp(
+                    std::time::Duration::from_secs(60),
+                    std::time::Duration::from_secs(3600),
+                );
+                self.refresh_retry = Some(std::time::Instant::now() + delay);
+                Err(error)
+            }
+        }
+    }
+
+    pub fn refreshed_credential(&self) -> Option<&Credentials> {
+        self.credential_dirty.then_some(&self.credential)
+    }
+
+    pub fn credential_saved(&mut self) {
+        self.credential_dirty = false;
     }
 
     async fn item(&mut self, item: Item) -> Option<Playback> {

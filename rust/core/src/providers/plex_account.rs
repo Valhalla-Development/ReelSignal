@@ -1,7 +1,14 @@
 use super::Credentials;
 use crate::providers::{Failure, append, decode, server_url, status_error};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use reqwest::{Client, RequestBuilder, StatusCode};
+use ring::{
+    rand::SystemRandom,
+    signature::{Ed25519KeyPair, KeyPair},
+};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use url::Url;
 
 #[derive(Deserialize)]
@@ -50,18 +57,110 @@ pub struct Server {
     pub candidates: Vec<Credentials>,
 }
 
+// Plex's official Ed25519 device JWT flow. Device key material is stored
+// only with the provider credential, never in settings snapshots or logs.
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct DeviceKey {
+    client_id: String,
+    private_key: Vec<u8>,
+    kid: String,
+}
+
+impl DeviceKey {
+    fn generate(client_id: String) -> Result<Self, Failure> {
+        let document = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
+            .map_err(|_| Failure::Input("Could not create a Plex device key."))?;
+        let key = Ed25519KeyPair::from_pkcs8(document.as_ref())
+            .map_err(|_| Failure::Input("Could not create a Plex device key."))?;
+        let x = URL_SAFE_NO_PAD.encode(key.public_key().as_ref());
+        // RFC 7638 thumbprint: canonical public-key members, no private data.
+        let canonical = format!(r#"{{"crv":"Ed25519","kty":"OKP","x":"{x}"}}"#);
+        let kid = URL_SAFE_NO_PAD.encode(Sha256::digest(canonical.as_bytes()));
+        Ok(Self {
+            client_id,
+            private_key: document.as_ref().to_vec(),
+            kid,
+        })
+    }
+
+    fn key(&self) -> Result<Ed25519KeyPair, Failure> {
+        Ed25519KeyPair::from_pkcs8(&self.private_key)
+            .map_err(|_| Failure::Input("The saved Plex device key is invalid. Sign in again."))
+    }
+
+    fn jwk(&self) -> Result<Value, Failure> {
+        let key = self.key()?;
+        Ok(
+            json!({"kty":"OKP","crv":"Ed25519","x":URL_SAFE_NO_PAD.encode(key.public_key().as_ref()),"kid":self.kid,"use":"sig","alg":"EdDSA"}),
+        )
+    }
+
+    fn jwt(&self, nonce: Option<&str>, now: i64) -> Result<String, Failure> {
+        let header = json!({"kid": self.kid,"alg":"EdDSA","typ":"JWT"});
+        let mut claims = json!({"aud":"plex.tv","iss":self.client_id,"scope":"username","iat":now,"exp":now+300});
+        if let Some(nonce) = nonce {
+            claims["nonce"] = json!(nonce);
+        }
+        let encode = |value: &Value| {
+            serde_json::to_vec(value)
+                .map(|bytes| URL_SAFE_NO_PAD.encode(bytes))
+                .map_err(|_| Failure::Response("Plex sign-in"))
+        };
+        let message = format!("{}.{}", encode(&header)?, encode(&claims)?);
+        let signature = self.key()?.sign(message.as_bytes());
+        Ok(format!(
+            "{message}.{}",
+            URL_SAFE_NO_PAD.encode(signature.as_ref())
+        ))
+    }
+}
+
+#[derive(Clone, Deserialize, Serialize)]
+pub(super) struct ServerAuth {
+    device: DeviceKey,
+    resource_id: String,
+    pub(super) refresh_at: i64,
+}
+
+#[derive(Deserialize)]
+struct Nonce {
+    nonce: String,
+}
+
+#[derive(Deserialize)]
+struct TokenReply {
+    #[serde(alias = "authToken")]
+    auth_token: String,
+}
+
 pub struct Account {
     http: Client,
     endpoint: Url,
     client_id: String,
+    device: Option<DeviceKey>,
 }
 
 impl Account {
-    pub fn new(http: Client, client_id: String) -> Self {
+    pub fn new_legacy(http: Client, client_id: String) -> Self {
         Self {
             http,
             endpoint: Url::parse("https://plex.tv/").unwrap(),
             client_id,
+            device: None,
+        }
+    }
+
+    pub fn new_jwt(http: Client, client_id: String) -> Result<Self, Failure> {
+        let device = DeviceKey::generate(client_id.clone())?;
+        Ok(Self::with_device(http, device))
+    }
+
+    fn with_device(http: Client, device: DeviceKey) -> Self {
+        Self {
+            http,
+            endpoint: Url::parse("https://clients.plex.tv/").unwrap(),
+            client_id: device.client_id.clone(),
+            device: Some(device),
         }
     }
 
@@ -77,9 +176,13 @@ impl Account {
         let request = self
             .http
             .post(append(&self.endpoint, &["api", "v2", "pins"]));
-        let pin: Pin = self
-            .get(self.headers(request).query(&[("strong", "true")]))
-            .await?;
+        let request = self.headers(request);
+        let request = if let Some(device) = &self.device {
+            request.json(&json!({"strong":true,"jwk":device.jwk()?}))
+        } else {
+            request.query(&[("strong", "true")])
+        };
+        let pin: Pin = self.get(request).await?;
         if pin.id == 0
             || pin.code.is_empty()
             || pin.code.len() > 128
@@ -106,13 +209,23 @@ impl Account {
             &self.endpoint,
             &["api", "v2", "pins", &pin.id.to_string()],
         ));
-        let reply: Pin = self.get(self.headers(request)).await?;
+        let request = self.headers(request);
+        let request = if let Some(device) = &self.device {
+            request.query(&[("deviceJWT", device.jwt(None, crate::now())?)])
+        } else {
+            request
+        };
+        let reply: Pin = self.get(request).await?;
         if reply.id != pin.id || reply.code != pin.code {
             return Err(Failure::Response("Plex sign-in"));
         }
         let Some(token) = reply.auth_token.filter(|token| !token.trim().is_empty()) else {
             return Ok(None);
         };
+        Ok(Some(self.server_resources(&token).await?))
+    }
+
+    async fn server_resources(&self, token: &str) -> Result<Vec<Server>, Failure> {
         let user = self
             .http
             .get(append(&self.endpoint, &["api", "v2", "user"]));
@@ -121,10 +234,90 @@ impl Account {
             .get(append(&self.endpoint, &["api", "v2", "resources"]))
             .query(&[("includeHttps", "1"), ("includeRelay", "0")]);
         let (user, resources): (User, Vec<Resource>) = tokio::try_join!(
-            self.get(self.headers(user).header("X-Plex-Token", &token)),
-            self.get(self.headers(resources).header("X-Plex-Token", &token))
+            self.get(self.headers(user).header("X-Plex-Token", token)),
+            self.get(self.headers(resources).header("X-Plex-Token", token))
         )?;
-        Ok(Some(server_choices(resources, &user.username)))
+        let mut servers = server_choices(resources, &user.username);
+        if let Some(device) = &self.device {
+            for server in &mut servers {
+                for candidate in &mut server.candidates {
+                    candidate.jwt = Some(ServerAuth {
+                        device: device.clone(),
+                        resource_id: server.choice.id.clone(),
+                        refresh_at: crate::now() + 6 * 24 * 60 * 60,
+                    });
+                }
+            }
+        }
+        Ok(servers)
+    }
+
+    async fn refresh_token(&self) -> Result<String, Failure> {
+        let device = self
+            .device
+            .as_ref()
+            .ok_or(Failure::Input("Sign in to Plex again."))?;
+        let nonce: Nonce = self
+            .get(
+                self.headers(
+                    self.http
+                        .get(append(&self.endpoint, &["api", "v2", "auth", "nonce"])),
+                ),
+            )
+            .await?;
+        if nonce.nonce.is_empty() || nonce.nonce.len() > 256 {
+            return Err(Failure::Response("Plex token refresh"));
+        }
+        let reply: TokenReply = self
+            .get(
+                self.headers(
+                    self.http
+                        .post(append(&self.endpoint, &["api", "v2", "auth", "token"])),
+                )
+                .json(&json!({"jwt":device.jwt(Some(&nonce.nonce), crate::now())?})),
+            )
+            .await?;
+        if reply.auth_token.trim().is_empty() {
+            return Err(Failure::Response("Plex token refresh"));
+        }
+        Ok(reply.auth_token)
+    }
+
+    pub(super) async fn refresh_server(
+        http: Client,
+        auth: &ServerAuth,
+        server: &Url,
+    ) -> Result<Credentials, Failure> {
+        let account = Self::with_device(http, auth.device.clone());
+        account
+            .refresh_server_from_endpoint(&auth.resource_id, server)
+            .await
+    }
+
+    async fn refresh_server_from_endpoint(
+        &self,
+        resource: &str,
+        server: &Url,
+    ) -> Result<Credentials, Failure> {
+        let token = self.refresh_token().await?;
+        let servers = self.server_resources(&token).await?;
+        let selected = servers
+            .into_iter()
+            .find(|candidate| candidate.choice.id == resource)
+            .ok_or(Failure::Input(
+                "The selected Plex server is no longer available. Sign in again.",
+            ))?;
+        // Renew the exact server's token. Don't silently pick another account or
+        // a different server; a changed direct secure address for the same ID is okay.
+        selected
+            .candidates
+            .iter()
+            .find(|candidate| &candidate.server == server)
+            .cloned()
+            .or_else(|| selected.candidates.into_iter().next())
+            .ok_or(Failure::Input(
+                "No direct secure connection to the selected Plex server.",
+            ))
     }
 
     async fn get<T: serde::de::DeserializeOwned>(
@@ -223,7 +416,7 @@ mod tests {
             ]"#,
             ),
         ]);
-        let mut account = Account::new(http_client(), "fixture-client".into());
+        let mut account = Account::new_legacy(http_client(), "fixture-client".into());
         account.endpoint = base;
         let pin = account.create_pin().await.unwrap();
         let url = account.browser_url(&pin);
@@ -248,5 +441,81 @@ mod tests {
                 .iter()
                 .all(|request| request.contains("x-plex-token: fixture-account"))
         );
+    }
+    #[test]
+    fn signed_device_jwt_contains_only_required_claims_and_verifies() {
+        let device = DeviceKey::generate("fixture-device".into()).unwrap();
+        let jwk = device.jwk().unwrap();
+        let jwt = device.jwt(Some("fixture-nonce"), 1_000).unwrap();
+        let parts: Vec<_> = jwt.split('.').collect();
+        assert_eq!(parts.len(), 3);
+        let header: Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[0]).unwrap()).unwrap();
+        let payload: Value =
+            serde_json::from_slice(&URL_SAFE_NO_PAD.decode(parts[1]).unwrap()).unwrap();
+        assert_eq!(header["alg"], "EdDSA");
+        assert_eq!(header["kid"], jwk["kid"]);
+        assert_eq!(payload["aud"], "plex.tv");
+        assert_eq!(payload["iss"], "fixture-device");
+        assert_eq!(payload["nonce"], "fixture-nonce");
+        assert_eq!(payload["scope"], "username");
+        assert_eq!(payload["exp"], 1_300);
+        assert!(jwk.get("d").is_none());
+        let key = URL_SAFE_NO_PAD.decode(jwk["x"].as_str().unwrap()).unwrap();
+        ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, key)
+            .verify(
+                format!("{}.{}", parts[0], parts[1]).as_bytes(),
+                &URL_SAFE_NO_PAD.decode(parts[2]).unwrap(),
+            )
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn jwt_pin_and_refresh_return_credentials_for_the_exact_selected_server() {
+        let resources = r#"[
+            {"name":"Other","clientIdentifier":"other","provides":"server","accessToken":"other-token","connections":[{"uri":"https://other.test:32400","local":true}]},
+            {"name":"Selected","clientIdentifier":"selected","provides":"server","accessToken":"selected-token","connections":[{"uri":"https://selected.test:32400","local":true},{"uri":"http://insecure.test:32400","local":true}]}
+        ]"#;
+        let (base, worker) = serve(&[
+            (
+                "201 Created",
+                r#"{"id":8,"code":"fixturecode","expiresIn":120}"#,
+            ),
+            (
+                "200 OK",
+                r#"{"id":8,"code":"fixturecode","authToken":"fixture-account"}"#,
+            ),
+            ("200 OK", r#"{"username":"viewer"}"#),
+            ("200 OK", resources),
+            ("200 OK", r#"{"nonce":"fixture-nonce"}"#),
+            ("200 OK", r#"{"auth_token":"fixture-renewed"}"#),
+            ("200 OK", r#"{"username":"viewer"}"#),
+            ("200 OK", resources),
+        ]);
+        let mut account = Account::new_jwt(http_client(), "fixture-device".into()).unwrap();
+        account.endpoint = base;
+        let pin = account.create_pin().await.unwrap();
+        let servers = account.servers(&pin).await.unwrap().unwrap();
+        let selected = servers
+            .iter()
+            .find(|server| server.choice.id == "selected")
+            .unwrap();
+        assert_eq!(selected.candidates.len(), 1);
+        let auth = selected.candidates[0].jwt.as_ref().unwrap();
+        assert_eq!(auth.resource_id, "selected");
+        let credential = account
+            .refresh_server_from_endpoint("selected", &selected.candidates[0].server)
+            .await
+            .unwrap();
+        assert_eq!(credential.token, "selected-token");
+        assert_eq!(credential.server.host_str(), Some("selected.test"));
+        assert_eq!(credential.jwt.as_ref().unwrap().device.kid, auth.device.kid);
+        let requests = worker.join().unwrap();
+        assert!(requests[0].starts_with("POST /proxy/api/v2/pins HTTP"));
+        assert!(requests[1].starts_with("GET /proxy/api/v2/pins/8?deviceJWT="));
+        assert!(requests[4].starts_with("GET /proxy/api/v2/auth/nonce HTTP"));
+        assert!(requests[5].starts_with("POST /proxy/api/v2/auth/token HTTP"));
+        assert!(requests[6].contains("x-plex-token: fixture-renewed"));
+        assert!(requests[7].contains("x-plex-token: fixture-renewed"));
     }
 }

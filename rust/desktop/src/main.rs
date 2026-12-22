@@ -165,7 +165,7 @@ async fn perform(
 ) -> Result<Option<String>, String> {
     let sign_in = match &action {
         Action::Trakt { .. } => Some(("Trakt", Action::CancelTrakt)),
-        Action::PlexPin => Some(("Plex", Action::CancelPlexPin)),
+        Action::PlexPin { .. } => Some(("Plex", Action::CancelPlexPin)),
         _ => None,
     };
     let result = engine.action(action).await?;

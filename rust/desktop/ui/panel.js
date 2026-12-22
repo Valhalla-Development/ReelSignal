@@ -354,6 +354,7 @@ function preferences() {
   $("plex-server-form").hidden = discovered.length === 0;
   $("plex-sign-in").hidden = discovered.length > 0;
   $("plex-sign-in").disabled = snapshot.plex_signing_in || pending.has("Plex");
+  $("plex-legacy-sign-in").disabled = snapshot.plex_signing_in || pending.has("Plex");
   text("plex-sign-in", snapshot.plex_signing_in ? "Waiting for browser…" : "Sign In to Plex");
   if (services.Plex.connected) $("plex-setup").hidden = true;
   $("quick-instructions").hidden = !quick;
@@ -564,6 +565,7 @@ $("trakt-form").addEventListener("submit", (event) => {
 });
 
 $("plex-sign-in").addEventListener("click", () => void act(() => send("plex_pin"), "Plex"));
+$("plex-legacy-sign-in").addEventListener("click", () => void act(() => send("plex_pin", { legacy: true }), "Plex"));
 $("plex-server-form").addEventListener("submit", (event) => {
   event.preventDefault();
   void act(() => send("plex_select", { server: $("plex-server").value }), "Plex");

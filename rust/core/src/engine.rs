@@ -119,7 +119,10 @@ pub enum Action {
         username: String,
         token: String,
     },
-    PlexPin,
+    PlexPin {
+        #[serde(default)]
+        legacy: bool,
+    },
     CancelPlexPin,
     PlexSelect {
         server: String,
@@ -589,16 +592,16 @@ impl Engine {
             return Ok(None);
         }
         match action {
-            Action::PlexPin => {
+            Action::PlexPin { legacy } => {
                 self.cancel_plex_pin();
-                if self.state.settings.plex_client.is_empty() {
-                    let client_id = uuid::Uuid::new_v4().to_string();
-                    self.preferences(|settings| settings.plex_client = client_id)?;
-                }
-                let account = plex::account::Account::new(
-                    self.http.clone(),
-                    self.state.settings.plex_client.clone(),
-                );
+                // New browser sign-ins use a unique device key and client ID.
+                // Legacy manually-entered credentials are never silently converted.
+                let client = uuid::Uuid::new_v4().to_string();
+                let account = if legacy {
+                    plex::account::Account::new_legacy(self.http.clone(), client)
+                } else {
+                    plex::account::Account::new_jwt(self.http.clone(), client).map_err(display)?
+                };
                 let pin = account.create_pin().await.map_err(display)?;
                 let url = account.browser_url(&pin);
                 let now = Instant::now();
@@ -1176,10 +1179,19 @@ impl Engine {
                     }
                 },
             );
-            if let Some(client) = &self.plex {
+            if let Some(client) = &mut self.plex {
                 self.state
                     .playback_devices
                     .insert(Source::Plex, client.devices().to_vec());
+                if let Some(credential) = client.refreshed_credential()
+                    && let Some(store) = &self.store
+                {
+                    if store.save_secret(storage::PLEX, credential).is_ok() {
+                        client.credential_saved();
+                    } else {
+                        store.record("Plex", "Could not save a refreshed connection");
+                    }
+                }
             }
             if let Some(client) = &self.jellyfin {
                 self.state
