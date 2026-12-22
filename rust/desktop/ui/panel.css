@@ -192,3 +192,18 @@ footer[data-page]:not([data-page=home]) .status { display: none; }
 .presence-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 
 #first-run-setup { margin: 0 15px; }
+
+/* AppKit can cap the popover at the display edge. Scroll the page section only. */
+:root:has(body[data-os=macos]) { overflow: hidden; }
+body[data-os=macos] #shell { display: flex; flex-direction: column; max-height: 100dvh; }
+body[data-os=macos] :is(.toolbar, footer) { flex-shrink: 0; }
+body[data-os=macos] :is(#settings, #log-viewer) { min-height: 0; max-height: none; }
+body[data-os=macos] #log-text { max-height: none; overflow: visible; }
+:root[data-glass=true] .settings-tabs { background: transparent; backdrop-filter: blur(16px); }
+:root[data-glass=true] .settings-tabs [aria-selected=false] {
+  background: color-mix(in srgb, var(--surface) 76%, transparent);
+  border-color: transparent;
+}
+.inline-feedback { display: block; min-height: 2.6em; line-height: 1.3; }
+.inline-feedback[data-outcome=success] { color: var(--green); }
+.inline-feedback[data-outcome=error] { color: var(--red); }

@@ -79,6 +79,17 @@ function notice(id, content) {
   $(id).hidden = !content;
 }
 
+const feedbackTimers = new Map();
+function feedback(id, message = "", outcome = "") {
+  clearTimeout(feedbackTimers.get(id));
+  feedbackTimers.delete(id);
+  $(id).dataset.outcome = outcome;
+  text(id, message);
+  if (outcome === "success") {
+    feedbackTimers.set(id, setTimeout(() => feedback(id), 4500));
+  }
+}
+
 function values(form) {
   return Object.fromEntries(new FormData(form));
 }
@@ -86,7 +97,12 @@ function values(form) {
 function panelHeight() {
   const bounds = $("shell").getBoundingClientRect();
   if (document.body.dataset.os === "linux") return Math.ceil(bounds.height + 1);
-  return Math.ceil(bounds.bottom + (macos ? 0 : 1));
+  if (macos) {
+    const scroller = page === "settings" ? $("settings") : page === "log" ? $("log-viewer") : null;
+    const overflow = scroller ? Math.max(0, scroller.scrollHeight - scroller.clientHeight) : 0;
+    return Math.min(560, Math.ceil(bounds.bottom + overflow));
+  }
+  return Math.ceil(bounds.bottom + 1);
 }
 
 function sizePanel() {
@@ -335,7 +351,6 @@ function preferences() {
 }
 
 let discordTesting = false;
-let discordTestFeedback;
 
 function renderPresencePreview() {
   const preview = snapshot.discord_preview;
@@ -353,7 +368,7 @@ function renderPresencePreview() {
     art?.startsWith("https://image.tmdb.org/") ? art : "";
   image.hidden = !source;
   if (source && image.getAttribute("src") !== source) image.setAttribute("src", source);
-  text("discord-preview-app", preview.application);
+  text("discord-preview-app", (activity.type === 3 ? "Watching " : "") + preview.application);
   text("discord-preview-details", activity.details);
   notice("discord-preview-state", activity.state);
   const timestamps = activity.timestamps;
@@ -619,7 +634,7 @@ $("open-log-directory").addEventListener("click", async () => {
   try {
     await invoke("open_log_directory");
   } catch (error) {
-    notice("diagnostics-result", String(error));
+    feedback("diagnostics-result", String(error));
   }
 });
 $("copy-diagnostics").addEventListener("click", async () => {
@@ -628,7 +643,7 @@ $("copy-diagnostics").addEventListener("click", async () => {
     if (!report) return;
     try {
       await navigator.clipboard.writeText(report);
-      notice("diagnostics-result", "Redacted diagnostics copied.");
+      feedback("diagnostics-result", "Redacted diagnostics copied.", "success");
     } catch {
       const log = $("log-text");
       log.textContent = report;
@@ -637,10 +652,10 @@ $("copy-diagnostics").addEventListener("click", async () => {
       const selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
-      notice("diagnostics-result", "Redacted diagnostics selected. Use your system Copy command.");
+      feedback("diagnostics-result", "Redacted diagnostics selected. Use your system Copy command.");
     }
   } catch (error) {
-    notice("diagnostics-result", String(error));
+    feedback("diagnostics-result", String(error));
   }
 });
 $("select-source").addEventListener("change", () => void act(() => send("source", { source: $("select-source").value || null })));
@@ -657,18 +672,12 @@ $("discord-test").addEventListener("click", async () => {
   if (discordTesting) return;
   discordTesting = true;
   $("discord-test").disabled = true;
-  const result = $("discord-test-result");
-  clearTimeout(discordTestFeedback);
-  delete result.dataset.outcome;
-  notice("discord-test-result", "Checking Discord…");
+  feedback("discord-test-result", "Checking Discord…");
   try {
     const message = await invoke("test_discord");
-    result.dataset.outcome = "success";
-    notice("discord-test-result", "✓ " + message);
-    discordTestFeedback = setTimeout(() => notice("discord-test-result", ""), 4500);
+    feedback("discord-test-result", "✓ " + message, "success");
   } catch (error) {
-    result.dataset.outcome = "error";
-    notice("discord-test-result", String(error));
+    feedback("discord-test-result", String(error), "error");
   } finally {
     discordTesting = false;
     await refresh();
@@ -765,7 +774,11 @@ window.reelSignalPrepareOpen = (request) => {
   height = panelHeight();
   void invoke("present_panel", { request, height }).catch(console.error);
 };
-new ResizeObserver(sizePanel).observe($("shell"));
+const panelSizeObserver = new ResizeObserver(sizePanel);
+panelSizeObserver.observe($("shell"));
+if (macos) {
+  for (const id of ["general", "connections", "advanced", "log-text"]) panelSizeObserver.observe($(id));
+}
 let refreshTimer;
 let visibilityGeneration = 0;
 window.reelSignalPanelVisibility = (visible) => {

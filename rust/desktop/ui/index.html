@@ -230,7 +230,7 @@
             <label class="check-row"><span>Hide ratings</span><input id="discord-hide-rating" class="switch" type="checkbox"></label>
             <label class="check-row"><span>Hide playback time</span><input id="discord-hide-progress" class="switch" type="checkbox"></label>
             <button id="discord-test" type="button">Test Connection</button>
-            <small id="discord-test-result" role="status" hidden></small>
+            <small id="discord-test-result" role="status" class="inline-feedback"></small>
             <small id="discord-preview-status">Start playback to preview the Discord activity.</small>
             <div id="discord-preview-card" class="presence-preview" hidden>
               <div class="presence-artwork" id="discord-preview-artwork" hidden>
@@ -288,7 +288,7 @@
         <button id="open-log-directory" type="button">Open Log Folder</button>
         <button id="copy-diagnostics" type="button">Copy Diagnostics</button>
       </div>
-      <small id="diagnostics-result" role="status" hidden></small>
+      <small id="diagnostics-result" role="status" class="inline-feedback"></small>
       <pre id="log-text" tabindex="0"></pre>
     </section>
     <footer id="panel-footer">
