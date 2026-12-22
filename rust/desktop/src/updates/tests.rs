@@ -39,6 +39,16 @@ fn updater(
     package: Package,
     arch: &str,
 ) -> (tauri::App<tauri::test::MockRuntime>, Updater) {
+    updater_at(public_key, endpoint, package, arch, None)
+}
+
+fn updater_at(
+    public_key: &str,
+    endpoint: SocketAddr,
+    package: Package,
+    arch: &str,
+    executable: Option<&std::path::Path>,
+) -> (tauri::App<tauri::test::MockRuntime>, Updater) {
     let mut context = mock_context(noop_assets());
     context.package_info_mut().version = "0.1.12".parse().unwrap();
     context.config_mut().plugins.0.insert(
@@ -53,7 +63,7 @@ fn updater(
         .plugin(tauri_plugin_updater::Builder::new().build())
         .build(context)
         .unwrap();
-    let updater = app
+    let mut builder = app
         .updater_builder()
         .target(package.target(arch))
         .no_proxy()
@@ -61,10 +71,11 @@ fn updater(
         .endpoints(vec![
             Url::parse(&format!("http://{endpoint}/latest.json")).unwrap(),
         ])
-        .unwrap()
-        .build()
         .unwrap();
-    (app, updater)
+    if let Some(executable) = executable {
+        builder = builder.executable_path(executable);
+    }
+    (app, builder.build().unwrap())
 }
 
 fn fixture_manifest(package: Package, arch: &str, version: &str, signature: &str) -> Value {
@@ -219,4 +230,70 @@ async fn verifies_staged_release_assets_when_supplied() {
         update.download_url = Url::parse(&format!("http://{endpoint}/package")).unwrap();
         assert_eq!(update.download(|_, _| {}, || {}).await.unwrap(), bytes);
     }
+}
+
+#[cfg(target_os = "macos")]
+#[tokio::test]
+async fn installs_verified_macos_archive_over_a_disposable_bundle() {
+    use std::{fs, path::PathBuf, process::Command};
+    let (Some(directory), Some(previous)) = (
+        std::env::var_os("REELSIGNAL_STAGED_UPDATES"),
+        std::env::var_os("REELSIGNAL_MACOS_PREVIOUS_APP"),
+    ) else {
+        return;
+    };
+    let dir = PathBuf::from(directory);
+    let manifest: Value =
+        serde_json::from_slice(&fs::read(dir.join("latest.json")).unwrap()).unwrap();
+    let version = manifest["version"].as_str().unwrap();
+    let key = fs::read_to_string(dir.join("test-pubkey")).unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let bundle = temp.path().join("ReelSignal.app");
+    assert!(
+        Command::new("/usr/bin/ditto")
+            .arg(previous)
+            .arg(&bundle)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let version_at = || {
+        let out = Command::new("/usr/bin/plutil")
+            .args(["-extract", "CFBundleShortVersionString", "raw"])
+            .arg(bundle.join("Contents/Info.plist"))
+            .output()
+            .unwrap();
+        assert!(out.status.success());
+        String::from_utf8(out.stdout).unwrap().trim().to_owned()
+    };
+    assert_eq!(version_at(), "0.1.12");
+    let executable = bundle.join("Contents/MacOS/reelsignal");
+    let endpoint = fixture_server(manifest.to_string());
+    let (_app, updater) = updater_at(
+        key.trim(),
+        endpoint,
+        Package::Mac,
+        "aarch64",
+        Some(&executable),
+    );
+    let mut update = check_package(&updater, Package::Mac, "aarch64")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(update.install(b"tampered").is_err());
+    assert_eq!(version_at(), "0.1.12");
+    let bytes = fs::read(dir.join(Package::Mac.filename(version, "aarch64"))).unwrap();
+    let endpoint = fixture_server(bytes);
+    update.download_url = Url::parse(&format!("http://{endpoint}/package")).unwrap();
+    let verified = update.download(|_, _| {}, || {}).await.unwrap();
+    update.install(verified).unwrap();
+    assert_eq!(version_at(), version);
+    assert!(
+        Command::new("/usr/bin/codesign")
+            .args(["--verify", "--deep", "--strict"])
+            .arg(bundle)
+            .status()
+            .unwrap()
+            .success()
+    );
 }
