@@ -349,9 +349,39 @@ function renderPresencePreview() {
   text("discord-preview-details", activity.details);
   notice("discord-preview-state", activity.state);
   const timestamps = activity.timestamps;
-  notice("discord-preview-time", timestamps ? timeLabel(timestamps.end - timestamps.start) + " total · Live progress" : "");
-  notice("discord-preview-image", activity.assets.small_text || (activity.assets.small_image ? "Episode artwork" : ""));
-  notice("discord-preview-buttons", (activity.buttons || []).map((button) => button.label).join(" · "));
+  const meter = $("discord-preview-progress");
+  meter.hidden = !timestamps;
+  if (timestamps) {
+    const duration = Math.max(1, timestamps.end - timestamps.start);
+    const elapsed = Math.min(duration, Math.max(0, Date.now() / 1000 - timestamps.start));
+    meter.value = elapsed / duration;
+    const label = timeLabel(elapsed) + " / " + timeLabel(duration);
+    meter.setAttribute("aria-valuetext", label);
+    notice("discord-preview-time", label);
+  } else {
+    notice("discord-preview-time", "");
+  }
+  const small = $("discord-preview-small-art");
+  const smallSource = activity.assets.small_image === "pause" ? "assets/discord-pause.png" :
+    activity.assets.small_image?.startsWith("https://image.tmdb.org/") ? activity.assets.small_image : "";
+  small.hidden = !smallSource;
+  if (smallSource && small.getAttribute("src") !== smallSource) small.src = smallSource;
+  $("discord-preview-artwork").hidden = !source && !smallSource;
+  notice("discord-preview-image", activity.assets.small_text);
+  const buttons = $("discord-preview-buttons");
+  const entries = activity.buttons || [];
+  buttons.hidden = entries.length === 0;
+  const labels = entries.map((entry) => entry.label);
+  if (buttons.dataset.labels !== JSON.stringify(labels)) {
+    buttons.dataset.labels = JSON.stringify(labels);
+    buttons.replaceChildren(...labels.map((label, index) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = label;
+      button.addEventListener("click", () => void act(() => invoke("open_presence_link", { index })));
+      return button;
+    }));
+  }
 }
 
 let refreshInFlight;

@@ -44,6 +44,17 @@ pub struct DiscordPreview {
     activity: serde_json::Value,
 }
 
+impl DiscordPreview {
+    pub fn button_url(&self, index: usize) -> Option<&str> {
+        self.activity
+            .get("buttons")?
+            .as_array()?
+            .get(index)?
+            .get("url")?
+            .as_str()
+    }
+}
+
 #[derive(Clone, Serialize)]
 pub struct Snapshot {
     pub services: HashMap<Source, Service>,

@@ -222,6 +222,25 @@ fn open_log_directory(app: AppHandle, engine: tauri::State<'_, Handle>) -> Resul
 }
 
 #[tauri::command]
+fn open_presence_link(
+    app: AppHandle,
+    engine: tauri::State<'_, Handle>,
+    index: usize,
+) -> Result<(), String> {
+    let snapshot = engine.snapshot();
+    let url = snapshot
+        .discord_preview
+        .as_ref()
+        .and_then(|activity| activity.button_url(index))
+        .and_then(|url| url::Url::parse(url).ok())
+        .filter(|url| url.scheme() == "https")
+        .ok_or("This Discord button is no longer available.")?;
+    app.opener()
+        .open_url(url.as_str(), None::<&str>)
+        .map_err(|_| "Could not open the activity link.".into())
+}
+
+#[tauri::command]
 fn hide_panel(app: AppHandle) {
     if let Some(window) = app.get_webview_window(PANEL) {
         cancel_open(&window);
@@ -460,6 +479,7 @@ fn main() {
             active_link,
             autostart,
             open_log_directory,
+            open_presence_link,
             hide_panel,
             native_glass_available,
             panel_ready,

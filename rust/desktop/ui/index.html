@@ -203,14 +203,18 @@
             <small id="discord-test-result" role="status" hidden></small>
             <small id="discord-preview-status">Start playback to preview the Discord activity.</small>
             <div id="discord-preview-card" class="presence-preview" hidden>
-              <img id="discord-preview-art" alt="" hidden>
+              <div class="presence-artwork" id="discord-preview-artwork" hidden>
+                <img id="discord-preview-art" alt="" hidden>
+                <img id="discord-preview-small-art" alt="" hidden>
+              </div>
               <div class="stack">
                 <strong id="discord-preview-app"></strong>
                 <span id="discord-preview-details"></span>
                 <small id="discord-preview-state" hidden></small>
                 <small id="discord-preview-time" hidden></small>
+                <progress id="discord-preview-progress" aria-label="Shared playback progress" max="1" hidden></progress>
                 <small id="discord-preview-image" hidden></small>
-                <small id="discord-preview-buttons" hidden></small>
+                <div class="presence-actions" id="discord-preview-buttons" hidden></div>
               </div>
             </div>
           </div>
