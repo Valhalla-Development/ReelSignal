@@ -160,6 +160,7 @@ pub enum Action {
         omdb: Option<String>,
         tmdb: Option<String>,
     },
+    ExportDiagnostics,
     ReadLog {
         previous: bool,
     },
@@ -735,6 +736,34 @@ impl Engine {
                 self.pending_metadata = None;
                 self.cache.clear();
                 self.restart().await;
+            }
+            Action::ExportDiagnostics => {
+                use std::fmt::Write;
+                let mut result = format!(
+                    "ReelSignal {}\nPlatform: {} / {}\nDiscord: {:?}\n",
+                    env!("CARGO_PKG_VERSION"),
+                    std::env::consts::OS,
+                    std::env::consts::ARCH,
+                    self.state.discord,
+                );
+                for source in Source::PRIORITY {
+                    let _ = writeln!(
+                        result,
+                        "{}: {:?}",
+                        source.name(),
+                        self.state.services[&source].status
+                    );
+                }
+                for (previous, heading) in [
+                    (false, "Current events (UTC)"),
+                    (true, "Previous events (UTC)"),
+                ] {
+                    let log = self.store()?.read_log(previous).map_err(display)?;
+                    if !log.is_empty() {
+                        let _ = writeln!(result, "\n{heading}\n{log}");
+                    }
+                }
+                return Ok(Some(result));
             }
             Action::ReadLog { previous } => {
                 return self.store()?.read_log(previous).map(Some).map_err(display);

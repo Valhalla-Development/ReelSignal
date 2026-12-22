@@ -170,8 +170,12 @@ impl Store {
     fn write_log(&self, category: &str, message: &str) -> std::io::Result<()> {
         let stamp = chrono::DateTime::from_timestamp(crate::now(), 0)
             .expect("current time")
-            .to_rfc3339();
-        let line = format!("{stamp} [{category}] {message}\n");
+            .format("%Y-%m-%dT%H:%M:%SZ");
+        let line = format!(
+            "{stamp} [{}] {}\n",
+            log_category(category),
+            log_event(message)
+        );
         fs::create_dir_all(&self.logs)?;
         let (current, previous) = (self.log_path(false), self.log_path(true));
         if current
@@ -202,11 +206,16 @@ impl Store {
                 file.take(MAX_BYTES)
                     .read_to_string(&mut result)
                     .map_err(|_| Error::Settings)?;
-                Ok(result)
+                Ok(compact_log(&result))
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
             Err(_) => Err(Error::Settings),
         }
+    }
+
+    pub fn log_directory(&self) -> Result<&std::path::Path, Error> {
+        fs::create_dir_all(&self.logs).map_err(|_| Error::Settings)?;
+        Ok(&self.logs)
     }
 
     fn log_path(&self, previous: bool) -> PathBuf {
@@ -216,6 +225,73 @@ impl Store {
             "reelsignal.log"
         })
     }
+}
+
+fn log_category(category: &str) -> &str {
+    match category {
+        "Playback" | "Discord" | "Plex" | "Jellyfin" | "Emby" | "Kodi" | "Trakt" | "Nuvio"
+        | "Stremio" | "TMDB" | "Ratings" => category,
+        _ => "ReelSignal",
+    }
+}
+
+fn log_event(message: &str) -> &str {
+    match message {
+        "Checking"
+        | "Signed out"
+        | "Connected"
+        | "Unavailable"
+        | "Active title changed"
+        | "Playback stopped"
+        | "Discord desktop is unavailable."
+        | "Discord stopped responding."
+        | "Discord sent an unexpected response."
+        | "Discord rejected the Rich Presence request."
+        | "Could not save a refreshed connection"
+        | "Service unreachable"
+        | "Rating unavailable"
+        | "Details omitted" => message,
+        text if text.starts_with("Using IMDb rating") => "Using IMDb rating",
+        text if text.ends_with("Using TMDB rating.") => "Using TMDB rating",
+        text if text.ends_with("TMDB rating unavailable.") => "Rating unavailable",
+        text if text.starts_with("Could not reach ") => "Service unreachable",
+        _ => "Details omitted",
+    }
+}
+
+fn compact_log(log: &str) -> String {
+    use std::fmt::Write;
+    let mut compact = String::new();
+    for line in log.lines() {
+        let Some((stamp, event)) = line.split_once(" [") else {
+            continue;
+        };
+        let Some((category, message)) = event.split_once("] ") else {
+            continue;
+        };
+        let Ok(time) = chrono::DateTime::parse_from_rfc3339(stamp) else {
+            continue;
+        };
+        let _ = writeln!(
+            compact,
+            "{} [{}] {}",
+            time.with_timezone(&chrono::Utc).format("%m-%d %H:%M:%S"),
+            log_category(category),
+            log_event(message),
+        );
+    }
+    compact
+}
+
+#[cfg(test)]
+#[test]
+fn legacy_logs_do_not_export_titles_tokens_paths_or_addresses() {
+    let raw = "2026-01-02T03:04:05+00:00 [Playback] Private fixture title https://example.test/token\n2026-01-02T03:04:06Z [private fixture path] secret-value\n2026-01-02T03:04:07Z [Discord] Connected";
+    let result = compact_log(raw);
+    assert_eq!(
+        result,
+        "01-02 03:04:05 [Playback] Details omitted\n01-02 03:04:06 [ReelSignal] Details omitted\n01-02 03:04:07 [Discord] Connected\n"
+    );
 }
 
 #[cfg(test)]
@@ -239,13 +315,14 @@ mod tests {
         assert_eq!(store.settings().unwrap().source, Some(Source::Plex));
         fs::create_dir_all(&store.logs).unwrap();
         fs::write(store.log_path(false), vec![b'x'; MAX_BYTES as usize]).unwrap();
-        store.record("Fixture", "Test event");
-        assert_eq!(store.read_log(true).unwrap().len(), MAX_BYTES as usize);
+        store.record("Discord", "Connected");
+        assert_eq!(fs::metadata(store.log_path(true)).unwrap().len(), MAX_BYTES);
+        assert!(store.read_log(true).unwrap().is_empty());
         assert!(
             store
                 .read_log(false)
                 .unwrap()
-                .contains("[Fixture] Test event")
+                .contains("[Discord] Connected")
         );
     }
 }

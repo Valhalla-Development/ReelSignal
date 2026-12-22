@@ -551,6 +551,34 @@ async function loadLog() {
 $("view-log").addEventListener("click", () => { navigate("log"); void loadLog(); });
 $("log-file").addEventListener("change", loadLog);
 $("reload-log").addEventListener("click", loadLog);
+$("open-log-directory").addEventListener("click", async () => {
+  try {
+    await invoke("open_log_directory");
+  } catch (error) {
+    notice("diagnostics-result", String(error));
+  }
+});
+$("copy-diagnostics").addEventListener("click", async () => {
+  try {
+    const report = await send("export_diagnostics");
+    if (!report) return;
+    try {
+      await navigator.clipboard.writeText(report);
+      notice("diagnostics-result", "Redacted diagnostics copied.");
+    } catch {
+      const log = $("log-text");
+      log.textContent = report;
+      const range = document.createRange();
+      range.selectNodeContents(log);
+      const selection = window.getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+      notice("diagnostics-result", "Redacted diagnostics selected. Use your system Copy command.");
+    }
+  } catch (error) {
+    notice("diagnostics-result", String(error));
+  }
+});
 $("select-source").addEventListener("change", () => void act(() => send("source", { source: $("select-source").value || null })));
 for (const id of ["discord-hide-episode", "discord-hide-rating", "discord-hide-progress"]) {
   $(id).addEventListener("change", () => void act(() => send("discord_visibility", {

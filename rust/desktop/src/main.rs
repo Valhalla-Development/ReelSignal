@@ -210,6 +210,18 @@ fn autostart(
 }
 
 #[tauri::command]
+fn open_log_directory(app: AppHandle, engine: tauri::State<'_, Handle>) -> Result<(), String> {
+    if engine.snapshot().demo {
+        return Err("Logs are unavailable in the preview.".into());
+    }
+    let store = reelsignal_core::storage::Store::standard().map_err(|error| error.to_string())?;
+    let directory = store.log_directory().map_err(|error| error.to_string())?;
+    app.opener()
+        .open_path(directory.to_string_lossy(), None::<&str>)
+        .map_err(|_| "Could not open the ReelSignal log folder.".into())
+}
+
+#[tauri::command]
 fn hide_panel(app: AppHandle) {
     if let Some(window) = app.get_webview_window(PANEL) {
         cancel_open(&window);
@@ -447,6 +459,7 @@ fn main() {
             perform,
             active_link,
             autostart,
+            open_log_directory,
             hide_panel,
             native_glass_available,
             panel_ready,

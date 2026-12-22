@@ -250,6 +250,11 @@
         <select id="log-file" aria-label="Log file"><option value="current">Current log</option><option value="previous">Previous log</option></select>
         <button id="reload-log">Reload</button>
       </div>
+      <div class="action-row">
+        <button id="open-log-directory" type="button">Open Log Folder</button>
+        <button id="copy-diagnostics" type="button">Copy Diagnostics</button>
+      </div>
+      <small id="diagnostics-result" role="status" hidden></small>
       <pre id="log-text" tabindex="0"></pre>
     </section>
     <footer id="panel-footer">
