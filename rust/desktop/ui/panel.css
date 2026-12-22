@@ -213,4 +213,5 @@ body[data-os=macos] #log-text { max-height: none; overflow: visible; }
 .inline-feedback[data-outcome=error] { color: var(--red); }
 button[data-feedback=success] { color: var(--green); }
 #nuvio-copy, #stremio-copy { min-inline-size: 80px; }
-#copy-diagnostics { min-inline-size: 112px; }
+.diagnostics-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.diagnostics-actions button { min-inline-size: 0; }

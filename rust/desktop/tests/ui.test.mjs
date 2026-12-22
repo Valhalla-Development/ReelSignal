@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "node:test";
-import { createContext, runInContext } from "node:vm";
+import { createContext as vmCreateContext, runInContext } from "node:vm";
+const createContext = (values = {}) => vmCreateContext({ t: (value) => value, ...values });
 
 const html = await readFile(new URL("../ui/index.html", import.meta.url), "utf8");
 const script = await readFile(new URL("../ui/panel.js", import.meta.url), "utf8");
@@ -396,4 +397,19 @@ test("temporary feedback reuses the action button, then clears without leaving a
   assert.equal(nodes.result.dataset.visible, "true");
   assert.equal(nodes.result.textContent, "Could not connect to Discord.");
   assert.equal(timers.size, 0);
+});
+
+test("language selection follows supported system preferences and falls back safely", async () => {
+  const catalogue = await readFile(new URL("../ui/i18n.js", import.meta.url), "utf8");
+  const context = createContext();
+  runInContext(catalogue, context);
+  assert.equal(runInContext('ReelI18n.resolve("system", ["es-ES", "en-GB"])', context), "es");
+  assert.equal(runInContext('ReelI18n.resolve("system", ["ar-EG", "fr-FR"])', context), "fr");
+  assert.equal(runInContext('ReelI18n.resolve("system", ["ja-JP"])', context), "en");
+  assert.equal(runInContext('ReelI18n.resolve("en", ["fr-FR"])', context), "en");
+  assert.equal(runInContext('ReelI18n.translate("es","Connect")', context), "Conectar");
+  assert.equal(runInContext('ReelI18n.translate("fr","Test Connection")', context), "Tester la connexion");
+  assert.equal(runInContext('ReelI18n.translate("fr","Unrecognised provider error")', context), "Unrecognised provider error");
+  assert.match(script, /literalActivityIds = new Set\(\["title", "subtitle", "episode-detail", "discord-preview-app"/);
+  assert.match(script, /literalActivityIds\.has\(id\) \? value : t\(value\)/);
 });

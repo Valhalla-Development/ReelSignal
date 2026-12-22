@@ -44,6 +44,7 @@ pub struct Settings {
     pub source: Option<Source>,
     pub device_filters: std::collections::HashMap<Source, String>,
     pub appearance: Appearance,
+    pub ui_language: UiLanguage,
     pub sharing: bool,
     #[serde(default = "existing_setup_dismissed")]
     pub setup_dismissed: bool,
@@ -67,6 +68,7 @@ impl Default for Settings {
             source: None,
             device_filters: std::collections::HashMap::new(),
             appearance: Appearance::System,
+            ui_language: UiLanguage::System,
             sharing: true,
             setup_dismissed: false,
             show_paused: true,
@@ -95,6 +97,16 @@ pub enum Appearance {
     Midnight,
     Daylight,
     Glass,
+}
+
+#[derive(Clone, Copy, Default, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UiLanguage {
+    #[default]
+    System,
+    En,
+    Es,
+    Fr,
 }
 
 #[cfg(test)]
@@ -358,10 +370,15 @@ mod tests {
         store
             .save_settings(&Settings {
                 source: Some(Source::Plex),
+                ui_language: UiLanguage::Es,
                 ..Default::default()
             })
             .unwrap();
         assert_eq!(store.settings().unwrap().source, Some(Source::Plex));
+        assert!(matches!(
+            store.settings().unwrap().ui_language,
+            UiLanguage::Es
+        ));
         fs::create_dir_all(&store.logs).unwrap();
         fs::write(store.log_path(false), vec![b'x'; MAX_BYTES as usize]).unwrap();
         store.record("Discord", "Connected");

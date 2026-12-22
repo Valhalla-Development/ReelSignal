@@ -34,6 +34,25 @@ const reduceTransparency = window.matchMedia("(prefers-reduced-transparency: red
 const highContrast = window.matchMedia("(prefers-contrast: more), (forced-colors: active)");
 let nativeGlass = false;
 
+// Unit VM fixtures can load panel.js without the browser's translation catalogue.
+const localizer = typeof ReelI18n === "undefined" ? null : ReelI18n;
+let uiLanguage = "en";
+let displayedVersion;
+const staticStrings = localizer?.collect(document) || [];
+const literalActivityIds = new Set(["title", "subtitle", "episode-detail", "discord-preview-app", "discord-preview-details", "discord-preview-state", "discord-preview-image", "discord-preview-time", "log-text", "quick-code"]);
+const t = (value) => localizer?.translate(uiLanguage, value) ?? value;
+
+function applyUiLanguage(choice) {
+  const language = localizer?.resolve(choice, navigator.languages || [navigator.language || "en"]) || "en";
+  if (uiLanguage === language) return;
+  uiLanguage = language;
+  document.documentElement.lang = language;
+  localizer?.apply(staticStrings, language);
+  text("heading", { home: "ReelSignal", settings: "Settings", log: "Diagnostic Log" }[page]);
+  if (displayedVersion) text("footer-version", t("Version") + " " + displayedVersion);
+}
+
+
 function appearanceState(appearance, osDark, nativeGlass, reduceTransparency, highContrast) {
   const dark = appearance === "midnight" || (appearance !== "daylight" && osDark);
   return {
@@ -71,7 +90,10 @@ if (macos) {
   $("shell").tabIndex = -1;
 }
 
-void invoke("app_version").then((version) => text("footer-version", "Version " + version));
+void invoke("app_version").then((version) => {
+  displayedVersion = version;
+  text("footer-version", t("Version") + " " + version);
+});
 
 function send(action, values = {}) {
   return invoke("perform", { action: { action, ...values } });
@@ -79,7 +101,8 @@ function send(action, values = {}) {
 
 function text(id, value) {
   const element = $(id);
-  if (element.textContent !== value) element.textContent = value;
+  const label = literalActivityIds.has(id) ? value : t(value);
+  if (element.textContent !== label) element.textContent = label;
 }
 
 function notice(id, content) {
@@ -172,9 +195,9 @@ function navigate(view, tab = "general") {
 
 function status(button, service, label) {
   button.dataset.status = service;
-  button.querySelector("span").textContent = label;
+  button.querySelector("span").textContent = t(label);
   const state = service.replace("SignedOut", "Signed out");
-  const description = label + statusSuffix(state);
+  const description = t(label) + statusSuffix(t(state));
   button.setAttribute("aria-label", description);
   button.title = description;
 }
@@ -189,7 +212,7 @@ function discordDetail(state, now = Date.now()) {
     return state.discord_issue || "Open Discord desktop to connect.";
   }
   const seconds = Math.ceil((state.discord_retry_at - now) / 1000);
-  return seconds > 0 ? "Retry in " + seconds + "s" : "Retrying…";
+  return seconds > 0 ? t("Retry in") + " " + seconds + "s" : t("Retrying…");
 }
 
 function snoozeDetail(state, now = Date.now()) {
@@ -197,9 +220,9 @@ function snoozeDetail(state, now = Date.now()) {
   if (!snooze) return "";
   if (snooze.kind === "timed") {
     const seconds = Math.ceil((snooze.until * 1000 - now) / 1000);
-    return seconds > 0 ? timeLabel(seconds) + " remaining" : "Ending snooze…";
+    return seconds > 0 ? timeLabel(seconds) + " " + t("remaining") : t("Ending snooze…");
   }
-  return state.snooze_needs_resume ? "End snooze to share after restart" : "Until the next title";
+  return t(state.snooze_needs_resume ? "End snooze to share after restart" : "Until the next title");
 }
 
 function renderDiscord() {
@@ -207,13 +230,13 @@ function renderDiscord() {
   const badge = $("discord-status");
   const detail = discordDetail(snapshot);
   const snooze = snoozeDetail(snapshot);
-  const title = !snapshot.settings.sharing ? "Discord paused" : snooze ? "Discord snoozed" : "Discord";
+  const title = t(!snapshot.settings.sharing ? "Discord paused" : snooze ? "Discord snoozed" : "Discord");
   $("snooze-form").hidden = Boolean(snooze) || !snapshot.settings.sharing || snapshot.demo;
   $("resume-sharing").hidden = !snooze || snapshot.demo;
   const warning = snapshot.discord === "Unavailable";
   badge.dataset.status = snapshot.discord;
   const labelText = snapshot.settings.sharing && snapshot.settings.snooze?.kind === "timed"
-    ? "Discord snoozed · " + snooze.replace(/ remaining$/, "")
+    ? t("Discord snoozed") + " · " + snooze.replace(" " + t("remaining"), "")
     : title;
   const badgeLabel = badge.querySelector("span");
   if (badgeLabel.textContent !== labelText) badgeLabel.textContent = labelText;
@@ -260,12 +283,12 @@ function playback() {
       : "");
     const { content } = item;
     text("title", item.title);
-    const type = content.kind === "episode" ? "Series" : "Movie";
+    const type = t(content.kind === "episode" ? "Series" : "Movie");
     const rating = content.kind === "movie" && metadata.rating && ("★ " + metadata.rating.value.toFixed(1));
     text("subtitle", [item.year, type, item.source, rating].filter(Boolean).join(" · "));
     notice("episode-detail", content.kind === "episode" ?
       ["S" + content.season + " E" + content.number, content.title].filter(Boolean).join(" · ") : "");
-    $("active-link").setAttribute("aria-label", "Open " + item.title + " on " + item.source);
+    $("active-link").setAttribute("aria-label", t("Open") + " " + item.title + " " + t("on") + " " + item.source);
     renderPoster(demo ? "assets/fixture-poster.png" : metadata.poster);
     clock();
   }
@@ -313,8 +336,8 @@ function clock() {
   progress.value = elapsed / duration;
   const position = timeLabel(elapsed);
   const length = timeLabel(duration);
-  text("elapsed", position + (current.paused_at == null ? " elapsed" : " · Paused"));
-  text("duration", length + " total");
+  text("elapsed", position + (current.paused_at == null ? " " + t("elapsed") : " · " + t("Paused")));
+  text("duration", length + " " + t("total"));
   progress.setAttribute("aria-valuetext", position + " of " + length);
 }
 
@@ -336,6 +359,8 @@ function preferences() {
   text("setup-playback-state", snapshot.playback
     ? "ReelSignal has received playback." : playerConnected
       ? "Start playback in your connected service." : "Connect one of your playback services.");
+  applyUiLanguage(settings.ui_language);
+  $("ui-language").value = settings.ui_language || "system";
   $("appearance").value = settings.appearance || "system";
   appearance();
   $("sharing").checked = settings.sharing;
@@ -371,13 +396,13 @@ function preferences() {
       (name === "Plex" && snapshot.plex_signing_in);
     const status = row.querySelector(".provider-status");
     status.dataset.status = service.status;
-    status.textContent = waiting ? "Waiting for browser" : service.status.replace("SignedOut", "Signed out");
+    status.textContent = t(waiting ? "Waiting for browser" : service.status.replace("SignedOut", "Signed out"));
     const button = row.querySelector(".connection");
     const editing = name === "Plex" && !$("plex-setup").hidden ||
       name === "Trakt" && !$("trakt-form").hidden || name === "Jellyfin" && quick ||
       name === "Jellyfin" && !$("jellyfin-form").hidden || name === "Emby" && !$("emby-form").hidden || name === "Kodi" && !$("kodi-form").hidden;
-    button.textContent = pending.has(name) ? "Connecting…" :
-      service.connected ? "Disconnect" : editing || waiting ? "Cancel" : "Connect";
+    button.textContent = t(pending.has(name) ? "Connecting…" :
+      service.connected ? "Disconnect" : editing || waiting ? "Cancel" : "Connect");
     button.disabled = pending.has(name) || demo;
     const issue = name === "Trakt" ? snapshot.trakt_issue : name === "Jellyfin" ? snapshot.jellyfin_issue : null;
     notice(errors[name], localErrors[name] || issue || service.issue);
@@ -389,14 +414,14 @@ function preferences() {
     const selected = settings.device_filters?.[name] || "";
     const choices = snapshot.playback_devices?.[name] || [];
     filter.hidden = !services[name].connected;
-    const options = [{id: "", name: "Any device"}, ...choices];
+    const options = [{id: "", name: "Any device", localize: true}, ...choices];
     if (selected && !choices.some((choice) => choice.id === selected)) {
-      options.push({id: selected, name: "Selected device (offline)"});
+      options.push({id: selected, name: "Selected device (offline)", localize: true});
     }
-    const signature = JSON.stringify(options);
+    const signature = JSON.stringify([uiLanguage, options]);
     if (select.dataset.options !== signature) {
       select.dataset.options = signature;
-      select.replaceChildren(...options.map((choice) => new Option(choice.name, choice.id)));
+      select.replaceChildren(...options.map((choice) => new Option(choice.localize ? t(choice.name) : choice.name, choice.id)));
     }
     if (select.value !== selected) select.value = selected;
     select.disabled = demo;
@@ -478,6 +503,7 @@ async function readPanelState() {
       if (previous !== "connected" && nuvio.phase === "connected") nuvioDetailsOpen = false;
       if (previousStremio !== "connected" && stremio.phase === "connected") stremioOpen = false;
     }
+    applyUiLanguage(snapshot.settings.ui_language);
     playback();
     preferences();
     const update = await invoke("status");
@@ -624,7 +650,7 @@ function renderNuvio() {
   const running = nuvio.phase !== "disconnected";
   const button = $("nuvio-connect");
   $("nuvio-row").hidden = snapshot.demo;
-  button.textContent = running ? "Manage" : nuvioDetailsOpen ? "Cancel" : "Connect";
+  button.textContent = t(running ? "Manage" : nuvioDetailsOpen ? "Cancel" : "Connect");
   button.setAttribute("aria-expanded", String(nuvioDetailsOpen));
   button.disabled = nuvioBusy || snapshot.demo;
   $("nuvio-form").hidden = !nuvioDetailsOpen || running;
@@ -644,7 +670,7 @@ function renderNuvio() {
 
 function fillOptions(select, choices, emptyLabel) {
   select.replaceChildren();
-  if (emptyLabel) select.add(new Option(emptyLabel, ""));
+  if (emptyLabel) select.add(new Option(t(emptyLabel), ""));
   for (const choice of choices) {
     const label = choice.kind ? choice.name + " (" + choice.kind + ")" : choice.name;
     select.add(new Option(label, choice.address));
@@ -942,6 +968,9 @@ $("snooze-form").addEventListener("submit", (event) => {
   void act(() => send("snooze", { duration: event.currentTarget.elements.duration.value }));
 });
 $("resume-sharing").addEventListener("click", () => void act(() => send("resume_sharing")));
+$("ui-language").addEventListener("change", () => {
+  void act(() => send("ui_language", { language: $("ui-language").value }));
+});
 $("appearance").addEventListener("change", () => {
   refreshNativeGlass();
   void act(() => send("appearance", { appearance: $("appearance").value }));

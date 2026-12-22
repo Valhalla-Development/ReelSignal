@@ -170,6 +170,9 @@ pub enum Action {
     Appearance {
         appearance: storage::Appearance,
     },
+    UiLanguage {
+        language: storage::UiLanguage,
+    },
     ShowPaused {
         enabled: bool,
     },
@@ -851,6 +854,9 @@ impl Engine {
             Action::ResumeSharing => {
                 self.end_snooze()?;
                 self.refresh_presence().await;
+            }
+            Action::UiLanguage { language } => {
+                self.preferences(|settings| settings.ui_language = language)?;
             }
             Action::Appearance { appearance } => {
                 self.preferences(|settings| settings.appearance = appearance)?;

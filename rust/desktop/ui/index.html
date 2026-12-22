@@ -6,6 +6,7 @@
   <meta name="color-scheme" content="light dark">
   <title>ReelSignal</title>
   <link rel="stylesheet" href="panel.css">
+  <script src="i18n.js" defer></script>
   <script src="panel.js" defer></script>
 </head>
 <body>
@@ -106,6 +107,9 @@
             <small id="artwork-issue" role="status" hidden></small>
           </form>
         </details>
+        <label class="setting-card">Language
+          <select id="ui-language"><option value="system">System</option><option value="en">English</option><option value="es">Español</option><option value="fr">Français</option></select>
+        </label>
         <label class="setting-card">Appearance
           <select id="appearance"><option value="system">System</option><option value="midnight">Midnight</option><option value="daylight">Daylight</option><option value="glass">Glass</option></select>
         </label>
@@ -337,7 +341,7 @@
         <select id="log-file" aria-label="Log file"><option value="current">Current log</option><option value="previous">Previous log</option></select>
         <button id="reload-log">Reload</button>
       </div>
-      <div class="action-row">
+      <div class="action-row diagnostics-actions">
         <button id="open-log-directory" type="button">Open Log Folder</button>
         <button id="copy-diagnostics" type="button">Copy Diagnostics</button>
       </div>

@@ -14,7 +14,9 @@ import WebKit
                   ['advanced', 'discord-test-result', null],
                   ['log', 'diagnostics-result', null]
                 ];
-                for (const width of [360]) {
+                for (const language of ['en','es','fr']) {
+                  applyUiLanguage(language);
+                  if (document.documentElement.lang !== language) throw new Error('locale did not update');
                   for (const palette of ['light','dark']) {
                     for (const glass of ['false','true']) {
                       for (const [tab, id, pairing] of cases) {
@@ -47,7 +49,7 @@ import WebKit
                         feedback(id);
                         window.scrollTo(0, 500);
                         if (root.scrollTop !== 0 || document.querySelector('footer').getBoundingClientRect().bottom > innerHeight) throw new Error(JSON.stringify({id,rootTop:root.scrollTop,footer:document.querySelector('footer').getBoundingClientRect().bottom,innerHeight,shell:document.getElementById('shell').getBoundingClientRect().height,section:scroller.getBoundingClientRect().height}));
-                        tests.push(palette+' '+glass+' '+id+' OK');
+                        tests.push(language+' '+palette+' '+glass+' '+id+' OK');
                       }
                     }
                   }
