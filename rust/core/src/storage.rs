@@ -11,6 +11,7 @@ use thiserror::Error;
 const SERVICE: &str = "org.valhalladev.ReelSignal.Rust";
 pub const PLEX: &str = "Plex server";
 pub const JELLYFIN: &str = "Jellyfin server";
+pub const EMBY: &str = "Emby server";
 pub const METADATA: &str = "Media metadata";
 const MAX_BYTES: u64 = 512 * 1024;
 

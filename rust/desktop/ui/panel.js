@@ -9,7 +9,7 @@ const tabs = [...document.querySelectorAll('[role="tab"]')];
 let height;
 let quickWasVisible = false;
 const pending = new Set();
-const errors = { Trakt: "trakt-error", Plex: "plex-error", Jellyfin: "jellyfin-error" };
+const errors = { Trakt: "trakt-error", Plex: "plex-error", Jellyfin: "jellyfin-error", Emby: "emby-error" };
 const localErrors = {};
 const metadataForm = $("metadata-form");
 const metadataFields = [metadataForm.elements.omdb, metadataForm.elements.tmdb];
@@ -197,7 +197,7 @@ function playback() {
   $("connect-source").hidden = Object.values(services).some((service) => service.connected);
   text("idle-text", message);
   const source = item?.source ?? settings.source ?? (
-    ["Plex", "Jellyfin", "Trakt"].find((service) => services[service]?.connected) ??
+    ["Plex", "Jellyfin", "Emby", "Trakt"].find((service) => services[service]?.connected) ??
     Object.keys(services).find((service) => services[service].connected));
   const sourceState = services[source]?.status ?? "SignedOut";
   status($("source-status"), sourceState, source || "Playback");
@@ -315,7 +315,7 @@ function preferences() {
     const button = row.querySelector(".connection");
     const editing = name === "Plex" && !$("plex-setup").hidden ||
       name === "Trakt" && !$("trakt-form").hidden || name === "Jellyfin" && quick ||
-      name === "Jellyfin" && !$("jellyfin-form").hidden;
+      name === "Jellyfin" && !$("jellyfin-form").hidden || name === "Emby" && !$("emby-form").hidden;
     button.textContent = pending.has(name) ? "Connecting…" :
       service.connected ? "Disconnect" : editing || waiting ? "Cancel" : "Connect";
     button.disabled = pending.has(name) || demo;
@@ -460,6 +460,16 @@ $("plex-form").addEventListener("submit", async (event) => {
     form.reset();
     $("plex-manual").open = false;
     $("plex-setup").hidden = true;
+    preferences();
+  }
+});
+
+$("emby-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const form = event.currentTarget;
+  if (await act(() => send("emby", values(form)), "Emby")) {
+    form.reset();
+    form.hidden = true;
     preferences();
   }
 });

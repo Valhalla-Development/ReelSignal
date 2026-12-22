@@ -155,8 +155,21 @@
             </div>
             <p id="plex-error" class="error" role="alert" hidden></p>
           </article>
+          <article class="provider-card" aria-label="Emby">
+            <div class="service" data-service="Emby">
+              <img src="assets/emby.png" alt=""><div><strong>Emby</strong><small class="provider-status">Signed out</small></div>
+              <button class="connection">Connect</button>
+            </div>
+            <form id="emby-form" hidden>
+              <label>Server URL <input name="server" placeholder="https://emby.example.com" required></label>
+              <label>Username <input name="username" autocomplete="username" required></label>
+              <label>Password <input name="password" type="password" autocomplete="current-password"></label>
+              <button type="submit">Sign In to Emby</button>
+            </form>
+            <p id="emby-error" class="error" role="alert" hidden></p>
+          </article>
           <label id="source-picker">Presence Source
-            <select id="select-source"><option value="">Automatic</option><option>Plex</option><option>Jellyfin</option><option>Trakt</option></select>
+            <select id="select-source"><option value="">Automatic</option><option>Plex</option><option>Emby</option><option>Jellyfin</option><option>Trakt</option></select>
           </label>
           <div id="discord-connection-card" class="connection-card" data-status="Checking">
             <strong>Discord</strong>

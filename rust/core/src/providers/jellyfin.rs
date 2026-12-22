@@ -7,7 +7,6 @@ use std::collections::HashMap;
 use url::Url;
 use uuid::Uuid;
 
-const NAME: &str = "Jellyfin";
 type Ids = HashMap<String, String>;
 
 #[derive(Clone, Deserialize, Serialize)]
@@ -86,6 +85,7 @@ struct Items {
 
 pub struct Jellyfin {
     http: Client,
+    source: Source,
     server: Url,
     device_id: String,
     credential: Option<Credentials>,
@@ -94,17 +94,35 @@ pub struct Jellyfin {
 
 impl Jellyfin {
     pub fn sign_in(http: Client, address: &str) -> Result<Self, Failure> {
+        Self::sign_in_for(http, address, Source::Jellyfin)
+    }
+
+    pub fn sign_in_emby(http: Client, address: &str) -> Result<Self, Failure> {
+        Self::sign_in_for(http, address, Source::Emby)
+    }
+
+    fn sign_in_for(http: Client, address: &str, source: Source) -> Result<Self, Failure> {
         let address = address.trim();
         let address = if address.contains("://") {
             address.to_owned()
         } else {
             format!("https://{address}")
         };
-        let server = server_url(&address).ok_or(Failure::Input(
-            "Enter an HTTP or HTTPS Jellyfin server URL.",
-        ))?;
+        let mut server =
+            server_url(&address).ok_or(Failure::Input("Enter an HTTP or HTTPS server URL."))?;
+        if source == Source::Emby {
+            if !private_emby_address(&server) {
+                return Err(Failure::Input(
+                    "Use HTTPS for Emby or the server’s private IPv4 address.",
+                ));
+            }
+            if server.path().trim_end_matches('/').rsplit('/').next() != Some("emby") {
+                server = append(&server, &["emby"]);
+            }
+        }
         Ok(Self {
             http,
+            source,
             server,
             device_id: Uuid::new_v4().to_string(),
             credential: None,
@@ -113,8 +131,17 @@ impl Jellyfin {
     }
 
     pub fn new(http: Client, credential: Credentials) -> Self {
+        Self::new_for(http, credential, Source::Jellyfin)
+    }
+
+    pub fn new_emby(http: Client, credential: Credentials) -> Self {
+        Self::new_for(http, credential, Source::Emby)
+    }
+
+    fn new_for(http: Client, credential: Credentials, source: Source) -> Self {
         Self {
             http,
+            source,
             server: credential.server.clone(),
             device_id: credential.device_id.clone(),
             credential: Some(credential),
@@ -132,7 +159,7 @@ impl Jellyfin {
             result => result?,
         };
         if challenge.code.is_empty() || challenge.secret.is_empty() {
-            return Err(Failure::Response(NAME));
+            return Err(Failure::Response(self.source.name()));
         }
         Ok(challenge)
     }
@@ -161,8 +188,8 @@ impl Jellyfin {
         username: &str,
         password: &str,
     ) -> Result<Credentials, Failure> {
-        if username.trim().is_empty() || password.is_empty() {
-            return Err(Failure::Input("Enter your Jellyfin username and password."));
+        if username.trim().is_empty() || (self.source == Source::Jellyfin && password.is_empty()) {
+            return Err(Failure::Input("Enter your server username and password."));
         }
         self.authenticate(
             "AuthenticateByName",
@@ -174,7 +201,7 @@ impl Jellyfin {
     async fn authenticate(&self, method: &str, body: Value) -> Result<Credentials, Failure> {
         let login: Login = self.fetch(&["Users", method], &[], Some(body)).await?;
         if login.access_token.is_empty() || login.user.id.is_empty() {
-            return Err(Failure::Response(NAME));
+            return Err(Failure::Response(self.source.name()));
         }
         Ok(Credentials {
             server: self.server.clone(),
@@ -188,7 +215,7 @@ impl Jellyfin {
         let user = self
             .credential
             .as_ref()
-            .ok_or(Failure::Unauthorized(NAME))?
+            .ok_or(Failure::Unauthorized(self.source.name()))?
             .user_id
             .clone();
         let sessions: Vec<Session> = self.fetch(&["Sessions"], &[], None).await?;
@@ -242,7 +269,7 @@ impl Jellyfin {
             link.set_fragment(Some(&format!("/details?id={id}")));
         }
         Some(Playback {
-            source: Source::Jellyfin,
+            source: self.source,
             title,
             year,
             imdb: ids.get("Imdb").cloned(),
@@ -293,10 +320,10 @@ impl Jellyfin {
         query: &[(&str, &str)],
         post: Option<Value>,
     ) -> Result<T, Failure> {
-        if !valid_server(&self.server) {
-            return Err(Failure::Input(
-                "Enter an HTTP or HTTPS Jellyfin server URL.",
-            ));
+        if !valid_server(&self.server)
+            || (self.source == Source::Emby && !private_emby_address(&self.server))
+        {
+            return Err(Failure::Input("Enter a valid server URL."));
         }
         let token = self
             .credential
@@ -310,7 +337,7 @@ impl Jellyfin {
                     .any(|c| c.is_control() || matches!(c, '"' | '\\' | ','))
             })
         {
-            return Err(Failure::Response(NAME));
+            return Err(Failure::Response(self.source.name()));
         }
         let mut auth = format!(
             "MediaBrowser Client=\"ReelSignal\", Device=\"{}\", DeviceId=\"{}\", Version=\"{}\"",
@@ -318,7 +345,9 @@ impl Jellyfin {
             self.device_id,
             env!("CARGO_PKG_VERSION")
         );
-        if let Some(token) = token {
+        if self.source == Source::Jellyfin
+            && let Some(token) = token
+        {
             auth.push_str(&format!(", Token=\"{token}\""));
         }
         let method = if post.is_some() {
@@ -330,14 +359,24 @@ impl Jellyfin {
             .http
             .request(method, append(&self.server, path))
             .query(query)
-            .header("Accept", "application/json")
-            .header("Authorization", auth);
+            .header("Accept", "application/json");
+        if self.source == Source::Emby {
+            request = request.header("X-Emby-Authorization", auth);
+            if let Some(token) = token {
+                request = request.header("X-Emby-Token", token);
+            }
+        } else {
+            request = request.header("Authorization", auth);
+        }
         if let Some(body) = post {
             request = request.json(&body);
         }
-        let response = request.send().await.map_err(|_| Failure::Network(NAME))?;
+        let response = request
+            .send()
+            .await
+            .map_err(|_| Failure::Network(self.source.name()))?;
         match (path, response.status()) {
-            (_, StatusCode::OK) => decode(response, NAME).await,
+            (_, StatusCode::OK) => decode(response, self.source.name()).await,
             (["QuickConnect", "Connect"], StatusCode::NOT_FOUND | StatusCode::GONE) => {
                 Err(Failure::ExpiredQuickConnect)
             }
@@ -350,15 +389,55 @@ impl Jellyfin {
             ) => Err(Failure::Input(
                 "Quick Connect is unavailable. Check that it is enabled on the server.",
             )),
-            _ => Err(status_error(&response, NAME)),
+            _ => Err(status_error(&response, self.source.name())),
         }
     }
+}
+
+fn private_emby_address(url: &Url) -> bool {
+    url.scheme() == "https"
+        || matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_private() || ip.is_loopback())
+        || matches!(url.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback() || ip.is_unique_local())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::providers::{fixture::serve, http_client};
+
+    #[tokio::test]
+    async fn emby_signs_in_and_reads_only_the_matched_users_session() {
+        let (base, worker) = serve(&[
+            (
+                "200 OK",
+                r#"{"AccessToken":"emby-fixture-token","User":{"Id":"viewer-fixture"}}"#,
+            ),
+            (
+                "200 OK",
+                r#"[
+                {"UserId":"other","NowPlayingItem":{"Name":"Other title","Type":"Movie","RunTimeTicks":900000000},"PlayState":{"IsPaused":false,"PositionTicks":100000000}},
+                {"UserId":"viewer-fixture","NowPlayingItem":{"Id":"abcd","Name":"My title","Type":"Movie","RunTimeTicks":900000000,"ProviderIds":{"Imdb":"tt1234567","Tmdb":"123"}},"PlayState":{"IsPaused":true,"PositionTicks":100000000}}
+            ]"#,
+            ),
+        ]);
+        let sign_in = Jellyfin::sign_in_emby(http_client(), base.as_str()).unwrap();
+        let credentials = sign_in
+            .authenticate_password("viewer", "fixture-pass")
+            .await
+            .unwrap();
+        let mut connection = Jellyfin::new_emby(http_client(), credentials);
+        let playing = connection.watching().await.unwrap().unwrap();
+        assert_eq!(playing.source, Source::Emby);
+        assert_eq!(playing.title, "My title");
+        assert_eq!(playing.paused_at, Some(10));
+        let requests = worker.join().unwrap();
+        assert!(requests[0].starts_with("POST /proxy/emby/Users/AuthenticateByName"));
+        assert!(requests[0].contains("x-emby-authorization: MediaBrowser"));
+        assert!(requests[1].starts_with("GET /proxy/emby/Sessions"));
+        assert!(requests[1].contains("x-emby-token: emby-fixture-token"));
+        assert!(!requests[1].contains("fixture-pass"));
+        assert!(Jellyfin::sign_in_emby(http_client(), "http://public.example.test").is_err());
+    }
 
     #[tokio::test]
     async fn quick_connect_supports_old_servers_and_keeps_the_signed_in_user() {

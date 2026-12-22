@@ -8,16 +8,18 @@ use url::Url;
 pub enum Source {
     Plex,
     Jellyfin,
+    Emby,
     Trakt,
 }
 
 impl Source {
-    pub const PRIORITY: [Self; 3] = [Self::Plex, Self::Jellyfin, Self::Trakt];
+    pub const PRIORITY: [Self; 4] = [Self::Plex, Self::Jellyfin, Self::Emby, Self::Trakt];
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Plex => "Plex",
             Self::Jellyfin => "Jellyfin",
+            Self::Emby => "Emby",
             Self::Trakt => "Trakt",
         }
     }
@@ -147,7 +149,7 @@ impl Playback {
             }
         }
         let public_link = match self.source {
-            Source::Plex | Source::Jellyfin => self.imdb.as_deref().and_then(|id| {
+            Source::Plex | Source::Jellyfin | Source::Emby => self.imdb.as_deref().and_then(|id| {
                 let digits = id.strip_prefix("tt")?;
                 (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())).then(
                     || {
