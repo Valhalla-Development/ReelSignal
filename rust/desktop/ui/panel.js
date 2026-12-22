@@ -22,8 +22,6 @@ const macos = document.body.dataset.os === "macos";
 
 if (macos) {
   $("shell").tabIndex = -1;
-  $("home").append($("connect-source"));
-  $("connect-source").textContent = "Connect a service…";
   $("shell").append($("panel-footer"));
   void invoke("app_version").then((version) => text("footer-version", "Version " + version));
 }
@@ -132,55 +130,73 @@ function playback() {
   $("connect-source").hidden = Object.values(services).some((service) => service.connected);
   text("idle-text", message);
   const source = item?.source ?? (services[settings.source]?.connected ? settings.source :
-    ["Plex", "Jellyfin", "Trakt"].find((service) => services[service].connected));
-  if (macos) {
-    status($("source-status"), services.Trakt.status, "Trakt");
-    for (const name of ["Plex", "Jellyfin"]) {
-      const button = $(name.toLowerCase() + "-status");
-      button.hidden = !services[name].connected;
-      status(button, services[name].status, name);
-    }
-    const state = source ? services[source].status : "SignedOut";
-    const symbols = { Connected: "tv-outline", Checking: "status-clock", Unavailable: "status-offline", SignedOut: "link" };
-    $("idle-icon").setAttribute("href", "#" + symbols[state]);
-  } else {
-    status($("source-status"), source ? services[source].status : "SignedOut", source || "Playback");
-  }
+    ["Plex", "Jellyfin", "Trakt"].find((service) => services[service]?.connected) ??
+    Object.keys(services).find((service) => services[service].connected));
+  const sourceState = services[source]?.status ?? "SignedOut";
+  status($("source-status"), sourceState, source || "Playback");
+  const symbols = { Connected: "tv-outline", Checking: "status-clock", Unavailable: "status-offline", SignedOut: "link" };
+  $("idle-icon").setAttribute("href", "#" + (symbols[sourceState] ?? symbols.SignedOut));
   renderDiscord();
 
   if (item) {
     const { content } = item;
     text("title", item.title);
-    const subtitle = content.kind === "episode" ?
-      ["S" + content.season + " E" + content.number, content.title].filter(Boolean).join(" · ") :
-      [item.year || "Movie", metadata.rating && ("★ " + metadata.rating.value.toFixed(1))]
-        .filter(Boolean).join("   ·   ");
-    text("subtitle", subtitle);
+    const type = content.kind === "episode" ? "Series" : "Movie";
+    const rating = content.kind === "movie" && metadata.rating && ("★ " + metadata.rating.value.toFixed(1));
+    text("subtitle", [item.year, type, item.source, rating].filter(Boolean).join(" · "));
+    notice("episode-detail", content.kind === "episode" ?
+      ["S" + content.season + " E" + content.number, content.title].filter(Boolean).join(" · ") : "");
     $("active-link").setAttribute("aria-label", "Open " + item.title + " on " + item.source);
-    const poster = $("poster-image");
-    const path = demo ? "assets/fixture-poster.png" : metadata.poster;
-    if (path && poster.getAttribute("src") !== path) {
-      poster.hidden = true;
-      poster.src = path;
-    } else if (!path) {
-      poster.hidden = true;
-      poster.removeAttribute("src");
-    }
+    renderPoster(demo ? "assets/fixture-poster.png" : metadata.poster);
     clock();
   }
+}
+
+function sharpPortrait(width, height, frameWidth, frameHeight, scale) {
+  if (!frameWidth || !frameHeight || width <= 0 || height <= width) return false;
+  const enlargement = Math.min(frameWidth / width, frameHeight / height) * scale;
+  return enlargement <= 1;
+}
+
+function refreshPoster() {
+  const image = $("poster-image");
+  const frame = image.parentElement;
+  if (!frame?.clientWidth || !frame.clientHeight) return;
+  image.hidden = !sharpPortrait(image.naturalWidth, image.naturalHeight,
+    frame.clientWidth, frame.clientHeight, window.devicePixelRatio || 1);
+}
+
+function renderPoster(path) {
+  const image = $("poster-image");
+  if ((image.getAttribute("src") ?? "") === (path ?? "")) {
+    refreshPoster();
+    return;
+  }
+  image.hidden = true;
+  if (path) image.src = path;
+  else image.removeAttribute("src");
+}
+
+function timeLabel(value) {
+  const seconds = Math.floor(Math.max(0, value));
+  const minutes = Math.floor(seconds / 60);
+  const tail = String(seconds % 60).padStart(2, "0");
+  return minutes < 60 ? minutes + ":" + tail :
+    Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0") + ":" + tail;
 }
 
 function clock() {
   const current = snapshot?.playback;
   if (!current) return;
-  const now = Date.now() / 1000;
-  const remaining = Math.max(0, Math.ceil(current.end - now));
-  const seconds = String(remaining % 60).padStart(2, "0");
-  const minutes = Math.floor(remaining / 60);
-  const elapsed = Math.max(0, now - current.start);
-  $("played").value = Math.min(1, elapsed / Math.max(1, current.end - current.start));
-  const time = minutes >= 60 ? Math.floor(minutes / 60) + ":" + String(minutes % 60).padStart(2, "0") : String(minutes);
-  text("remaining", "−" + time + ":" + seconds);
+  const duration = Math.max(1, current.end - current.start);
+  const elapsed = Math.min(duration, Math.max(0, Date.now() / 1000 - current.start));
+  const progress = $("played");
+  progress.value = elapsed / duration;
+  const position = timeLabel(elapsed);
+  const length = timeLabel(duration);
+  text("elapsed", position + " elapsed");
+  text("duration", length + " total");
+  progress.setAttribute("aria-valuetext", position + " of " + length);
 }
 
 function preferences() {
@@ -376,14 +392,14 @@ $("login").addEventListener("change", async () => {
 $("update-check").addEventListener("click", () => void act(() => invoke("check")));
 $("update-install").addEventListener("click", () => void act(() => invoke("install")));
 $("active-link").addEventListener("click", () => void act(() => invoke("active_link")));
-$("poster-image").addEventListener("load", () => { $("poster-image").hidden = false; });
-$("poster-image").addEventListener("error", () => { $("poster-image").hidden = true; });
+$("poster-image").addEventListener("load", refreshPoster);
+$("poster-image").addEventListener("error", refreshPoster);
+new ResizeObserver(refreshPoster).observe($("poster-image").parentElement);
 $("settings-button").addEventListener("click", () => navigate("settings"));
 $("back-button").addEventListener("click", () => navigate(page === "log" ? "settings" : "home"));
 $("connect-source").addEventListener("click", () => navigate("settings", true));
-for (const provider of ["source-status", "plex-status", "jellyfin-status"]) {
-  $(provider).addEventListener("click", () => navigate("settings", true));
-}
+$("source-status").addEventListener("click", () => navigate("settings", true));
+$("discord-status").addEventListener("click", () => navigate("settings", true));
 $("quit").addEventListener("click", () => void invoke("quit"));
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {

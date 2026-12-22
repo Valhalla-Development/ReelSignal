@@ -176,12 +176,14 @@ test("movie subtitle displays the rating the same way for OMDb and TMDB", () => 
     text: (id, value) => { text[id] = value; },
     renderDiscord() {},
     clock() {},
+    notice() {},
+    renderPoster() {},
   });
   runInContext(script.match(/function playback\(\) \{[\s\S]*?\n\}/)[0], fixture);
   for (const tmdb of [false, true]) {
     fixture.snapshot.metadata.rating.tmdb = tmdb;
     runInContext("playback()", fixture);
-    assert.equal(text.subtitle, "2016   ·   ★ 7.8");
+    assert.equal(text.subtitle, "2016 · Movie · Plex · ★ 7.8");
   }
 });
 
@@ -191,4 +193,17 @@ test("Credits displays the bundled TMDB logo and API notice", async () => {
   assert.match(credits, /This product uses the TMDB API but is not endorsed or certified by TMDB\./);
   const logo = await readFile(new URL("../ui/assets/tmdb.svg", import.meta.url), "utf8");
   assert.match(logo, /<svg\b/);
+});
+
+test("Home only shows portrait artwork that can render at native pixel density", () => {
+  const fixture = createContext({});
+  runInContext(script.match(/function sharpPortrait\([\s\S]*?\n\}/)[0], fixture);
+  for (const [width, height, scale, expected] of [
+    [500, 750, 2, true], [128, 192, 2, true], [60, 90, 1, true],
+    [60, 90, 2, false], [750, 500, 1, false], [0, 0, 2, false],
+  ]) {
+    assert.equal(runInContext(`sharpPortrait(${width}, ${height}, 60, 90, ${scale})`, fixture), expected);
+  }
+  assert.doesNotMatch(html, /backdrop-image|cinema-art/);
+  assert.equal((html.match(/id="poster-image"/g) || []).length, 1);
 });

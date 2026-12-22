@@ -37,19 +37,22 @@
         <div id="playing" hidden>
           <button id="active-link" class="title-link">
             <span class="poster">
-              <svg><use href="#film"/></svg>
+              <svg aria-hidden="true"><use href="#film"/></svg>
               <img id="poster-image" alt="" hidden>
             </span>
             <span class="description">
               <span class="eyebrow">Now watching</span>
               <span id="title" class="media-title"></span>
               <span id="subtitle" class="subtitle"></span>
+              <span id="episode-detail" class="subtitle" hidden></span>
             </span>
-            <svg class="open-icon"><use href="#external"/></svg>
+            <svg class="open-icon" aria-hidden="true"><use href="#external"/></svg>
           </button>
           <div class="progress">
             <progress id="played" aria-label="Playback progress" max="1" value="0"></progress>
-            <span id="remaining" aria-label="Time remaining"></span>
+            <div class="progress-times">
+              <span id="elapsed"></span><span id="duration"></span>
+            </div>
           </div>
         </div>
         <div id="idle" class="idle">
@@ -62,10 +65,8 @@
       <footer id="panel-footer">
         <span id="footer-version" hidden></span>
         <button id="source-status" class="status" data-status="Checking" title="Connections"><i></i><span>Playback</span></button>
-        <button id="plex-status" class="status" data-status="Checking" title="Connections" hidden><i></i><span>Plex</span></button>
-        <button id="jellyfin-status" class="status" data-status="Checking" title="Connections" hidden><i></i><span>Jellyfin</span></button>
         <button id="discord-status" class="status" data-status="Checking" title="Discord"><i></i><span>Discord</span></button>
-        <button id="quit" class="icon-button" aria-label="Quit ReelSignal" title="Quit ReelSignal"><svg><use href="#power"/></svg></button>
+        <button id="quit" class="text-button" aria-label="Quit ReelSignal">Quit</button>
       </footer>
     </section>
 
