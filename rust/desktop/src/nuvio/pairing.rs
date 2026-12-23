@@ -17,6 +17,12 @@ pub(super) struct Pairing {
     pub local_host: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub peer_host: Option<String>,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub advertise_local: bool,
+}
+
+fn is_false(value: &bool) -> bool {
+    !*value
 }
 
 impl Pairing {
@@ -28,6 +34,7 @@ impl Pairing {
             token: Uuid::new_v4().simple().to_string(),
             local_host: None,
             peer_host: None,
+            advertise_local: false,
         }
     }
 
@@ -56,8 +63,23 @@ impl Pairing {
             .peer_host
             .clone()
             .unwrap_or_else(|| self.tv.to_string());
-        let (local, tv) =
-            super::lan::resolve_pair(&local_name, &peer_name, Some((self.local, self.tv))).await?;
+        let preferred = Some((self.local, self.tv));
+        let (local, tv) = if self.advertise_local {
+            // Our own alias is not advertised until the receiver is restored.
+            // Find the eligible LAN from the peer instead of resolving ourselves.
+            let (interfaces, peers) = tokio::join!(
+                tauri::async_runtime::spawn_blocking(super::lan::interfaces),
+                super::lan::private_addresses(&peer_name)
+            );
+            let locals: Vec<_> = interfaces
+                .ok()?
+                .into_iter()
+                .map(|lan| lan.address)
+                .collect();
+            super::lan::routed_pair(&locals, &peers, preferred, super::lan::valid_route)?
+        } else {
+            super::lan::resolve_pair(&local_name, &peer_name, preferred).await?
+        };
         Some(Self {
             local,
             tv,
@@ -75,6 +97,12 @@ impl Pairing {
             self.local.is_private() && self.tv.is_private() && self.local != self.tv
         };
         addresses_valid
+            && (!self.advertise_local
+                || (!loopback
+                    && self
+                        .local_host
+                        .as_deref()
+                        .is_some_and(super::advertise::is_generated_hostname)))
             && [&self.local_host, &self.peer_host].into_iter().all(|name| {
                 name.as_ref()
                     .is_none_or(|name| super::lan::local_hostname(name).as_ref() == Some(name))
@@ -172,6 +200,40 @@ mod tests {
         assert!(rebound.token == pairing.token);
         assert_eq!(fs::read(&path).unwrap(), original);
         assert!(Pairing::load_loopback(&path).is_err());
+    }
+
+    #[test]
+    fn app_advertised_hostname_and_port_persist_without_using_the_secret_as_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("pairing.json");
+        let mut pair = Pairing::new(
+            "10.42.0.10".parse().unwrap(),
+            "10.42.0.20".parse().unwrap(),
+            52000,
+        );
+        let hostname = super::super::advertise::new_hostname();
+        pair.local_host = Some(hostname.clone());
+        pair.peer_host = Some("playback-device.local".into());
+        pair.advertise_local = true;
+        assert!(!hostname.contains(&pair.token));
+        pair.save(&file).unwrap();
+        let restored = Pairing::load(&file).unwrap().unwrap();
+        assert!(restored.advertise_local);
+        let rebound = Pairing {
+            local: "10.42.1.10".parse().unwrap(),
+            tv: "10.42.1.20".parse().unwrap(),
+            ..restored
+        };
+        assert_eq!(rebound.link(), pair.link());
+        assert_eq!(rebound.token, pair.token);
+        assert!(Pairing::load_loopback(&file).is_err());
+        assert!(
+            !Pairing {
+                local_host: Some("unrelated.local".into()),
+                ..pair
+            }
+            .valid(false)
+        );
     }
 
     #[test]

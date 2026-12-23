@@ -25,7 +25,7 @@ pub struct Lan {
     mask: Ipv4Addr,
     #[cfg(target_os = "macos")]
     #[serde(skip)]
-    index: Option<u32>,
+    pub(super) index: Option<u32>,
 }
 
 impl Lan {
@@ -157,7 +157,7 @@ fn unique_lan_address(addresses: &[Ipv4Addr], eligible: &[Ipv4Addr]) -> Option<I
     }
 }
 
-fn interfaces() -> Vec<Lan> {
+pub(super) fn interfaces() -> Vec<Lan> {
     let physical = physical_interfaces();
     let mut interfaces: Vec<_> = get_if_addrs()
         .unwrap_or_default()

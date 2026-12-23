@@ -68,6 +68,7 @@ pub async fn start_stremio(
         engine.inner().clone(),
         Endpoint::Stremio(port),
         false,
+        None,
     ));
     Ok(())
 }
@@ -141,6 +142,7 @@ async fn reconcile_saved(state: &mut ReceiverState, path: &Path, engine: &Handle
         engine.clone(),
         Endpoint::Stremio(port),
         true,
+        None,
     ));
     true
 }

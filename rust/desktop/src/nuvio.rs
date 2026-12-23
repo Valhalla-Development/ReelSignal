@@ -16,6 +16,7 @@ use tokio::{
     sync::Mutex,
     time::timeout,
 };
+mod advertise;
 pub(crate) mod lan;
 mod pairing;
 pub(crate) mod stremio;
@@ -48,6 +49,17 @@ struct Session {
     local: Ipv4Addr,
     peer: Ipv4Addr,
     manifest_fetched: Arc<AtomicBool>,
+    advertisement: Option<advertise::Advertisement>,
+}
+
+impl Session {
+    fn healthy(&self) -> bool {
+        !self.task.is_finished()
+            && self
+                .advertisement
+                .as_ref()
+                .is_none_or(advertise::Advertisement::healthy)
+    }
 }
 
 #[derive(Serialize)]
@@ -91,11 +103,7 @@ pub async fn nuvio_status(
 }
 
 fn receiver_status(state: &ReceiverState, engine: &Handle, source: Source) -> PairingStatus {
-    let Some(session) = state
-        .session
-        .as_ref()
-        .filter(|session| !session.task.is_finished())
-    else {
+    let Some(session) = state.session.as_ref().filter(|session| session.healthy()) else {
         let issue = state.issue.or(state
             .session
             .as_ref()
@@ -183,7 +191,20 @@ pub async fn start_nuvio(
         .local_addr()
         .map_err(|_| "Could not read the receiver address.")?
         .port();
-    let pairing = Pairing::new(local, tv, port).with_hosts(&local_name, &peer_name);
+    let mut pairing = Pairing::new(local, tv, port).with_hosts(&local_name, &peer_name);
+    // An explicitly entered address stays exactly as requested. Automatic
+    // setup prefers a verified OS hostname, then a dedicated advertised name.
+    let advertisement = if local_fallback.is_some() && pairing.local_host.is_none() {
+        let hostname = advertise::new_hostname();
+        let advertised = advertise::Advertisement::start(&hostname, local, port).await;
+        if advertised.is_some() {
+            pairing.local_host = Some(hostname);
+            pairing.advertise_local = true;
+        }
+        advertised
+    } else {
+        None
+    };
     pairing
         .save(&path)
         .map_err(|_| "Could not save the private Nuvio pairing.")?;
@@ -200,6 +221,7 @@ pub async fn start_nuvio(
         engine.inner().clone(),
         Endpoint::Nuvio,
         false,
+        advertisement,
     ));
     Ok(link)
 }
@@ -261,7 +283,7 @@ async fn reconcile_saved(app: &AppHandle, path: &std::path::Path) -> bool {
     state.saved_link = Some(pairing.link());
     state.fixed_addresses = pairing.local_host.is_none() || pairing.peer_host.is_none();
     if let (Some(session), Some(resolved)) = (&state.session, &resolved)
-        && !session.task.is_finished()
+        && session.healthy()
         && session.local == resolved.local
         && session.peer == resolved.tv
         && session.link == resolved.link()
@@ -285,6 +307,20 @@ async fn reconcile_saved(app: &AppHandle, path: &std::path::Path) -> bool {
             return false;
         }
     };
+    let advertisement = if pairing.advertise_local {
+        let Some(hostname) = pairing.local_host.as_deref() else {
+            return false;
+        };
+        let Some(advertised) =
+            advertise::Advertisement::start(hostname, pairing.local, pairing.port).await
+        else {
+            state.issue = Some("Saved network is unavailable. Retrying the same private link.");
+            return false;
+        };
+        Some(advertised)
+    } else {
+        None
+    };
     if engine.tracking_receiver(Source::Nuvio, true).await.is_err() {
         state.issue = Some("Could not start the saved Nuvio receiver. Retrying.");
         return false;
@@ -296,6 +332,7 @@ async fn reconcile_saved(app: &AppHandle, path: &std::path::Path) -> bool {
         engine.inner().clone(),
         Endpoint::Nuvio,
         true,
+        advertisement,
     ));
     true
 }
@@ -306,6 +343,7 @@ fn start_listener(
     engine: Handle,
     endpoint: Endpoint,
     restored: bool,
+    advertisement: Option<advertise::Advertisement>,
 ) -> Session {
     let link = pairing.link();
     let manifest_fetched = Arc::new(AtomicBool::new(restored));
@@ -323,6 +361,7 @@ fn start_listener(
         local: pairing.local,
         peer: pairing.tv,
         manifest_fetched,
+        advertisement,
     }
 }
 
