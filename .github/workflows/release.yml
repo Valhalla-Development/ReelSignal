@@ -54,7 +54,7 @@ jobs:
           - platform: darwin-universal
             runner: macos-15-intel
             target: universal-apple-darwin
-            bundles: app,dmg
+            bundles: app
           - platform: windows-aarch64
             runner: windows-11-arm
             target: aarch64-pc-windows-msvc

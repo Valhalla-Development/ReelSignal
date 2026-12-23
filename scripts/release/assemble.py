@@ -168,7 +168,14 @@ def stage(args):
         else:
             platforms[target] = asset
     if args.platform.startswith("darwin-"):
-        shutil.copy2(selection(args.bundle, "dmg", "dmg"), output / f"ReelSignal-v{current}-{args.platform}.dmg")
+        # Preserve the original branded Finder layout independently of Tauri's
+        # application bundle and signed updater archive.
+        subprocess.run([
+            "bash", Path(__file__).resolve().parents[1] / "macos/package.sh",
+            args.bundle / "macos/ReelSignal.app",
+            output / f"ReelSignal-v{current}-{args.platform}.dmg",
+            "Apple Silicon and Intel",
+        ], check=True)
     write_manifest(output, current, platforms)
     key = json.loads(args.config.read_text())["plugins"]["updater"]["pubkey"]
     (output / "test-pubkey").write_text(key, encoding="utf-8")
