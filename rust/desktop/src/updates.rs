@@ -47,7 +47,11 @@ impl Package {
     }
 
     fn filename(self, version: &str, arch: &str) -> String {
-        let target = self.target(arch);
+        let target = if self == Self::Mac {
+            "darwin-universal".to_owned()
+        } else {
+            self.target(arch)
+        };
         let extension = match self {
             Self::Mac => "app.tar.gz",
             Self::Nsis => "exe",
@@ -65,6 +69,11 @@ impl Package {
     fn accepts(self, version: &str, arch: &str, url: &Url) -> bool {
         let name = self.filename(version, arch);
         url.as_str() == format!("{RELEASES}/download/v{version}/{name}")
+            || (self == Self::Mac
+                && url.as_str()
+                    == format!(
+                        "{RELEASES}/download/v{version}/ReelSignal-v{version}-darwin-{arch}.app.tar.gz"
+                    ))
     }
 }
 

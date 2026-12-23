@@ -310,3 +310,20 @@ async fn installs_verified_macos_archive_over_a_disposable_bundle() {
             .success()
     );
 }
+
+#[test]
+fn universal_mac_update_keeps_both_architectures_and_rejects_mismatched_packages() {
+    let version = "1.0.0-rc.1";
+    let make_url =
+        |filename: &str| Url::parse(&format!("{RELEASES}/download/v{version}/{filename}")).unwrap();
+    let universal = make_url("ReelSignal-v1.0.0-rc.1-darwin-universal.app.tar.gz");
+    for arch in ["aarch64", "x86_64"] {
+        assert!(Package::Mac.accepts(version, arch, &universal));
+        let legacy = make_url(&format!("ReelSignal-v{version}-darwin-{arch}.app.tar.gz"));
+        assert!(Package::Mac.accepts(version, arch, &legacy));
+        assert!(!Package::Nsis.accepts(version, arch, &universal));
+    }
+    let intel = make_url("ReelSignal-v1.0.0-rc.1-darwin-x86_64.app.tar.gz");
+    assert!(!Package::Mac.accepts(version, "aarch64", &intel));
+    assert!(!Package::Mac.accepts("1.0.0", "aarch64", &universal));
+}
