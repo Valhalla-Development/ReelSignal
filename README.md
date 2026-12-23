@@ -1,14 +1,38 @@
-# ReelSignal
+<div align="center">
+  <img id="top" src="website/assets/icon.png" width="112" alt="ReelSignal icon">
+  <h1>ReelSignal</h1>
+  <p>Show what you're watching on Discord with artwork, ratings and playback progress.</p>
+  <p><a href="https://reelsignal.valhalladev.org/"><img src="docs/images/download.svg" width="276" alt="Download ReelSignal from the official website"></a></p>
+  <p>
+    <a href="https://discord.gg/Q3ZhdRJ"><img src="https://img.shields.io/discord/495602800802398212.svg?colorB=5865F2&amp;logo=discord&amp;logoColor=white&amp;style=for-the-badge" alt="Discord"></a>
+    <a href="https://github.com/Valhalla-Development/ReelSignal/stargazers"><img src="https://img.shields.io/github/stars/Valhalla-Development/ReelSignal?style=for-the-badge&amp;color=yellow" alt="Stars"></a>
+    <a href="https://github.com/Valhalla-Development/ReelSignal/network/members"><img src="https://img.shields.io/github/forks/Valhalla-Development/ReelSignal?style=for-the-badge&amp;color=orange" alt="Forks"></a>
+    <a href="https://github.com/Valhalla-Development/ReelSignal/issues"><img src="https://img.shields.io/github/issues/Valhalla-Development/ReelSignal?style=for-the-badge&amp;color=red" alt="Issues"></a>
+    <a href="https://reelsignal.valhalladev.org/"><img src="https://img.shields.io/github/v/release/Valhalla-Development/ReelSignal?style=for-the-badge&amp;color=5865F2" alt="Latest release"></a>
+    <a href="LICENSE"><img src="https://img.shields.io/github/license/Valhalla-Development/ReelSignal?style=for-the-badge&amp;color=blue" alt="GPL-3.0 licence"></a>
+  </p>
+  <p><strong>macOS 14+</strong> · Apple Silicon &amp; Intel &nbsp; | &nbsp; <strong>Windows 11</strong> · x64 &amp; ARM64 &nbsp; | &nbsp; <strong>Linux</strong> · x64 &amp; ARM64</p>
+  <p><a href="#install">Installation</a> · <a href="#connect-a-playback-service">Connections</a> · <a href="#discord-appearance-and-privacy">Discord &amp; privacy</a> · <a href="#updates">Updates</a> · <a href="#development">Development</a></p>
+</div>
 
-ReelSignal shares the movie or series you are watching on Discord. It runs quietly in the menu bar on macOS or the system tray on Windows and Linux.
+---
 
-[Download ReelSignal](https://reelsignal.valhalladev.org/) · [Setup guide](https://reelsignal.valhalladev.org/#setup) · [GitHub Releases](https://github.com/Valhalla-Development/ReelSignal/releases) · [Discord community](https://discord.gg/Q3ZhdRJ)
+ReelSignal runs in the menu bar or system tray and updates Discord as playback changes.
 
-![ReelSignal showing active playback](website/assets/playback.png)
+<table>
+  <tr>
+    <td align="center"><strong>In ReelSignal</strong></td>
+    <td align="center"><strong>On Discord</strong></td>
+  </tr>
+  <tr>
+    <td align="center"><img src="website/assets/playback.png" width="386" alt="ReelSignal showing the active episode and playback progress"></td>
+    <td align="center"><img src="website/assets/discord.png" width="348" alt="The same episode displayed in Discord Rich Presence"></td>
+  </tr>
+</table>
 
 ## Install
 
-Use the download page to select the installer for your operating system and processor. You can also download the packages directly from GitHub Releases.
+**[Download from the ReelSignal website](https://reelsignal.valhalladev.org/).** It recommends the correct installer for your computer. For older versions or individual release files, see [GitHub Releases](https://github.com/Valhalla-Development/ReelSignal/releases).
 
 | Platform | Package | Installation |
 | --- | --- | --- |
@@ -36,8 +60,6 @@ Keep Discord desktop open and launch ReelSignal. Follow the first-run guide or o
 **Presence Source** lets you select a preferred provider; Automatic chooses a currently playing service in priority order. A manually selected source is retried if it disconnects rather than silently switching. Pause, resume and seeking update Discord when the provider reports them. Trakt alone doesn't reliably distinguish a pause from a stop.
 
 ## Discord appearance and privacy
-
-![Example movie or series presence in Discord](website/assets/discord.png)
 
 - Choose System, Midnight, Daylight or Glass in **Settings → General**. Glass is available on supported macOS setups. The app supports English, Spanish, French and Vietnamese, with system-language detection.
 - Use **Share on Discord** to switch sharing off, or snooze for 30 minutes, an hour, or until the next title.
