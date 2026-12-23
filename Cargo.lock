@@ -3248,7 +3248,7 @@ dependencies = [
 
 [[package]]
 name = "reelsignal"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "gtk",
@@ -3284,7 +3284,7 @@ dependencies = [
 
 [[package]]
 name = "reelsignal-core"
-version = "1.0.0-rc.1"
+version = "1.0.0"
 dependencies = [
  "base64 0.22.1",
  "chrono",
