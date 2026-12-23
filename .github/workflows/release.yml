@@ -88,7 +88,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           apt-get update
-          apt-get install -y build-essential curl ca-certificates git python3 file pkg-config rpm \
+          apt-get install -y build-essential curl ca-certificates git python3 python-is-python3 file pkg-config rpm \
             libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev libdbus-1-dev
           curl --proto '=https' --tlsv1.2 -fsSL https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
@@ -100,7 +100,9 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
+      # Debian's own Python is compatible with the container's older glibc.
       - uses: actions/setup-python@v6
+        if: runner.os != 'Linux'
         with:
           python-version: "3.12"
       - run: rustup target add ${{ matrix.target }}
