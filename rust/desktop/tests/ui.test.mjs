@@ -480,7 +480,12 @@ test("Nuvio suggests discovered hostnames in Advanced without overwriting manual
       devices: [{ interface: "10.42.0.10", address: "10.42.0.20", hostname: "tv.local" }],
     },
   });
-  runInContext(script.match(/function suggestNuvioAddresses\(\) \{[\s\S]*?(?=\nfunction syncNuvioStart)/)[0], context);
+  runInContext(script.match(/function selectedNuvioSettings\(\) \{[\s\S]*?(?=\nfunction syncNuvioStart)/)[0], context);
+  const automatic = runInContext("selectedNuvioSettings()", context);
+  assert.equal(automatic.local, "computer.local");
+  assert.equal(automatic.tv, "tv.local");
+  assert.equal(automatic.localFallback, "10.42.0.10");
+  assert.equal(automatic.tvFallback, "10.42.0.20");
   runInContext("suggestNuvioAddresses()", context);
   assert.equal(local.value, "computer.local");
   assert.equal(tv.value, "tv.local");
@@ -489,6 +494,12 @@ test("Nuvio suggests discovered hostnames in Advanced without overwriting manual
   context.nuvioNetworks.devices = [updated];
   runInContext("suggestNuvioAddresses()", context);
   assert.equal(tv.value, "10.42.0.33");
+  context.nuvioNetworks.host_hint = null;
+  context.nuvioNetworks.devices[0].hostname = null;
+  const ipFallback = runInContext("selectedNuvioSettings()", context);
+  assert.equal(ipFallback.local, "10.42.0.10");
+  assert.equal(ipFallback.tv, "10.42.0.20");
+  assert.match(script, /const settings = \$\("nuvio-manual"\)\.open \? values\(form\) : selectedNuvioSettings\(\)/);
 });
 
 test("Nuvio can search again without overlapping requests or overwriting manual addresses", async () => {

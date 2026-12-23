@@ -714,6 +714,8 @@ function renderNuvio() {
     connected: "Connected",
   }[nuvio.phase]);
   notice("nuvio-receiver-issue", nuvio.issue);
+  notice("nuvio-address-warning", nuvio.fixed_addresses && running ?
+    "An IP address is in use. If it changes, reconnect Nuvio." : "");
   const link = $("nuvio-link");
   if (link.value !== (nuvio.link ?? "")) link.value = nuvio.link ?? "";
 }
@@ -727,16 +729,23 @@ function fillOptions(select, choices, emptyLabel) {
   }
 }
 
+function selectedNuvioSettings() {
+  const localFallback = $("nuvio-interface").value;
+  const tvFallback = $("nuvio-device").value;
+  const device = nuvioNetworks?.devices.find((item) =>
+    item.interface === localFallback && item.address === tvFallback);
+  const host = nuvioNetworks?.host_hint?.address === localFallback ? nuvioNetworks.host_hint.hostname : null;
+  return { local: host || localFallback, tv: device?.hostname || tvFallback,
+    localFallback, tvFallback };
+}
+
 function suggestNuvioAddresses() {
   if (!nuvioNetworks) return;
   const form = $("nuvio-form");
-  const local = $("nuvio-interface").value;
-  const device = nuvioNetworks.devices.find((item) =>
-    item.interface === local && item.address === $("nuvio-device").value);
-  const host = nuvioNetworks.host_hint?.address === local ? nuvioNetworks.host_hint.hostname : null;
-  for (const [input, suggestion] of [[form.elements.local, host || local], [form.elements.tv, device?.hostname || device?.address || ""]]) {
-    // Prefill Advanced for intentional hostname use, but never replace a custom
-    // manual edit or silently change the standard numeric pairing path.
+  const { local, tv } = selectedNuvioSettings();
+  for (const [input, suggestion] of [[form.elements.local, local], [form.elements.tv, tv]]) {
+    // Prefill Advanced with the same verified suggestions used by Connect,
+    // without overwriting an intentionally edited address.
     if (!input.value || input.value === input.dataset.suggested) {
       input.value = suggestion;
       input.dataset.suggested = suggestion;
@@ -844,8 +853,7 @@ async function changeReceiver(button, work) {
 $("nuvio-form").addEventListener("submit", (event) => {
   event.preventDefault();
   const form = event.currentTarget;
-  const settings = $("nuvio-manual").open ? values(form) :
-    { local: $("nuvio-interface").value, tv: $("nuvio-device").value };
+  const settings = $("nuvio-manual").open ? values(form) : selectedNuvioSettings();
   if (!nuvioScanning) void changeReceiver($("nuvio-start"), () => invoke("start_nuvio", settings));
 });
 $("nuvio-stop").addEventListener("click", (event) => {
