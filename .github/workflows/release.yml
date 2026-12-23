@@ -75,7 +75,8 @@ jobs:
             bundles: deb,rpm,appimage
     runs-on: ${{ matrix.runner }}
     container: ${{ matrix.container }}
-    timeout-minutes: 40
+    # Universal macOS builds compile both architectures on one runner.
+    timeout-minutes: ${{ matrix.platform == 'darwin-universal' && 70 || 40 }}
     defaults:
       run:
         shell: bash

@@ -2,7 +2,7 @@ name: Deploy website
 
 on:
   push:
-    branches: [rewrite]
+    branches: [main]
     paths:
       - 'website/**'
       - '.github/workflows/pages.yml'
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/rewrite'
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
