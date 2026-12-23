@@ -1,6 +1,6 @@
 use super::{
-    Failure, PlaybackDevice, append, cache_put, decode, remember_device, server_url, status_error,
-    valid_server,
+    Failure, PlaybackDevice, SECURE_SERVER_REQUIRED, append, cache_put, credentialed_server,
+    decode, remember_device, server_url, status_error,
 };
 use crate::{Content, Playback, Source, now};
 use reqwest::{Client, StatusCode};
@@ -26,6 +26,9 @@ impl Credentials {
     pub fn new(server: &str, token: &str, username: &str) -> Result<Self, Failure> {
         let server =
             server_url(server).ok_or(Failure::Input("Enter an HTTP or HTTPS Plex server URL."))?;
+        if !credentialed_server(&server) {
+            return Err(Failure::Input(SECURE_SERVER_REQUIRED));
+        }
         let (token, username) = (token.trim(), username.trim());
         if token.is_empty() || username.is_empty() {
             return Err(Failure::Input("Enter a Plex token and playback username."));
@@ -125,6 +128,10 @@ impl Plex {
         &mut self,
         selected: Option<&str>,
     ) -> Result<Option<Playback>, Failure> {
+        // Saved connections can predate the transport restriction.
+        if !credentialed_server(&self.credential.server) {
+            return Err(Failure::Input(SECURE_SERVER_REQUIRED));
+        }
         if self
             .credential
             .jwt
@@ -193,6 +200,9 @@ impl Plex {
     /// Official Plex events are hints only. Reconcile the real sessions using
     /// the selected username/device rather than trusting notification metadata.
     pub async fn playback_hints(&self, changes: tokio::sync::mpsc::Sender<()>) {
+        if !credentialed_server(&self.credential.server) {
+            return;
+        }
         let Ok(client) = Client::builder()
             .user_agent(concat!("ReelSignal/", env!("CARGO_PKG_VERSION")))
             .connect_timeout(std::time::Duration::from_secs(5))
@@ -383,8 +393,8 @@ impl Plex {
     }
 
     async fn fetch(&self, path: &[&str], query: &[(&str, &str)]) -> Result<Response, Failure> {
-        if !valid_server(&self.credential.server) {
-            return Err(Failure::Input("Enter an HTTP or HTTPS Plex server URL."));
+        if !credentialed_server(&self.credential.server) {
+            return Err(Failure::Input(SECURE_SERVER_REQUIRED));
         }
         let response = self
             .http
@@ -476,6 +486,31 @@ mod tests {
         assert_eq!(playback.tmdb, Some(100));
         assert_eq!(playback.link.as_str(), format!("{base}/web/index.html"));
         assert_eq!(playback.end - playback.start, 100);
+    }
+
+    #[tokio::test]
+    async fn rejects_new_and_saved_remote_http_before_sending_credentials() {
+        let address = "http://public.example.test:32400";
+        assert!(matches!(
+            Credentials::new(address, "fixture-token", "viewer"),
+            Err(Failure::Input(SECURE_SERVER_REQUIRED))
+        ));
+        let credential = Credentials {
+            server: Url::parse(address).unwrap(),
+            token: "fixture-token".into(),
+            username: "viewer".into(),
+            jwt: None,
+        };
+        let mut client = Plex::new(http_client(), credential);
+        assert!(matches!(
+            client.watching().await,
+            Err(Failure::Input(SECURE_SERVER_REQUIRED))
+        ));
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+        client.playback_hints(sender).await;
+        assert!(receiver.recv().await.is_none());
+        assert!(Credentials::new("https://public.example.test", "fixture-token", "viewer").is_ok());
+        assert!(Credentials::new("http://192.168.1.10:32400", "fixture-token", "viewer").is_ok());
     }
 
     #[tokio::test]

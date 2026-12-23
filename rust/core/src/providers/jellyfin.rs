@@ -1,6 +1,6 @@
 use super::{
-    Failure, PlaybackDevice, append, cache_put, decode, remember_device, server_url, status_error,
-    valid_server,
+    Failure, PlaybackDevice, SECURE_SERVER_REQUIRED, append, cache_put, credentialed_server,
+    decode, remember_device, server_url, status_error,
 };
 use crate::{Content, Playback, Source, now};
 use futures_util::{SinkExt, StreamExt};
@@ -124,15 +124,13 @@ impl Jellyfin {
         };
         let mut server =
             server_url(&address).ok_or(Failure::Input("Enter an HTTP or HTTPS server URL."))?;
-        if source == Source::Emby {
-            if !private_emby_address(&server) {
-                return Err(Failure::Input(
-                    "Use HTTPS for Emby or the server’s private IPv4 address.",
-                ));
-            }
-            if server.path().trim_end_matches('/').rsplit('/').next() != Some("emby") {
-                server = append(&server, &["emby"]);
-            }
+        if !credentialed_server(&server) {
+            return Err(Failure::Input(SECURE_SERVER_REQUIRED));
+        }
+        if source == Source::Emby
+            && server.path().trim_end_matches('/').rsplit('/').next() != Some("emby")
+        {
+            server = append(&server, &["emby"]);
         }
         Ok(Self {
             http,
@@ -281,7 +279,7 @@ impl Jellyfin {
         // an access token in the URL or a public/third-party relay.
         let credential = self.credential.as_ref()?;
         if self.source != Source::Jellyfin
-            || !valid_server(&self.server)
+            || !credentialed_server(&self.server)
             || [&credential.access_token, &self.device_id]
                 .into_iter()
                 .any(|part| {
@@ -469,10 +467,8 @@ impl Jellyfin {
         query: &[(&str, &str)],
         post: Option<Value>,
     ) -> Result<T, Failure> {
-        if !valid_server(&self.server)
-            || (self.source == Source::Emby && !private_emby_address(&self.server))
-        {
-            return Err(Failure::Input("Enter a valid server URL."));
+        if !credentialed_server(&self.server) {
+            return Err(Failure::Input(SECURE_SERVER_REQUIRED));
         }
         let token = self
             .credential
@@ -568,16 +564,42 @@ fn session_fingerprint(value: &Value, user_id: &str) -> Option<Vec<(String, Stri
     Some(active)
 }
 
-fn private_emby_address(url: &Url) -> bool {
-    url.scheme() == "https"
-        || matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_private() || ip.is_loopback())
-        || matches!(url.host(), Some(url::Host::Ipv6(ip)) if ip.is_loopback() || ip.is_unique_local())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::providers::{fixture::serve, http_client};
+
+    #[tokio::test]
+    async fn rejects_new_and_saved_remote_http_before_sending_credentials() {
+        let address = "http://public.example.test:8096";
+        assert!(matches!(
+            Jellyfin::sign_in(http_client(), address),
+            Err(Failure::Input(SECURE_SERVER_REQUIRED))
+        ));
+        assert!(matches!(
+            Jellyfin::sign_in_emby(http_client(), address),
+            Err(Failure::Input(SECURE_SERVER_REQUIRED))
+        ));
+        let credentials = Credentials {
+            server: Url::parse(address).unwrap(),
+            device_id: "fixture-device".into(),
+            access_token: "fixture-token".into(),
+            user_id: "viewer".into(),
+        };
+        let mut jellyfin = Jellyfin::new(http_client(), credentials.clone());
+        assert!(jellyfin.socket_request().is_none());
+        assert!(matches!(
+            jellyfin.watching().await,
+            Err(Failure::Input(SECURE_SERVER_REQUIRED))
+        ));
+        let mut emby = Jellyfin::new_emby(http_client(), credentials);
+        assert!(matches!(
+            emby.watching().await,
+            Err(Failure::Input(SECURE_SERVER_REQUIRED))
+        ));
+        assert!(Jellyfin::sign_in(http_client(), "https://public.example.test").is_ok());
+        assert!(Jellyfin::sign_in(http_client(), "http://192.168.1.10:8096").is_ok());
+    }
 
     #[tokio::test]
     async fn emby_signs_in_and_reads_only_the_matched_users_session() {

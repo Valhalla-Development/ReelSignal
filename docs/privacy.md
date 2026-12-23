@@ -12,7 +12,7 @@ ReelSignal runs on your computer. You do not need a ReelSignal account, and the 
 | Discord desktop | Publish the current activity through local IPC. Discord receives the title, optional rating and episode information, artwork references, timestamps and a public title link when available. Discord controls access to the published activity. |
 | GitHub | Check the signed release manifest and download updates. The website also queries GitHub for releases and links directly to its downloads. |
 
-Metadata lookups and playback detection can continue when sharing is disabled or snoozed; these controls specifically stop publication to Discord. Sign out of a provider to stop reading that provider. Use HTTPS for remote media servers; local HTTP connections, including the Nuvio add-on, are not encrypted in transit. Do not expose Nuvio to the internet.
+Metadata lookups and playback detection can continue when sharing is disabled or snoozed; these controls specifically stop publication to Discord. Sign out of a provider to stop reading that provider. Remote media servers require HTTPS. For local HTTP connections, enter a private IPv4 or IPv6 address instead of a hostname. Local HTTP connections, including the Nuvio add-on, are not encrypted in transit. Do not expose Nuvio to the internet.
 
 ## Local storage
 

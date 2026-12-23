@@ -87,6 +87,48 @@ fn valid_server(url: &Url) -> bool {
         && url.fragment().is_none()
 }
 
+// Credentials sent over HTTP must stay on explicit private or loopback
+// addresses. A hostname may resolve outside the LAN or change between lookups.
+pub(crate) fn credentialed_server(url: &Url) -> bool {
+    valid_server(url)
+        && (url.scheme() == "https"
+            || matches!(url.host(), Some(url::Host::Ipv4(ip)) if ip.is_private() || ip.is_loopback())
+            || matches!(url.host(), Some(url::Host::Ipv6(ip)) if ip.is_unique_local() || ip.is_loopback()))
+}
+
+const SECURE_SERVER_REQUIRED: &str = "Use HTTPS or the server’s private IP address.";
+
+#[test]
+fn credentialed_servers_allow_private_literals_and_https_only() {
+    for address in [
+        "https://server.example.test:443/proxy",
+        "http://192.168.50.10:8096",
+        "http://10.0.0.1",
+        "http://127.0.0.1",
+        "http://[::1]",
+        "http://[fd00::1]",
+    ] {
+        assert!(
+            credentialed_server(&Url::parse(address).unwrap()),
+            "{address}"
+        );
+    }
+    for address in [
+        "http://public.example.test",
+        "http://8.8.8.8",
+        "http://[2606:4700::1111]",
+        "http://server.local",
+        "https://user:password@example.test",
+        "https://server.example.test?token=value",
+        "ftp://192.168.1.10",
+    ] {
+        assert!(
+            !credentialed_server(&Url::parse(address).unwrap()),
+            "{address}"
+        );
+    }
+}
+
 pub(crate) fn append(url: &Url, segments: &[&str]) -> Url {
     let mut url = url.clone();
     url.path_segments_mut()
