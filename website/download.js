@@ -1,0 +1,180 @@
+'use strict';
+const REPO = 'https://github.com/Valhalla-Development/ReelSignal';
+const ASSETS = [
+  {os:'mac', arch:'universal', format:'dmg', name:'macOS', suffix:'-darwin-universal.dmg', detail:'Universal DMG · Apple Silicon and Intel'},
+  {os:'windows', arch:'x86_64', format:'exe', name:'Windows · Intel / AMD', suffix:'-windows-x86_64-nsis.exe', detail:'Windows 11 · x64 installer'},
+  {os:'windows', arch:'aarch64', format:'exe', name:'Windows · ARM', suffix:'-windows-aarch64-nsis.exe', detail:'Windows 11 · ARM64 installer'},
+  ...['x86_64','aarch64'].flatMap(arch => [
+    {os:'linux',arch,format:'deb',name:'Linux · '+(arch==='x86_64'?'Intel / AMD':'ARM64'),suffix:'-linux-'+arch+'-deb.deb',detail:'DEB · Debian / Ubuntu'},
+    {os:'linux',arch,format:'rpm',name:'Linux · '+(arch==='x86_64'?'Intel / AMD':'ARM64'),suffix:'-linux-'+arch+'-rpm.rpm',detail:'RPM · Fedora'},
+    {os:'linux',arch,format:'appimage',name:'Linux · '+(arch==='x86_64'?'Intel / AMD':'ARM64'),suffix:'-linux-'+arch+'-appimage.AppImage',detail:'AppImage · Portable'}
+  ]),
+];
+const LABELS = {mac:'macOS',windows:'Windows',linux:'Linux'};
+
+function detectPlatform(ua='', platform='', hints={}) {
+  const combined = [ua,platform,hints.platform].join(' ');
+  if (/Android|iPhone|iPad|iPod|ChromeOS|CrOS/i.test(combined) || hints.mobile) return {os:'',arch:''};
+  const os = /Windows|Win32/i.test(combined) ? 'windows' : /Macintosh|MacIntel|macOS|MacPPC/i.test(combined) ? 'mac' : /Linux/i.test(combined) ? 'linux' : '';
+  if (!os) return {os:'',arch:''};
+  const architecture = hints.architecture || '';
+  const bitness = hints.bitness || '';
+  const arch = (/arm|aarch64/i.test(architecture) && bitness==='64') ? 'aarch64'
+    : (/x86|amd64/i.test(architecture) && bitness==='64') ? 'x86_64'
+    : /aarch64|arm64/i.test(combined) ? 'aarch64'
+    // Safari reports Intel for both Mac architectures. Windows browsers can also run under x64 emulation.
+    : os==='linux' && /x86_64|amd64/i.test(combined) ? 'x86_64' : '';
+  return {os,arch};
+}
+
+function chooseAsset(os, arch, format) {
+  const effectiveFormat = os==='mac' ? 'dmg' : os==='windows' ? 'exe' : format;
+  const effectiveArch = os==='mac' ? 'universal' : arch;
+  return ASSETS.find(asset=>asset.os===os&&asset.arch===effectiveArch&&asset.format===effectiveFormat) || null;
+}
+
+function assetURL(release, asset, previewOrigin = null) {
+  if (!release || !asset) return null;
+  const match = release.assets?.find(a=>a.name.startsWith('ReelSignal-v') && a.name.endsWith(asset.suffix)
+    && a.name === 'ReelSignal-'+release.tag_name+asset.suffix);
+  if (!match) return null;
+  try {
+    const url = new URL(match.browser_download_url);
+    if (url.origin==='https://github.com' && url.pathname.startsWith('/Valhalla-Development/ReelSignal/releases/download/')) return url.href;
+    if (previewOrigin && release.local_preview === true && new URL(previewOrigin).hostname==='127.0.0.1'
+        && url.origin===previewOrigin && url.pathname==='/preview-downloads/'+encodeURIComponent(match.name)) return url.href;
+    return null;
+  } catch { return null; }
+}
+
+function selectRelease(releases) {
+  const compatible = releases.filter(r=>!r.draft && ASSETS.every(asset=>assetURL(r,asset)));
+  return compatible.find(r=>!r.prerelease) || compatible[0] || null;
+}
+
+
+function recommendedAssets(platform) {
+  const sameOS = ASSETS.filter(a=>a.os===platform.os);
+  return platform.os==='mac' || !platform.arch ? sameOS : sameOS.filter(a=>a.arch===platform.arch);
+}
+
+if (typeof module !== 'undefined') module.exports={ASSETS,detectPlatform,chooseAsset,assetURL,selectRelease,recommendedAssets};
+
+if (typeof document !== 'undefined') {
+  const $=id=>document.getElementById(id);
+  let detected=detectPlatform(navigator.userAgent,navigator.platform,navigator.userAgentData||{});
+  let currentRelease=null;
+  let releaseState='loading';
+  const previewOrigin=location.hostname==='127.0.0.1'?location.origin:null;
+  const trigger=$('hero-download'), quick=$('quick-download'), menu=$('download-menu'), all=$('all-downloads');
+  const recommended=$('recommended-assets'), other=$('asset-list');
+  const assetLabels={mac:'macOS',windows:'Windows',linux:'Linux'};
+
+  function makeRow(asset) {
+    const url=assetURL(currentRelease,asset,previewOrigin);
+    const row=document.createElement(url?'a':'div');
+    row.className='menu-entry';
+    if(url){row.href=url; if(currentRelease.local_preview)row.setAttribute('download','');}
+    else row.setAttribute('aria-disabled','true');
+    const copy=document.createElement('span'); copy.className='entry-copy';
+    const strong=document.createElement('strong'); strong.textContent=asset.os==='linux'?({deb:'Debian / Ubuntu',rpm:'Fedora',appimage:'Portable AppImage'}[asset.format]):asset.name;
+    const small=document.createElement('small'); small.textContent=asset.os==='linux'?({deb:'DEB package',rpm:'RPM package',appimage:'AppImage'}[asset.format]):asset.detail;
+    copy.append(strong,small);
+    const arrow=document.createElement('span');arrow.className='entry-arrow';arrow.textContent=url?'↓':'';
+    row.append(copy,arrow);
+    return row;
+  }
+
+  function makeGroup(label, rows, forceOpen=false) {
+    const details=document.createElement('details');details.className='download-subgroup';details.open=forceOpen;
+    const summary=document.createElement('summary');summary.textContent=label;
+    const body=document.createElement('div');body.className='menu-group';
+    details.append(summary,body);
+    if(rows[0]?.os==='linux') {
+      for(const arch of ['x86_64','aarch64']) {
+        const filtered=rows.filter(a=>a.arch===arch);
+        if(!filtered.length)continue;
+        const group=document.createElement('details');group.className='download-arch';
+        group.open=forceOpen&&detected.arch===arch;
+        const title=document.createElement('summary');title.textContent=arch==='x86_64'?'Intel / AMD (x64)':'ARM64';
+        const list=document.createElement('div');list.className='menu-group';
+        list.append(...filtered.map(makeRow));group.append(title,list);body.append(group);
+      }
+    } else body.append(...rows.map(makeRow));
+    return details;
+  }
+
+  function render() {
+    const detectedLabel=assetLabels[detected.os];
+    $('download-label').textContent=detectedLabel?'Download for '+detectedLabel:'Download ReelSignal';
+    $('hero-platform').textContent='macOS · Windows · Linux';
+    $('release-badge').textContent=currentRelease?currentRelease.tag_name:releaseState==='loading'?'Loading':'Coming soon';
+    $('detection-note').textContent=detected.os==='mac'?'Works on both Intel and Apple Silicon Macs.'
+      : detectedLabel?(detected.arch?'Recommended for your computer.':'Detected '+detectedLabel+'. Choose your processor.')
+      :'Choose your platform.';
+    const rec=recommendedAssets(detected);
+    const direct=rec.length===1 ? assetURL(currentRelease,rec[0],previewOrigin) : null;
+    quick.href=direct||'#download';
+    if(direct&&currentRelease.local_preview)quick.setAttribute('download','');
+    else quick.removeAttribute('download');
+    recommended.replaceChildren();
+    if(detected.os==='linux' && rec.length)recommended.append(makeGroup('Linux',rec,true));
+    else recommended.append(...rec.map(makeRow));
+    const rest=ASSETS.filter(a=>!rec.includes(a));
+    other.replaceChildren();
+    for(const os of ['mac','windows','linux']) {
+      const rows=rest.filter(a=>a.os===os);
+      if(rows.length)other.append(makeGroup(assetLabels[os],rows));
+    }
+    if(!rec.length)all.open=true;
+    $('release-note').textContent=currentRelease
+      ? (currentRelease.local_preview&&!assetURL(currentRelease,ASSETS[0],previewOrigin)&&detected.os==='mac'?'Universal Mac installer will be available shortly.':'')
+      : releaseState==='loading'?'Checking the latest release…'
+      : releaseState==='error'?'Unable to check for downloads. Try again in a moment.'
+      :'The next release is not yet available.';
+    $('release-note').hidden=!$('release-note').textContent;
+  }
+
+  function positionMenu() {
+    const rect=$('download').getBoundingClientRect();
+    const below=window.innerHeight-rect.bottom-24;
+    const above=rect.top-24;
+    menu.dataset.placement=below<300 && above>below?'above':'below';
+    menu.style.maxHeight=Math.max(120,Math.min(520,menu.dataset.placement==='above'?above:below))+'px';
+  }
+  function setOpen(open) {
+    menu.hidden=!open; trigger.setAttribute('aria-expanded',String(open));
+    if(open){positionMenu();menu.scrollTop=0;}
+  }
+  window.addEventListener('resize',()=>{if(!menu.hidden)positionMenu()});
+  trigger.addEventListener('click',()=>setOpen(menu.hidden));
+  quick.addEventListener('click',event=>{
+    if(quick.getAttribute('href')==='#download'){event.preventDefault();setOpen(true);}
+  });
+  $('nav-download').addEventListener('click',event=>{
+    event.preventDefault(); trigger.scrollIntoView({block:'center'}); setOpen(true); trigger.focus({preventScroll:true});
+  });
+  document.addEventListener('click',event=>{if(!event.target.closest('.download-control')&&!event.target.closest('#nav-download'))setOpen(false)});
+  document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!menu.hidden){setOpen(false);trigger.focus()}});
+  render();
+  if(navigator.userAgentData?.getHighEntropyValues) navigator.userAgentData.getHighEntropyValues(['architecture','bitness','platform'])
+    .then(hints=>{detected=detectPlatform(navigator.userAgent,navigator.platform,{...hints,mobile:navigator.userAgentData.mobile});render()}).catch(()=>{});
+  async function loadRelease() {
+    if(previewOrigin) {
+      try {
+        const response=await fetch('/preview-release.json');
+        if(response.ok) {
+          const data=await response.json();
+          if(data.local_preview && ASSETS.filter(a=>a.os!=='mac').every(a=>assetURL(data,a,previewOrigin))){currentRelease=data;releaseState='done';render();return}
+        }
+      } catch {}
+    }
+    try {
+      const response=await fetch('https://api.github.com/repos/Valhalla-Development/ReelSignal/releases?per_page=15',{headers:{Accept:'application/vnd.github+json'}});
+      if(!response.ok)throw new Error('release request failed');
+      currentRelease=selectRelease(await response.json());releaseState='done';
+    } catch { releaseState='error'; }
+    render();
+  }
+  loadRelease();
+}

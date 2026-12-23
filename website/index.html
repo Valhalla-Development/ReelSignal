@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="theme-color" content="#10101a">
+  <meta name="description" content="Show what you're watching on Discord with ReelSignal, a free, open-source desktop app for macOS, Windows and Linux.">
+  <title>ReelSignal | Your viewing, on Discord</title>
+  <link rel="icon" href="assets/icon.png">
+  <link rel="stylesheet" href="style.css">
+  <script src="download.js" defer></script>
+</head>
+<body>
+  <a class="skip" href="#main">Skip to content</a>
+  <header class="nav wrap">
+    <a class="brand" href="#"><img src="assets/icon.png" alt="" width="42" height="42">ReelSignal<span class="brand-dot">.</span></a>
+    <nav aria-label="Main navigation">
+      <a href="#features">Features</a><a href="#setup">Setup</a><a href="#download" id="nav-download">Downloads</a><a class="nav-icon" href="https://discord.gg/Q3ZhdRJ" aria-label="Discord community" title="Discord"><img src="assets/discord-logo.svg" alt=""></a>
+      <a class="nav-icon" href="https://github.com/Valhalla-Development/ReelSignal" aria-label="GitHub repository" title="GitHub"><img src="assets/github.svg" alt=""></a>
+    </nav>
+  </header>
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <div class="kicker"><span class="status-dot"></span> FREE &amp; OPEN SOURCE</div>
+        <h1 id="hero-title">Discord Rich Presence</h1>
+        <p>Share the movie or series you are watching on Discord, with artwork and playback progress. ReelSignal runs in your menu bar or system tray.</p>
+        <div class="hero-actions">
+          <div class="download-control" id="download">
+            <div class="download-split">
+              <a class="primary quick-download" id="quick-download" href="#download">
+                <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></svg>
+                <span id="download-label">Download ReelSignal</span>
+              </a>
+              <button class="primary download-trigger" id="hero-download" type="button" aria-label="Choose another installer" aria-expanded="false" aria-controls="download-menu">
+                <svg class="chevron" aria-hidden="true" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>
+              </button>
+            </div>
+            <div id="download-menu" class="download-menu" hidden>
+              <div class="menu-heading"><strong>Choose your installer</strong><span id="release-badge" class="pill">Loading</span></div>
+              <p id="detection-note" class="hint"></p>
+              <div id="recommended-assets" class="menu-group"></div>
+              <details id="all-downloads" class="menu-all">
+                <summary>Other downloads</summary>
+                <div id="asset-list" class="menu-group"></div>
+              </details>
+              <p id="release-note" class="hint"></p>
+            </div>
+          </div>
+          <a class="quiet" href="https://github.com/Valhalla-Development/ReelSignal">View source <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="hero-meta"><span id="hero-platform">macOS · Windows · Linux</span></div>
+      </div>
+      <div class="hero-visual" aria-label="ReelSignal example interface">
+        <div class="orb"></div>
+        <div class="visual-grid"></div>
+        <div class="window-label"><span></span><span></span><span></span><small>LIVE PLAYBACK</small></div>
+        <img class="app-shot" src="assets/playback.png" alt="ReelSignal menu bar application showing a film title, poster and playback progress">
+        <div class="signal-line"><span></span><span class="signal-mark">●</span><span></span></div>
+        <div class="presence-label"><span class="status-dot"></span> DISCORD RICH PRESENCE</div>
+        <img class="discord-shot" src="assets/discord.png" alt="Example of a watching activity displayed in Discord">
+        <small class="preview-caption">Example of the same episode in ReelSignal and Discord</small>
+      </div>
+    </section>
+    <section class="integrations wrap" aria-labelledby="integrations-title">
+      <div class="section-label"><span id="integrations-title">Works with your favourite players</span><div></div></div>
+      <div class="logos">
+        <div><img src="assets/trakt.svg" alt="">Trakt</div>
+        <div><img src="assets/nuvio.png" alt="">Nuvio</div>
+        <div><img src="assets/jellyfin.svg" alt="">Jellyfin</div>
+        <div><img src="assets/plex.svg" alt="">Plex</div>
+        <div><img src="assets/emby.png" alt="">Emby</div>
+        <div><img src="assets/kodi.png" alt="">Kodi</div>
+      </div>
+    </section>
+    <section id="features" class="section wrap">
+      <div class="section-heading"><h2>Features</h2></div>
+      <div class="feature-grid">
+        <article><div class="feature-icon">▶</div><h3>Real playback</h3><p>Show the film or episode you're actually watching, with progress and pause support where your source provides it.</p></article>
+        <article><div class="feature-icon">▧</div><h3>Artwork and ratings</h3><p>Give each activity a poster, title, rating and useful media links when metadata is available.</p></article>
+        <article><div class="feature-icon">◉</div><h3>Privacy controls</h3><p>Hide details, pause sharing for a while, or turn Discord sharing off altogether.</p></article>
+        <article><div class="feature-icon">⌁</div><h3>Multiple sources</h3><p>Choose a playback service or let ReelSignal automatically find active media from a connected source.</p></article>
+      </div>
+    </section>
+    <section id="setup" class="section wrap">
+      <div class="section-heading"><h2>Setup</h2></div>
+      <div class="steps">
+        <article><span>01</span><h3>Install ReelSignal</h3><p>Open the installer for your computer and launch it from the menu bar or system tray.</p></article>
+        <article><span>02</span><h3>Connect your player</h3><p>Open Settings, choose Connections, and connect the playback service you use.</p></article>
+        <article><span>03</span><h3>Press play</h3><p>Keep Discord desktop running, then start a movie or episode. ReelSignal handles the rest.</p></article>
+      </div>
+      <div class="guide">
+        <h3>Install on your computer</h3>
+        <div class="guide-grid">
+          <details><summary>macOS</summary><p>Open the DMG and drag ReelSignal into Applications. Open ReelSignal and click its menu bar icon. The universal installer supports both Apple Silicon and Intel Macs running macOS 14 or later.</p></details>
+          <details><summary>Windows</summary><p>Run the x64 installer for Intel or AMD PCs, or ARM64 if your computer uses an ARM processor. Launch ReelSignal from Start. Microsoft Edge WebView2 is required.</p></details>
+          <details><summary>Linux</summary><p>Use DEB for Debian/Ubuntu, RPM for Fedora, or AppImage on compatible desktops. Install using your package manager or make the AppImage executable. A functioning system tray is required.</p></details>
+        </div>
+        <h3>Connect your playback service</h3>
+        <p class="guide-intro">Open ReelSignal, select Settings → Connections, then follow the steps for your service.</p>
+        <div class="guide-grid providers">
+          <details><summary><img src="assets/trakt.svg" alt="">Trakt</summary><p>Select Connect, then sign in using your browser or the QR login. Ensure your media app is scrobbling to the same Trakt account.</p></details>
+          <details><summary><img src="assets/nuvio.png" alt="">Nuvio</summary><p>Connect, choose your playback device and copy the generated private add-on link into Nuvio. Keep both devices on the same local network. Start playback to finish.</p><p>If ReelSignal restarts during existing playback, pause and resume to send a fresh event.</p></details>
+          <details><summary><img src="assets/jellyfin.svg" alt="">Jellyfin</summary><p>Enter your server address and sign in, or use Quick Connect if supported by your server. Start a title on the connected account.</p></details>
+          <details><summary><img src="assets/plex.svg" alt="">Plex</summary><p>Sign in through your browser, select your discovered server and connect. You can also enter the server details manually.</p></details>
+          <details><summary><img src="assets/emby.png" alt="">Emby</summary><p>Enter your Emby server address and the credentials of the account whose playback you want to share.</p></details>
+          <details><summary><img src="assets/kodi.png" alt="">Kodi</summary><p>Enable Kodi's HTTP web interface on your trusted local network, then enter the appropriate server address and credentials in ReelSignal.</p></details>
+        </div>
+        <h3>Discord and artwork</h3>
+        <p class="guide-intro">Keep the Discord desktop client open. Use Settings → Advanced → Discord Presence to test the connection and control which details appear.</p>
+        <div class="guide-grid api-guide">
+          <details><summary><strong>TMDB</strong> · Artwork and metadata</summary><p>ReelSignal release builds include a TMDB API key. It retrieves titles, artwork, episode information and TMDB ratings. Without a working key, artwork and metadata may be missing, and some sources may show an ID instead of a title.</p><p>You can replace the bundled key in Settings → General → Artwork and Ratings. <a href="https://www.themoviedb.org/settings/api">Get a TMDB API key ↗</a></p></details>
+          <details><summary><strong>OMDb</strong> · IMDb ratings (optional)</summary><p>Add an OMDb API key if you prefer IMDb movie ratings. When available, they take priority over TMDB ratings. OMDb is optional and is not needed for artwork or normal playback.</p><p><a href="https://www.omdbapi.com/apikey.aspx">Get an OMDb API key ↗</a></p></details>
+        </div>
+        <a class="help-link" href="https://discord.gg/Q3ZhdRJ">Get help on Discord ↗</a>
+      </div>
+    </section>
+  </main>
+  <footer class="wrap footer"><a class="brand" href="#"><img src="assets/icon.png" alt="" width="32" height="32">ReelSignal<span class="brand-dot">.</span></a><p>Open source under GPL-3.0 · Built by Valhalla Development</p><div class="footer-links"><a href="https://discord.gg/Q3ZhdRJ">Discord ↗</a><a href="https://github.com/Valhalla-Development/ReelSignal">GitHub ↗</a></div></footer>
+</body>
+</html>
