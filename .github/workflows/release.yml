@@ -51,13 +51,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - platform: darwin-aarch64
-            runner: macos-15
-            target: aarch64-apple-darwin
-            bundles: app,dmg
-          - platform: darwin-x86_64
+          - platform: darwin-universal
             runner: macos-15-intel
-            target: x86_64-apple-darwin
+            target: universal-apple-darwin
             bundles: app,dmg
           - platform: windows-aarch64
             runner: windows-11-arm
@@ -105,7 +101,23 @@ jobs:
         if: runner.os != 'Linux'
         with:
           python-version: "3.12"
-      - run: rustup target add ${{ matrix.target }}
+      - name: Install Rust target
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          if [[ "$BUILD_TARGET" == universal-apple-darwin ]]; then
+            rustup target add aarch64-apple-darwin x86_64-apple-darwin
+          else
+            rustup target add "$BUILD_TARGET"
+          fi
+      # Only test jobs cache dependency objects; production signing inputs
+      # and application binaries are never saved in a shared cache.
+      - uses: Swatinem/rust-cache@v2
+        if: inputs.mode == 'test'
+        with:
+          key: release-test-${{ matrix.platform }}
+          cache-workspace-crates: "false"
+          cache-bin: "false"
 
       - name: Build and sign installer and updater assets
         env:
@@ -130,6 +142,7 @@ jobs:
             python scripts/release/assemble.py configure "$PLATFORM" "$config" --key "$scratch/updater.key.pub"
           else
             test -n "$TAURI_SIGNING_PRIVATE_KEY" && test -n "$REELSIGNAL_TAURI_UPDATE_PUBLIC_KEY" || exit 1
+            test -n "$REELSIGNAL_TMDB_KEY" || { echo "Release builds require a bundled TMDB credential."; exit 1; }
             python scripts/release/assemble.py configure "$PLATFORM" "$config"
           fi
           (
@@ -141,6 +154,8 @@ jobs:
           unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD
           REELSIGNAL_STAGED_UPDATES="$PWD/dist/$PLATFORM" cargo test --locked -p reelsignal verifies_staged_release_assets_when_supplied
           if [[ "$PLATFORM" == darwin-* ]]; then
+            archs="$(lipo -archs "$bundle/macos/ReelSignal.app/Contents/MacOS/reelsignal")"
+            [[ " $archs " == *" arm64 "* && " $archs " == *" x86_64 "* ]]
             codesign --verify --deep --strict "$bundle/macos/ReelSignal.app"
           fi
 
@@ -165,6 +180,7 @@ jobs:
         with:
           pattern: rust-release-*
           path: packages
+      - run: python3 -m unittest discover -s scripts/release -p "test_*.py"
       - run: python3 scripts/release/assemble.py merge packages dist
       - uses: actions/upload-artifact@v7
         with:

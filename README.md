@@ -10,7 +10,7 @@ Choose the package for your computer from [GitHub Releases](https://github.com/V
 
 | Platform | Packages | Install |
 | --- | --- | --- |
-| macOS 14+, Apple Silicon or Intel | DMG | Open the DMG, then drag ReelSignal into Applications. |
+| macOS 14+, Apple Silicon or Intel | Universal DMG | Open the DMG, then drag ReelSignal into Applications. |
 | Windows 11, ARM64 or x64 | NSIS installer | Run the matching installer, then launch ReelSignal from Start. Microsoft Edge WebView2 is required. |
 | Debian 12+ or a compatible Ubuntu or Pop!_OS release, ARM64 or x64 | DEB | Run `sudo apt install ./<filename>.deb`. |
 | Fedora, ARM64 or x64 | RPM | Run `sudo dnf install ./<filename>.rpm`. |

@@ -15,8 +15,7 @@ import tomllib
 RELEASES = "https://github.com/Valhalla-Development/ReelSignal/releases"
 CLI = "@tauri-apps/cli@2.13.1"
 TARGETS = {
-    "darwin-aarch64": ("app.tar.gz",),
-    "darwin-x86_64": ("app.tar.gz",),
+    "darwin-universal": ("app.tar.gz",),
     "windows-aarch64": ("nsis.exe",),
     "windows-x86_64": ("nsis.exe",),
     "linux-aarch64": ("deb.deb", "rpm.rpm", "appimage.AppImage"),
@@ -158,10 +157,16 @@ def stage(args):
             shutil.copy2(source.with_name(source.name + ".sig"), signature)
         else:
             cli("signer", "sign", "--app-version", current, str(signed))
-        platforms[target] = {
+        asset = {
             "url": f"{RELEASES}/download/v{current}/{name}",
             "signature": signature.read_text(encoding="utf-8").strip(),
         }
+        # Both macOS architectures use the same signed universal archive.
+        if args.platform == "darwin-universal":
+            platforms["darwin-aarch64"] = asset
+            platforms["darwin-x86_64"] = asset
+        else:
+            platforms[target] = asset
     if args.platform.startswith("darwin-"):
         shutil.copy2(selection(args.bundle, "dmg", "dmg"), output / f"ReelSignal-v{current}-{args.platform}.dmg")
     write_manifest(output, current, platforms)
@@ -176,8 +181,23 @@ def write_manifest(output, current, platforms):
     )
 
 
+def expected_update_names(current):
+    names = {}
+    for platform, extensions in TARGETS.items():
+        for format_name in extensions:
+            kind, extension = format_name.split(".", 1)
+            if platform == "darwin-universal":
+                for arch in ("aarch64", "x86_64"):
+                    names[f"darwin-{arch}"] = f"ReelSignal-v{current}-darwin-universal.app.tar.gz"
+            else:
+                target = f"{platform}-{kind}"
+                names[target] = f"ReelSignal-v{current}-{target}.{extension}"
+    return names
+
+
 def merge(args):
     current = version()
+    expected = expected_update_names(current)
     args.output.mkdir(parents=True, exist_ok=False)
     platforms = {}
     for document in sorted(args.input.glob("*/latest.json")):
@@ -188,22 +208,26 @@ def merge(args):
             if target in platforms:
                 raise ValueError(f"Duplicate updater target: {target}")
             name = asset["url"].rsplit("/", 1)[-1]
-            if asset["url"] != f"{RELEASES}/download/v{current}/{name}" or not name.startswith(f"ReelSignal-v{current}-{target}."):
+            if expected.get(target) != name or asset["url"] != f"{RELEASES}/download/v{current}/{name}":
                 raise ValueError(f"Invalid updater filename for {target}")
             if asset["signature"] != (document.parent / f"{name}.sig").read_text().strip():
                 raise ValueError(f"Signature file differs from the manifest for {target}")
-            shutil.copy2(document.parent / name, args.output / name)
-            shutil.copy2(document.parent / f"{name}.sig", args.output / f"{name}.sig")
+            if (args.output / name).exists():
+                # The universal archive must be byte-identical for both updater keys.
+                if (document.parent / name).read_bytes() != (args.output / name).read_bytes():
+                    raise ValueError("Universal update archive differs between architectures.")
+                if (args.output / f"{name}.sig").read_text().strip() != asset["signature"]:
+                    raise ValueError("Universal update signature differs between architectures.")
+            else:
+                shutil.copy2(document.parent / name, args.output / name)
+                shutil.copy2(document.parent / f"{name}.sig", args.output / f"{name}.sig")
             platforms[target] = asset
         for dmg in document.parent.glob("*.dmg"):
             shutil.copy2(dmg, args.output / dmg.name)
-    expected = {
-        platform if kind == "app" else f"{platform}-{kind}"
-        for platform, extensions in TARGETS.items()
-        for kind, _ in (extension.split(".", 1) for extension in extensions)
-    }
-    if platforms.keys() != expected:
-        raise ValueError(f"Unexpected updater targets: missing {expected - platforms.keys()}, extra {platforms.keys() - expected}")
+    if platforms.keys() != expected.keys():
+        raise ValueError(f"Unexpected updater targets: missing {expected.keys() - platforms.keys()}, extra {platforms.keys() - expected.keys()}")
+    if {dmg.name for dmg in args.output.glob("*.dmg")} != {f"ReelSignal-v{current}-darwin-universal.dmg"}:
+        raise ValueError("Expected exactly one universal macOS DMG.")
     write_manifest(args.output, current, platforms)
     hashes = []
     for artifact in sorted(args.output.iterdir()):
