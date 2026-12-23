@@ -10,7 +10,6 @@ import WebKit
                 const tests = [];
                 const cases = [
                   ['connections', 'nuvio-copy-result', 'nuvio-pairing'],
-                  ['connections', 'stremio-copy-result', 'stremio-pairing'],
                   ['advanced', 'discord-test-result', null],
                   ['log', 'diagnostics-result', null]
                 ];
@@ -25,7 +24,6 @@ import WebKit
                         document.documentElement.dataset.glass = glass;
                         if (tab === 'advanced') document.getElementById('discord-preview').open = true;
                         if (pairing) {
-                          if (id.startsWith('stremio')) document.getElementById('stremio-setup').hidden = false;
                           document.getElementById(pairing).hidden = false;
                         }
                         const scroller = tab === 'log' ? document.getElementById('log-viewer') : section;

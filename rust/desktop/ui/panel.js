@@ -1,6 +1,3 @@
-let stremio = { phase: "disconnected" };
-let stremioOpen = false;
-let stremioBusy = false;
 "use strict";
 
 const { invoke } = window.__TAURI__.core;
@@ -213,8 +210,6 @@ function navigate(view, tab = "general") {
   notice("home-error", "");
   notice("settings-error", "");
   if (view === "settings") {
-    stremioOpen = false;
-    renderStremio();
     invoke("autostart", { enabled: null }).then((enabled) => { $("login").checked = enabled; $("login").indeterminate = false; })
       .catch((error) => notice("settings-error", String(error)));
     if (snapshot) {
@@ -285,7 +280,7 @@ function renderDiscord() {
 // Translate only app-generated tracking placeholders, not genuine titles or the
 // Discord payload. Source/title matching prevents unrelated movie names changing.
 function displayPlaybackTitle(item, metadata) {
-  if (!metadata?.title && ["Nuvio", "Stremio"].includes(item.source)) {
+  if (!metadata?.title && item.source === "Nuvio") {
     const fallback = (item.content.kind === "episode" ? "Series on " : "Movie on ") + item.source;
     if (item.title === fallback) return t(fallback);
   }
@@ -410,7 +405,6 @@ function preferences() {
   $("show-paused").checked = settings.show_paused;
   refreshMetadataFields(keys);
   renderNuvio();
-  renderStremio();
   if (services.Trakt.connected) $("trakt-form").hidden = true;
   renderTraktDevice();
   const discovered = snapshot.plex_servers || [];
@@ -542,10 +536,8 @@ async function readPanelState() {
     snapshot = await invoke("snapshot");
     if (!snapshot.demo) {
       const previous = nuvio.phase;
-      const previousStremio = stremio.phase;
-      [nuvio, stremio] = await Promise.all([invoke("nuvio_status"), invoke("stremio_status")]);
+      nuvio = await invoke("nuvio_status");
       if (previous !== "connected" && nuvio.phase === "connected") nuvioDetailsOpen = false;
-      if (previousStremio !== "connected" && stremio.phase === "connected") stremioOpen = false;
     }
     applyUiLanguage(snapshot.settings.ui_language);
     playback();
@@ -864,79 +856,6 @@ $("nuvio-stop").addEventListener("click", (event) => {
     nuvioDetailsOpen = false;
     $("nuvio-connect").focus();
   });
-});
-
-function renderStremio() {
-  const paired = stremio.phase !== "disconnected";
-  const labels = {
-    disconnected: "Not connected",
-    waiting_for_install: "Waiting for add-on installation",
-    waiting_for_playback: "Waiting for playback",
-    connected: "Connected",
-    unavailable: "Receiver unavailable",
-  };
-  text("stremio-state", labels[stremio.phase]);
-  text("stremio-connect", paired ? "Manage" : "Connect");
-  $("stremio-connect").disabled = stremioBusy || Boolean(snapshot?.demo);
-  $("stremio-connect").setAttribute("aria-expanded", String(stremioOpen));
-  $("stremio-setup").hidden = !stremioOpen;
-  $("stremio-form").hidden = paired;
-  $("stremio-pairing").hidden = !paired;
-  $("stremio-link").value = stremio.link ?? "";
-  $("stremio-copy").disabled = !stremio.link;
-  $("stremio-install").disabled = !stremio.link || stremio.phase === "unavailable";
-  $("stremio-state").dataset.status = stremio.phase === "connected" ? "Connected" :
-    stremio.phase === "unavailable" ? "Unavailable" : paired ? "Checking" : "SignedOut";
-}
-
-async function changeStremio(work) {
-  if (stremioBusy) return;
-  stremioBusy = true;
-  notice("stremio-issue", "");
-  renderStremio();
-  try {
-    await work();
-  } catch (error) {
-    notice("stremio-issue", String(error));
-  } finally {
-    stremioBusy = false;
-    await refresh();
-    if (stremio.issue) notice("stremio-issue", stremio.issue);
-  }
-}
-
-$("stremio-connect").addEventListener("click", () => {
-  stremioOpen = !stremioOpen;
-  renderStremio();
-  notice("stremio-issue", stremio.issue ?? "");
-});
-$("stremio-form").addEventListener("submit", (event) => {
-  event.preventDefault();
-  void changeStremio(() => invoke("start_stremio"));
-});
-$("stremio-stop").addEventListener("click", () => {
-  void changeStremio(async () => {
-    await invoke("stop_stremio");
-    $("stremio-form").reset();
-    feedback("stremio-copy-result", "");
-    stremioOpen = false;
-  });
-});
-$("stremio-install").addEventListener("click", async () => {
-  try {
-    await invoke("open_stremio_install");
-  } catch (error) {
-    feedback("stremio-copy-result", String(error), "error");
-  }
-});
-$("stremio-copy").addEventListener("click", async () => {
-  try {
-    await navigator.clipboard.writeText($("stremio-link").value);
-    feedback("stremio-copy-result", "Private link copied.", "success");
-  } catch {
-    $("stremio-link").select();
-    feedback("stremio-copy-result", "Copy the selected link to continue.");
-  }
 });
 
 function refreshMetadataFields(keys) {

@@ -41,7 +41,9 @@ pub enum Error {
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(default)]
 pub struct Settings {
+    #[serde(deserialize_with = "saved_source")]
     pub source: Option<Source>,
+    #[serde(deserialize_with = "saved_device_filters")]
     pub device_filters: std::collections::HashMap<Source, String>,
     pub appearance: Appearance,
     pub ui_language: UiLanguage,
@@ -56,6 +58,28 @@ pub struct Settings {
     pub series_id: String,
     pub trakt_client: String,
     pub plex_client: String,
+}
+
+// Retired source choices must not invalidate the rest of the saved settings.
+fn saved_source<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<Source>, D::Error> {
+    let value = Option::<String>::deserialize(deserializer)?;
+    Ok(value.and_then(|name| serde_json::from_value(name.into()).ok()))
+}
+
+fn saved_device_filters<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<std::collections::HashMap<Source, String>, D::Error> {
+    let filters = std::collections::HashMap::<String, String>::deserialize(deserializer)?;
+    Ok(filters
+        .into_iter()
+        .filter_map(|(name, value)| {
+            serde_json::from_value(name.into())
+                .ok()
+                .map(|source| (source, value))
+        })
+        .collect())
 }
 
 fn existing_setup_dismissed() -> bool {
@@ -143,6 +167,19 @@ fn fresh_settings_show_paused_and_existing_preferences_are_preserved() {
             expected
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn removed_source_does_not_discard_other_preferences() {
+    let settings = serde_json::from_str::<Settings>(r#"{"source":"RetiredProvider","device_filters":{"RetiredProvider":"old","Plex":"living-room"},"sharing":false,"ui_language":"vi"}"#).unwrap();
+    assert!(settings.source.is_none());
+    assert!(!settings.sharing);
+    assert!(matches!(settings.ui_language, UiLanguage::Vi));
+    assert_eq!(settings.device_filters.len(), 1);
+    assert_eq!(settings.device_filters[&Source::Plex], "living-room");
+    let selected = serde_json::from_str::<Settings>(r#"{"source":"Nuvio"}"#).unwrap();
+    assert_eq!(selected.source, Some(Source::Nuvio));
 }
 
 pub struct Store {
@@ -298,7 +335,7 @@ impl Store {
 fn log_category(category: &str) -> &str {
     match category {
         "Playback" | "Discord" | "Plex" | "Jellyfin" | "Emby" | "Kodi" | "Trakt" | "Nuvio"
-        | "Stremio" | "TMDB" | "Ratings" => category,
+        | "TMDB" | "Ratings" => category,
         _ => "ReelSignal",
     }
 }

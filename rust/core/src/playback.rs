@@ -12,13 +12,11 @@ pub enum Source {
     Kodi,
     Trakt,
     Nuvio,
-    Stremio,
 }
 
 impl Source {
-    pub const PRIORITY: [Self; 7] = [
+    pub const PRIORITY: [Self; 6] = [
         Self::Nuvio,
-        Self::Stremio,
         Self::Plex,
         Self::Jellyfin,
         Self::Emby,
@@ -34,7 +32,6 @@ impl Source {
             Self::Kodi => "Kodi",
             Self::Trakt => "Trakt",
             Self::Nuvio => "Nuvio",
-            Self::Stremio => "Stremio",
         }
     }
 }
@@ -219,9 +216,7 @@ impl Playback {
                     )
                 })
             }
-            Source::Nuvio | Source::Stremio => {
-                Some(("View on IMDb".to_owned(), self.link.to_string()))
-            }
+            Source::Nuvio => Some(("View on IMDb".to_owned(), self.link.to_string())),
             Source::Trakt => Some(("View on Trakt".to_owned(), self.link.to_string())),
         };
         if let Some((label, url)) = public_link {

@@ -523,7 +523,7 @@ impl Engine {
                         let result = match command {
                             Command::Action(action) => self.apply(action).await,
                             Command::TrackingReceiver(source, enabled)
-                                if !self.state.demo && matches!(source, Source::Nuvio | Source::Stremio) => {
+                                if !self.state.demo && source == Source::Nuvio => {
                                 self.set_tracking_receiver(source, enabled);
                                 if !enabled {
                                     self.refresh_presence().await;
@@ -874,7 +874,7 @@ impl Engine {
                     Source::Emby => storage::EMBY.into(),
                     Source::Kodi => storage::KODI.into(),
                     Source::Trakt => self.trakt_account(),
-                    Source::Nuvio | Source::Stremio => {
+                    Source::Nuvio => {
                         return Err("Stop the receiver in Connections.".into());
                     }
                 };
@@ -888,7 +888,7 @@ impl Engine {
                         self.trakt = None;
                         self.cancel_trakt_sign_in();
                     }
-                    Source::Nuvio | Source::Stremio => unreachable!(),
+                    Source::Nuvio => unreachable!(),
                 }
                 self.connection(source, false);
                 self.reports.remove(&source);
@@ -2196,7 +2196,8 @@ async fn restored_receiver_accepts_first_start_with_every_other_provider_signed_
             Source::Trakt,
             Source::Plex,
             Source::Jellyfin,
-            Source::Stremio
+            Source::Emby,
+            Source::Kodi
         ]
         .iter()
         .all(|source| !playing.services[source].connected)
@@ -2214,7 +2215,7 @@ async fn restored_receiver_accepts_first_start_with_every_other_provider_signed_
 
 #[cfg(test)]
 #[test]
-fn tracking_providers_isolate_reports_and_expire_queued_starts() {
+fn tracking_report_expires_queued_start() {
     let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
     let received_at = Instant::now();
     let start = || {
@@ -2225,14 +2226,9 @@ fn tracking_providers_isolate_reports_and_expire_queued_starts() {
         )
         .unwrap()
     };
-    for source in [Source::Stremio, Source::Nuvio] {
-        engine.set_tracking_receiver(source, true);
-        engine.apply_tracking(source, start(), 100, received_at);
-        assert_eq!(engine.reports[&source].source, source);
-    }
-    engine.set_tracking_receiver(Source::Stremio, false);
-    assert!(engine.reports.contains_key(&Source::Nuvio));
-    assert!(!engine.reports.contains_key(&Source::Stremio));
+    engine.set_tracking_receiver(Source::Nuvio, true);
+    engine.apply_tracking(Source::Nuvio, start(), 100, received_at);
+    assert_eq!(engine.reports[&Source::Nuvio].source, Source::Nuvio);
     engine.expire_tracking(received_at + Duration::from_secs(2));
     assert!(!engine.reports.contains_key(&Source::Nuvio));
 }

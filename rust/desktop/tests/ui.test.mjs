@@ -307,11 +307,9 @@ test("Nuvio presents a Connect button and keeps the bundled official icon", asyn
   assert.match(html, /id="nuvio-row">\s*<img src="assets\/nuvio\.png" alt=""><div><strong>Nuvio<\/strong>/);
   assert.match(html, /id="nuvio-connect"[^>]*>Connect<\/button>/);
   assert.doesNotMatch(html, /Tracking Add-ons and enable ReelSignal/);
-  for (const provider of ["nuvio", "stremio"]) {
-    const form = html.split('id="' + provider + '-form"')[1].split("</form>")[0];
-    assert.doesNotMatch(form, /type="checkbox"/);
-    assert.match(form, /type="submit"[^>]*>Connect<\/button>/);
-  }
+  const form = html.split('id="nuvio-form"')[1].split("</form>")[0];
+  assert.doesNotMatch(form, /type="checkbox"/);
+  assert.match(form, /type="submit"[^>]*>Connect<\/button>/);
   const icon = await readFile(new URL("../ui/assets/nuvio.png", import.meta.url));
   assert.equal(icon.subarray(1, 4).toString(), "PNG");
 });

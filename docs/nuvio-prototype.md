@@ -15,7 +15,3 @@ The Connections icon is the unmodified [NuvioTVOS 3.6.0 guide icon](https://gith
 Connect can discover Apple TVs over AirPlay Bonjour on active physical Wi-Fi or Ethernet. Choose the playback device and confirm before generating its private link. If discovery fails, Advanced network setup accepts a private IPv4 address or a resolvable .local hostname on the same subnet.
 
 The manifest still uses the selected IPv4 address. The link is specific to this ReelSignal profile and the selected TV address. Keep both addresses stable with DHCP reservations if you need the link to remain reachable after network changes. Ordinary app restarts and updates keep the existing URL and port. A deliberate Disconnect revokes it. ReelSignal does not query the TV’s current playback on launch. A fresh start, resume or seek event is required to restore live presence.
-
-## Stremio on this computer
-
-Use the separate Stremio card to generate a loopback add-on URL, then install it in a compatible Stremio client running on the same computer. ReelSignal accepts the tracking add-on player resource and validates the Stremio pairing separately from Nuvio. The manifest and HTTP callbacks are covered by local fixtures. Desktop and web player support still needs a live client check. No remote-client or installation deep-link support is claimed. Stremio Web also depends on the browser granting access to the local service. The icon comes from the official Stremio homepage.

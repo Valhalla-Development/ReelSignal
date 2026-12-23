@@ -175,29 +175,6 @@
             </div>
             <p id="nuvio-error" class="error" role="alert" hidden></p>
           </article>
-          <article class="provider-card" id="stremio-card" aria-label="Stremio">
-            <div class="service">
-              <img src="assets/stremio.png" alt=""><div><strong>Stremio</strong><small id="stremio-state" class="provider-status">Not connected</small></div>
-              <button id="stremio-connect" class="connection" aria-describedby="stremio-state" aria-controls="stremio-setup" aria-expanded="false">Connect</button>
-            </div>
-            <div id="stremio-setup" class="stack" hidden>
-              <form id="stremio-form">
-                <small>Connect to create a private add-on link for Stremio on this computer.</small>
-                <button type="submit">Connect</button>
-              </form>
-              <div id="stremio-pairing" class="stack" hidden>
-                <label>Private add-on link <input id="stremio-link" readonly></label>
-                <div class="action-row diagnostics-actions">
-                  <button id="stremio-install" type="button">Open in Stremio</button>
-                  <button id="stremio-copy" type="button">Copy Link</button>
-                </div>
-                <small>Install the link as a Stremio add-on, then start playback.</small>
-                <small id="stremio-copy-result" role="status" class="inline-feedback" data-button="stremio-copy" data-default-label="Copy Link" data-success-label="✓ Copied"></small>
-                <button id="stremio-stop" type="button">Disconnect</button>
-              </div>
-              <small id="stremio-issue" class="error" role="alert" hidden></small>
-            </div>
-          </article>
           <article class="provider-card" aria-label="Jellyfin">
             <div class="service" data-service="Jellyfin">
               <img src="assets/jellyfin.svg" alt=""><div><strong>Jellyfin</strong><small class="provider-status">Signed out</small></div>
@@ -273,7 +250,7 @@
             <p id="kodi-error" class="error" role="alert" hidden></p>
           </article>
           <label id="source-picker">Presence Source
-            <select id="select-source"><option value="">Automatic</option><option>Trakt</option><option>Nuvio</option><option>Stremio</option><option>Jellyfin</option><option>Plex</option><option>Emby</option><option>Kodi</option></select>
+            <select id="select-source"><option value="">Automatic</option><option>Trakt</option><option>Nuvio</option><option>Jellyfin</option><option>Plex</option><option>Emby</option><option>Kodi</option></select>
           </label>
           <div id="discord-connection-card" class="connection-card" data-status="Checking">
             <strong>Discord</strong>

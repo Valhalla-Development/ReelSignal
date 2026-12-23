@@ -87,22 +87,15 @@ impl Pairing {
         })
     }
 
-    fn valid(&self, loopback: bool) -> bool {
-        let addresses_valid = if loopback {
-            self.local == Ipv4Addr::LOCALHOST
-                && self.tv == Ipv4Addr::LOCALHOST
-                && self.local_host.is_none()
-                && self.peer_host.is_none()
-        } else {
-            self.local.is_private() && self.tv.is_private() && self.local != self.tv
-        };
-        addresses_valid
+    fn valid(&self) -> bool {
+        self.local.is_private()
+            && self.tv.is_private()
+            && self.local != self.tv
             && (!self.advertise_local
-                || (!loopback
-                    && self
-                        .local_host
-                        .as_deref()
-                        .is_some_and(super::advertise::is_generated_hostname)))
+                || self
+                    .local_host
+                    .as_deref()
+                    .is_some_and(super::advertise::is_generated_hostname))
             && [&self.local_host, &self.peer_host].into_iter().all(|name| {
                 name.as_ref()
                     .is_none_or(|name| super::lan::local_hostname(name).as_ref() == Some(name))
@@ -113,14 +106,6 @@ impl Pairing {
     }
 
     pub(super) fn load(path: &Path) -> io::Result<Option<Self>> {
-        Self::load_scoped(path, false)
-    }
-
-    pub(super) fn load_loopback(path: &Path) -> io::Result<Option<Self>> {
-        Self::load_scoped(path, true)
-    }
-
-    fn load_scoped(path: &Path, loopback: bool) -> io::Result<Option<Self>> {
         let metadata = match fs::symlink_metadata(path) {
             Ok(metadata) => metadata,
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
@@ -139,11 +124,7 @@ impl Pairing {
         }
         let saved: Self =
             serde_json::from_reader(fs::File::open(path)?.take(1024)).map_err(|_| invalid())?;
-        saved
-            .valid(loopback)
-            .then_some(saved)
-            .map(Some)
-            .ok_or_else(invalid)
+        saved.valid().then_some(saved).map(Some).ok_or_else(invalid)
     }
 
     pub(super) fn save(&self, path: &Path) -> io::Result<()> {
@@ -199,7 +180,6 @@ mod tests {
         assert_eq!(rebound.link(), pairing.link());
         assert!(rebound.token == pairing.token);
         assert_eq!(fs::read(&path).unwrap(), original);
-        assert!(Pairing::load_loopback(&path).is_err());
     }
 
     #[test]
@@ -226,13 +206,12 @@ mod tests {
         };
         assert_eq!(rebound.link(), pair.link());
         assert_eq!(rebound.token, pair.token);
-        assert!(Pairing::load_loopback(&file).is_err());
         assert!(
             !Pairing {
                 local_host: Some("unrelated.local".into()),
                 ..pair
             }
-            .valid(false)
+            .valid()
         );
     }
 
@@ -282,6 +261,6 @@ mod tests {
             52000,
         );
         pairing.local_host = Some("outside.example".to_owned());
-        assert!(!pairing.valid(false));
+        assert!(!pairing.valid());
     }
 }

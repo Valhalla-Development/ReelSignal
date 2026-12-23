@@ -19,7 +19,6 @@ use tokio::{
 mod advertise;
 pub(crate) mod lan;
 mod pairing;
-pub(crate) mod stremio;
 use pairing::Pairing;
 
 const TIMEOUT: Duration = Duration::from_secs(2);
@@ -219,7 +218,6 @@ pub async fn start_nuvio(
         listener,
         pairing,
         engine.inner().clone(),
-        Endpoint::Nuvio,
         false,
         advertisement,
     ));
@@ -330,7 +328,6 @@ async fn reconcile_saved(app: &AppHandle, path: &std::path::Path) -> bool {
         listener,
         pairing,
         engine.inner().clone(),
-        Endpoint::Nuvio,
         true,
         advertisement,
     ));
@@ -341,7 +338,6 @@ fn start_listener(
     listener: TcpListener,
     pairing: Pairing,
     engine: Handle,
-    endpoint: Endpoint,
     restored: bool,
     advertisement: Option<advertise::Advertisement>,
 ) -> Session {
@@ -353,7 +349,6 @@ fn start_listener(
         pairing.token,
         engine,
         Arc::clone(&manifest_fetched),
-        endpoint,
     ));
     Session {
         task,
@@ -391,7 +386,6 @@ async fn serve(
     pair: String,
     engine: Handle,
     manifest_fetched: Arc<AtomicBool>,
-    endpoint: Endpoint,
 ) {
     let (send_event, mut events) = tokio::sync::mpsc::channel(32);
     let receive_http = async {
@@ -400,7 +394,7 @@ async fn serve(
                 && matches!(
                     timeout(
                         TIMEOUT,
-                        respond(stream, &pair, endpoint, async |event| send_event
+                        respond(stream, &pair, async |event| send_event
                             .try_send((event, tokio::time::Instant::now(), reelsignal_core::now()))
                             .is_ok())
                     )
@@ -415,45 +409,20 @@ async fn serve(
     let process_events = async {
         while let Some((event, received_at, seconds)) = events.recv().await {
             let _ = engine
-                .tracking_event(endpoint.source(), event, received_at, seconds)
+                .tracking_event(Source::Nuvio, event, received_at, seconds)
                 .await;
         }
     };
     tokio::select! { () = receive_http => {}, () = process_events => {} }
-    let _ = engine.tracking_receiver(endpoint.source(), false).await;
-}
-
-#[derive(Clone, Copy)]
-enum Endpoint {
-    Nuvio,
-    Stremio(u16),
-}
-
-impl Endpoint {
-    fn source(self) -> Source {
-        match self {
-            Self::Nuvio => Source::Nuvio,
-            Self::Stremio(_) => Source::Stremio,
-        }
-    }
+    let _ = engine.tracking_receiver(Source::Nuvio, false).await;
 }
 
 enum Request {
     Manifest,
     Playback(Event),
-    Preflight,
 }
 
-#[cfg(test)]
 fn request(bytes: &[u8], pair: &str) -> Option<Request> {
-    scoped_request(bytes, pair, Endpoint::Nuvio).map(|(request, _)| request)
-}
-
-fn scoped_request(
-    bytes: &[u8],
-    pair: &str,
-    endpoint: Endpoint,
-) -> Option<(Request, Option<&'static str>)> {
     let mut headers = [httparse::EMPTY_HEADER; 32];
     let mut request = httparse::Request::new(&mut headers);
     let consumed = match request.parse(bytes).ok()? {
@@ -473,67 +442,20 @@ fn scoped_request(
     if token != pair {
         return None;
     }
-    let cors = match endpoint {
-        Endpoint::Nuvio => None,
-        Endpoint::Stremio(port) => {
-            let header = |name: &str| {
-                let mut values = request
-                    .headers
-                    .iter()
-                    .filter(|header| header.name.eq_ignore_ascii_case(name));
-                values
-                    .next()
-                    .filter(|_| values.next().is_none())
-                    .map(|header| header.value)
-            };
-            if header("Host")? != format!("127.0.0.1:{port}").as_bytes() {
-                return None;
-            }
-            let origin = header("Origin");
-            // Known official web clients and local Stremio shell proxy only.
-            // No wildcard; duplicate headers and any other origin fail closed.
-            let cors = match origin {
-                Some(b"https://web.stremio.com") => Some("https://web.stremio.com"),
-                Some(b"https://app.strem.io") => Some("https://app.strem.io"),
-                Some(b"http://127.0.0.1:11470") => Some("http://127.0.0.1:11470"),
-                Some(b"http://localhost:11470") => Some("http://localhost:11470"),
-                None if !request
-                    .headers
-                    .iter()
-                    .any(|header| header.name.eq_ignore_ascii_case("Origin")) =>
-                {
-                    None
-                }
-                _ => return None,
-            };
-            if request.method == Some("OPTIONS")
-                && cors.is_some()
-                && header("Access-Control-Request-Method") == Some(b"GET")
-                && (path == "manifest.json" || path.starts_with("player/"))
-            {
-                return Some((Request::Preflight, cors));
-            }
-            cors
-        }
-    };
     if request.method != Some("GET") {
         return None;
     }
     if path == "manifest.json" {
-        return Some((Request::Manifest, cors));
+        return Some(Request::Manifest);
     }
     let mut parts = path.strip_prefix("player/")?.split('/');
     let event = Event::parse(parts.next()?, parts.next()?, parts.next()?)?;
-    parts
-        .next()
-        .is_none()
-        .then_some((Request::Playback(event), cors))
+    parts.next().is_none().then_some(Request::Playback(event))
 }
 
 async fn respond(
     mut stream: TcpStream,
     pair: &str,
-    endpoint: Endpoint,
     playback: impl AsyncFnOnce(Event) -> bool,
 ) -> io::Result<bool> {
     let mut bytes = [0; 8192];
@@ -545,32 +467,20 @@ async fn respond(
             break;
         }
     }
-    let (status, body, manifest, cors) = match scoped_request(&bytes[..read], pair, endpoint) {
-        Some((Request::Manifest, cors)) => (
-            "200 OK",
-            match endpoint {
-                Endpoint::Nuvio => MANIFEST,
-                Endpoint::Stremio(_) => stremio::MANIFEST,
-            },
-            true,
-            cors,
-        ),
-        Some((Request::Preflight, cors)) => ("204 No Content", "", false, cors),
-        Some((Request::Playback(event), cors)) => {
+    let (status, body, manifest) = match request(&bytes[..read], pair) {
+        Some(Request::Manifest) => ("200 OK", MANIFEST, true),
+        Some(Request::Playback(event)) => {
             let status = if playback(event).await {
                 "200 OK"
             } else {
                 "503 Service Unavailable"
             };
-            (status, "{}", false, cors)
+            (status, "{}", false)
         }
-        _ => ("404 Not Found", "{}", false, None),
+        _ => ("404 Not Found", "{}", false),
     };
-    let cors_headers = cors.map(|origin| format!(
-        "Access-Control-Allow-Origin: {origin}\r\nAccess-Control-Allow-Methods: GET\r\nAccess-Control-Allow-Private-Network: true\r\nVary: Origin\r\n"
-    )).unwrap_or_default();
     let response = format!(
-        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nConnection: close\r\n{cors_headers}Content-Length: {}\r\n\r\n{body}",
+        "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
     );
     stream.write_all(response.as_bytes()).await?;
@@ -580,108 +490,6 @@ async fn respond(
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[tokio::test]
-    async fn stremio_accepts_its_own_loopback_link_and_restricts_browser_access() {
-        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
-        let port = listener.local_addr().unwrap().port();
-        let endpoint = Endpoint::Stremio(port);
-        let worker = tokio::spawn(async move {
-            for _ in 0..6 {
-                let (stream, peer) = listener.accept().await.unwrap();
-                assert!(peer.ip().is_loopback());
-                respond(stream, "stremio-test-token", endpoint, async |event| {
-                    assert_eq!(event.id, "tt1234567");
-                    true
-                })
-                .await
-                .unwrap();
-            }
-        });
-        let base = format!("http://127.0.0.1:{port}");
-        let manifest = format!("{base}/stremio-test-token/manifest.json");
-        let client = reqwest::Client::builder()
-            .no_proxy()
-            .timeout(TIMEOUT)
-            .build()
-            .unwrap();
-        let correct_origin = "https://web.stremio.com";
-        let installed = client
-            .get(&manifest)
-            .header("Origin", correct_origin)
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(
-            installed.headers()["access-control-allow-origin"],
-            correct_origin
-        );
-        let content: serde_json::Value = installed.json().await.unwrap();
-        assert_eq!(content["id"], "org.valhalladev.reelsignal.stremio");
-
-        let preflight = client
-            .request(reqwest::Method::OPTIONS, &manifest)
-            .header("Origin", correct_origin)
-            .header("Access-Control-Request-Method", "GET")
-            .send()
-            .await
-            .unwrap();
-        assert_eq!(preflight.status(), 204);
-        assert_eq!(
-            preflight.headers()["access-control-allow-private-network"],
-            "true"
-        );
-        for blocked in [
-            client
-                .get(&manifest)
-                .header("Origin", "https://untrusted.test"),
-            client.get(&manifest).header("Host", "not-loopback.test"),
-            client.get(format!("{base}/nuvio-test-token/manifest.json")),
-        ] {
-            let response = blocked.send().await.unwrap();
-            assert_eq!(response.status(), 404);
-            assert!(
-                !response
-                    .headers()
-                    .contains_key("access-control-allow-origin")
-            );
-        }
-        let event = client.get(format!("{base}/stremio-test-token/player/movie/tt1234567/action=start&currentTime=1000&duration=80000.json"))
-            .send().await.unwrap();
-        assert_eq!(event.status(), 200);
-        worker.await.unwrap();
-    }
-
-    #[test]
-    fn stremio_scopes_web_and_shell_origins_without_wildcard() {
-        let endpoint = Endpoint::Stremio(53123);
-        let request = |origin: &str| {
-            format!(
-                "GET /token/manifest.json HTTP/1.1\r\nHost: 127.0.0.1:53123\r\nOrigin: {origin}\r\n\r\n"
-            )
-        };
-        for origin in [
-            "https://web.stremio.com",
-            "https://app.strem.io",
-            "http://127.0.0.1:11470",
-            "http://localhost:11470",
-        ] {
-            assert!(
-                matches!(scoped_request(request(origin).as_bytes(), "token", endpoint),
-                Some((Request::Manifest, Some(allowed))) if allowed == origin)
-            );
-        }
-        for invalid in [
-            "https://untrusted.test",
-            "http://127.0.0.1:55555",
-            "http://localhost:11470.evil.test",
-            "null",
-        ] {
-            assert!(scoped_request(request(invalid).as_bytes(), "token", endpoint).is_none());
-        }
-        let duplicate = "GET /token/manifest.json HTTP/1.1\r\nHost: 127.0.0.1:53123\r\nOrigin: https://web.stremio.com\r\nOrigin: https://app.strem.io\r\n\r\n";
-        assert!(scoped_request(duplicate.as_bytes(), "token", endpoint).is_none());
-    }
 
     #[test]
     fn relaunch_preserves_manifest_and_player_route_until_explicit_disconnect() {
@@ -744,7 +552,7 @@ mod tests {
         let worker = tokio::spawn(async move {
             let (manifest, _) = listener.accept().await.unwrap();
             assert!(
-                respond(manifest, &saved.token, Endpoint::Nuvio, async |_| panic!(
+                respond(manifest, &saved.token, async |_| panic!(
                     "manifest routed as playback"
                 ))
                 .await
@@ -752,7 +560,7 @@ mod tests {
             );
             let (player, _) = listener.accept().await.unwrap();
             assert!(
-                !respond(player, &saved.token, Endpoint::Nuvio, async |event| {
+                !respond(player, &saved.token, async |event| {
                     assert_eq!(event.id, "tt1234567:1:2");
                     true
                 })
