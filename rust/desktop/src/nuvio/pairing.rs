@@ -48,17 +48,16 @@ impl Pairing {
     // Resolve an explicitly chosen .local name to private addresses without
     // changing the saved token, fixed port, manifest URL, or legacy IP pairings.
     pub(super) async fn resolved(&self) -> Option<Self> {
-        let local = match self.local_host.as_deref() {
-            Some(host) => super::lan::resolve_private(host, None).await?,
-            None => self.local,
-        };
-        let tv = match self.peer_host.as_deref() {
-            Some(host) => super::lan::resolve_private(host, Some(local)).await?,
-            None => self.tv,
-        };
-        if !super::lan::valid_route(local, tv) {
-            return None;
-        }
+        let local_name = self
+            .local_host
+            .clone()
+            .unwrap_or_else(|| self.local.to_string());
+        let peer_name = self
+            .peer_host
+            .clone()
+            .unwrap_or_else(|| self.tv.to_string());
+        let (local, tv) =
+            super::lan::resolve_pair(&local_name, &peer_name, Some((self.local, self.tv))).await?;
         Some(Self {
             local,
             tv,

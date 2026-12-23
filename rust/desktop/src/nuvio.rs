@@ -31,6 +31,7 @@ pub struct Receiver(Mutex<ReceiverState>);
 struct ReceiverState {
     session: Option<Session>,
     saved_link: Option<String>,
+    fixed_addresses: bool,
     issue: Option<&'static str>,
 }
 
@@ -73,6 +74,7 @@ fn pairing_state(manifest_fetched: bool, connected: bool) -> PairingState {
 pub struct PairingStatus {
     phase: PairingState,
     link: Option<String>,
+    fixed_addresses: bool,
     issue: Option<&'static str>,
 }
 
@@ -105,6 +107,7 @@ fn receiver_status(state: &ReceiverState, engine: &Handle, source: Source) -> Pa
                 PairingState::Disconnected
             },
             link: state.saved_link.clone(),
+            fixed_addresses: state.fixed_addresses,
             issue,
         };
     };
@@ -112,6 +115,7 @@ fn receiver_status(state: &ReceiverState, engine: &Handle, source: Source) -> Pa
     PairingStatus {
         phase: pairing_state(session.manifest_fetched.load(Ordering::Relaxed), connected),
         link: Some(session.link.clone()),
+        fixed_addresses: state.fixed_addresses,
         issue: None,
     }
 }
@@ -123,14 +127,42 @@ pub async fn start_nuvio(
     engine: State<'_, Handle>,
     local: String,
     tv: String,
+    local_fallback: Option<Ipv4Addr>,
+    tv_fallback: Option<Ipv4Addr>,
 ) -> Result<String, String> {
-    let (local_name, peer_name) = (local, tv);
-    let local = lan::resolve_private(&local_name, None)
-        .await
-        .ok_or("Choose this computer’s private LAN address.")?;
-    let tv = lan::resolve_private(&peer_name, Some(local))
-        .await
-        .ok_or("Choose a private playback device address on the same LAN.")?;
+    let (local_candidates, peer_candidates) =
+        tokio::join!(lan::private_addresses(&local), lan::private_addresses(&tv));
+    let (local_name, peer_name, local, tv) = match (local_fallback, tv_fallback) {
+        (Some(local_ip), Some(peer_ip)) if lan::valid_route(local_ip, peer_ip) => {
+            // The user selected a specific discovered device and LAN. Retain
+            // each hostname only if it still resolves to that selection.
+            let local_name = if local_candidates.contains(&local_ip) {
+                local
+            } else {
+                local_ip.to_string()
+            };
+            let peer_name = if peer_candidates.contains(&peer_ip) {
+                tv
+            } else {
+                peer_ip.to_string()
+            };
+            (local_name, peer_name, local_ip, peer_ip)
+        }
+        (None, None) => {
+            if local_candidates.is_empty() {
+                return Err("Choose this computer’s private LAN address.".into());
+            }
+            let (local_ip, peer_ip) =
+                lan::routed_pair(&local_candidates, &peer_candidates, None, lan::valid_route)
+                    .ok_or("Choose a private playback device address on the same LAN.")?;
+            (local, tv, local_ip, peer_ip)
+        }
+        _ => {
+            return Err(
+                "Choose a computer and playback device address on the same private LAN.".into(),
+            );
+        }
+    };
     if engine.snapshot().demo {
         return Err("The Nuvio receiver is disabled in demo mode.".into());
     }
@@ -161,6 +193,7 @@ pub async fn start_nuvio(
     }
     let link = pairing.link();
     state.saved_link = Some(link.clone());
+    state.fixed_addresses = pairing.local_host.is_none() || pairing.peer_host.is_none();
     state.session = Some(start_listener(
         listener,
         pairing,
@@ -211,6 +244,7 @@ async fn reconcile_saved(app: &AppHandle, path: &std::path::Path) -> bool {
                 let _ = engine.tracking_receiver(Source::Nuvio, false).await;
             }
             state.saved_link = None;
+            state.fixed_addresses = false;
             state.issue = None;
             return true;
         }
@@ -225,6 +259,7 @@ async fn reconcile_saved(app: &AppHandle, path: &std::path::Path) -> bool {
         }
     };
     state.saved_link = Some(pairing.link());
+    state.fixed_addresses = pairing.local_host.is_none() || pairing.peer_host.is_none();
     if let (Some(session), Some(resolved)) = (&state.session, &resolved)
         && !session.task.is_finished()
         && session.local == resolved.local
@@ -302,6 +337,7 @@ pub async fn stop_nuvio(
         .map_err(|_| "Could not remove the saved Nuvio pairing.")?;
     state.issue = None;
     state.saved_link = None;
+    state.fixed_addresses = false;
     if let Some(session) = state.session.take() {
         session.task.abort();
         let _ = session.task.await;

@@ -132,33 +132,29 @@ async fn verified_host_hint(interfaces: &[Lan]) -> Option<HostHint> {
     let hostname = tauri::async_runtime::spawn_blocking(computer_hostname)
         .await
         .ok()??;
-    let mut addresses: Vec<_> = tokio::time::timeout(
-        Duration::from_secs(2),
-        tokio::net::lookup_host((format!("{hostname}."), 0)),
-    )
-    .await
-    .ok()?
-    .ok()?
-    .filter_map(|socket| match socket.ip() {
-        IpAddr::V4(ip) if ip.is_private() => Some(ip),
-        _ => None,
-    })
-    .collect();
-    addresses.sort();
-    addresses.dedup();
-    let [address] = addresses.as_slice() else {
-        return None;
-    };
-    if !interfaces
+    let addresses = private_addresses(&hostname).await;
+    let eligible: Vec<_> = interfaces
         .iter()
-        .any(|interface| interface.address == *address)
-    {
-        return None;
+        .map(|interface| interface.address)
+        .collect();
+    let address = unique_lan_address(&addresses, &eligible)?;
+    Some(HostHint { hostname, address })
+}
+
+fn unique_lan_address(addresses: &[Ipv4Addr], eligible: &[Ipv4Addr]) -> Option<Ipv4Addr> {
+    // The OS may also resolve a hostname to VPN and VM interfaces. Only
+    // advertise a default hostname if it identifies a single eligible LAN IP.
+    let mut matching: Vec<_> = addresses
+        .iter()
+        .copied()
+        .filter(|ip| eligible.contains(ip))
+        .collect();
+    matching.sort_unstable();
+    matching.dedup();
+    match matching.as_slice() {
+        [ip] => Some(*ip),
+        _ => None,
     }
-    Some(HostHint {
-        hostname,
-        address: *address,
-    })
 }
 
 fn interfaces() -> Vec<Lan> {
@@ -211,28 +207,70 @@ pub(super) fn local_hostname(input: &str) -> Option<String> {
     Some(name)
 }
 
-pub(super) async fn resolve_private(input: &str, local: Option<Ipv4Addr>) -> Option<Ipv4Addr> {
-    let input = input.trim();
-    let addresses = if let Ok(ip) = input.parse::<Ipv4Addr>() {
+pub(super) async fn private_addresses(input: &str) -> Vec<Ipv4Addr> {
+    let mut addresses = if let Ok(ip) = input.trim().parse::<Ipv4Addr>() {
         vec![ip]
-    } else {
-        let name = local_hostname(input)?;
-        tokio::time::timeout(
+    } else if let Some(name) = local_hostname(input) {
+        match tokio::time::timeout(
             Duration::from_secs(3),
             tokio::net::lookup_host((format!("{name}."), 0)),
         )
         .await
-        .ok()?
-        .ok()?
-        .filter_map(|address| match address.ip() {
-            IpAddr::V4(ip) => Some(ip),
-            _ => None,
-        })
-        .collect()
+        {
+            Ok(Ok(addresses)) => addresses
+                .filter_map(|address| match address.ip() {
+                    IpAddr::V4(ip) => Some(ip),
+                    _ => None,
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    } else {
+        Vec::new()
     };
-    addresses.into_iter().find(|address| {
-        address.is_private() && local.is_none_or(|local| valid_route(local, *address))
-    })
+    addresses.retain(Ipv4Addr::is_private);
+    addresses.sort_unstable();
+    addresses.dedup();
+    addresses
+}
+
+// Choose two addresses together, not the first DNS answer for each name.
+// Follow the saved LAN when it still exists; otherwise require an unambiguous
+// same-LAN pair. A hostname can resolve to several private addresses.
+pub(super) fn routed_pair(
+    locals: &[Ipv4Addr],
+    peers: &[Ipv4Addr],
+    preferred: Option<(Ipv4Addr, Ipv4Addr)>,
+    route: impl Fn(Ipv4Addr, Ipv4Addr) -> bool,
+) -> Option<(Ipv4Addr, Ipv4Addr)> {
+    let mut best = None;
+    let mut score = 0;
+    let mut ambiguous = false;
+    for &local in locals {
+        for &peer in peers {
+            if !route(local, peer) {
+                continue;
+            }
+            let weight = preferred.map_or(0, |(l, p)| u8::from(local == l) + u8::from(peer == p));
+            if best.is_none() || weight > score {
+                best = Some((local, peer));
+                score = weight;
+                ambiguous = false;
+            } else if weight == score && best != Some((local, peer)) {
+                ambiguous = true;
+            }
+        }
+    }
+    if ambiguous { None } else { best }
+}
+
+pub(super) async fn resolve_pair(
+    local: &str,
+    peer: &str,
+    preferred: Option<(Ipv4Addr, Ipv4Addr)>,
+) -> Option<(Ipv4Addr, Ipv4Addr)> {
+    let (locals, peers) = tokio::join!(private_addresses(local), private_addresses(peer));
+    routed_pair(&locals, &peers, preferred, valid_route)
 }
 
 pub(super) fn valid_route(local: Ipv4Addr, peer: Ipv4Addr) -> bool {
@@ -509,6 +547,80 @@ mod tests {
         );
         assert_eq!(hostname_hint(""), None);
         assert_eq!(hostname_hint("invalid host"), None);
+    }
+
+    #[test]
+    fn hostname_hint_ignores_non_lan_resolutions() {
+        let addr = |s: &str| s.parse().unwrap();
+        let lan = addr("192.168.50.52");
+        let addresses = [addr("10.37.129.2"), addr("10.211.55.2"), lan, lan];
+        assert_eq!(unique_lan_address(&addresses, &[lan]), Some(lan));
+        assert_eq!(unique_lan_address(&addresses, &[]), None);
+        assert_eq!(
+            unique_lan_address(&addresses, &[lan, addr("10.37.129.2")]),
+            None
+        );
+    }
+
+    #[test]
+    fn hostname_pairs_follow_dhcp_without_accepting_an_unrelated_route() {
+        let addr = |s: &str| s.parse().unwrap();
+        let local = addr("192.168.50.52");
+        let peer = addr("192.168.50.87");
+        let old = Some((local, peer));
+        let route = |l, p| same_subnet(l, addr("255.255.255.0"), p);
+        assert_eq!(
+            routed_pair(&[addr("10.37.129.2"), local], &[peer], old, route),
+            old
+        );
+        let new_local = addr("192.168.50.53");
+        let new_peer = addr("192.168.50.88");
+        assert_eq!(
+            routed_pair(&[addr("10.37.129.2"), new_local], &[new_peer], old, route),
+            Some((new_local, new_peer))
+        );
+        assert_eq!(
+            routed_pair(
+                &[addr("10.37.129.2"), new_local],
+                &[addr("10.37.129.3"), new_peer],
+                old,
+                route
+            ),
+            None
+        );
+        assert_eq!(
+            routed_pair(&[new_local], &[addr("10.37.129.3")], old, route),
+            None
+        );
+        assert_eq!(
+            routed_pair(
+                &[local, addr("10.37.129.2")],
+                &[peer, addr("10.37.129.3")],
+                old,
+                route
+            ),
+            old
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[tokio::test]
+    #[ignore = "requires a resolvable local hostname and eligible LAN"]
+    async fn native_hostname_matches_eligible_lan() {
+        let eligible = interfaces();
+        let hint = verified_host_hint(&eligible)
+            .await
+            .expect("no verified hostname for eligible LAN");
+        assert!(
+            eligible
+                .iter()
+                .any(|interface| interface.address == hint.address)
+        );
+        assert!(
+            private_addresses(&hint.hostname)
+                .await
+                .contains(&hint.address)
+        );
     }
 
     #[test]
