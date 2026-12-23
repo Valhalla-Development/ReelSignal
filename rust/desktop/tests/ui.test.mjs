@@ -424,7 +424,11 @@ test("translation catalogue covers all locales and composed backend messages", a
   const catalogue = await readFile(new URL("../ui/i18n.js", import.meta.url), "utf8");
   const context = createContext();
   runInContext(catalogue, context);
-  const strings = JSON.parse(catalogue.split("const entries = ")[1].split(";\n")[0]);
+  const parseCatalogue = source => JSON.parse(source.split("const entries = ")[1].split(/;\r?\n/)[0]);
+  const strings = parseCatalogue(catalogue);
+  const unix = catalogue.replace(/\r\n/g, "\n");
+  assert.deepEqual(parseCatalogue(unix), strings);
+  assert.deepEqual(parseCatalogue(unix.replace(/\n/g, "\r\n")), strings);
   for (const [key, translations] of Object.entries(strings)) {
     assert.equal(translations.length, 3, key);
     assert.ok(translations.every(Boolean), key);
