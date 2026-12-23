@@ -228,9 +228,14 @@ async fn verifies_staged_release_assets_when_supplied() {
         } else {
             panic!("Unexpected fixture target: {target}");
         };
-        let address = "127.0.0.1:1".parse().unwrap();
-        let (_app, updater) = updater(key.trim(), address, package, arch);
-        let mut update = updater.restore_update(manifest.clone()).unwrap().unwrap();
+        // Exercise the normal check-and-download path. Checking the manifest
+        // also initializes the updater's TLS provider before the first download.
+        let endpoint = fixture_server(manifest.to_string());
+        let (_app, updater) = updater(key.trim(), endpoint, package, arch);
+        let mut update = check_package(&updater, package, arch)
+            .await
+            .unwrap()
+            .unwrap();
         let url = Url::parse(asset["url"].as_str().unwrap()).unwrap();
         assert!(package.accepts(&update.version, arch, &url));
         let bytes = std::fs::read(dir.join(package.filename(&update.version, arch))).unwrap();
