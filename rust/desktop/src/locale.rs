@@ -5,16 +5,23 @@ use std::{collections::HashMap, sync::OnceLock};
 const CATALOGUE: &str = include_str!("../ui/i18n.js");
 static ENTRIES: OnceLock<HashMap<String, Vec<String>>> = OnceLock::new();
 
+fn parse_catalogue(source: &str) -> HashMap<String, Vec<String>> {
+    // The object is intentionally JSON-compatible so native and webview
+    // translations cannot drift or require separate translation files.
+    source
+        .split_once("const entries = ")
+        .and_then(|(_, rest)| {
+            // Read the JSON object directly, independent of checkout line endings.
+            serde_json::Deserializer::from_str(rest)
+                .into_iter::<HashMap<String, Vec<String>>>()
+                .next()?
+                .ok()
+        })
+        .unwrap_or_default()
+}
+
 fn entries() -> &'static HashMap<String, Vec<String>> {
-    ENTRIES.get_or_init(|| {
-        // The object is intentionally JSON-compatible so native and webview
-        // translations cannot drift or require separate translation files.
-        CATALOGUE
-            .split_once("const entries = ")
-            .and_then(|(_, rest)| rest.split_once(";\n"))
-            .and_then(|(json, _)| serde_json::from_str(json).ok())
-            .unwrap_or_default()
-    })
+    ENTRIES.get_or_init(|| parse_catalogue(CATALOGUE))
 }
 
 fn language(snapshot: &Snapshot) -> Option<usize> {
@@ -48,6 +55,19 @@ pub fn text(snapshot: &Snapshot, key: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn catalogue_accepts_windows_and_unix_line_endings() {
+        let unix = CATALOGUE.replace("\r\n", "\n");
+        let windows = unix.replace('\n', "\r\n");
+        let expected = parse_catalogue(&unix);
+        assert!(!expected.is_empty());
+        assert_eq!(parse_catalogue(&windows), expected);
+        assert_eq!(
+            expected["ReelSignal update available"][2],
+            "Có bản cập nhật ReelSignal"
+        );
+    }
+
     #[test]
     fn native_catalogue_shares_every_locale_and_translates_notifications() {
         assert!(!entries().is_empty());
