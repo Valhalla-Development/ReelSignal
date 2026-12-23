@@ -1,0 +1,29 @@
+# Privacy and data handling
+
+ReelSignal runs on your computer. You do not need a ReelSignal account, and the tracking add-on does not use a ReelSignal relay server. The application has no analytics or telemetry integration.
+
+## Network requests
+
+| Destination | Purpose |
+| --- | --- |
+| Trakt, Plex, Jellyfin, Emby and Kodi | Authorize the connected account and read its current playback. Plex sign-in also discovers servers through Plex's account service. |
+| Your local Nuvio playback device | Discover local devices and receive start, pause and stop events through a private tracking add-on. |
+| TMDB and optional OMDb | Look up media IDs, episode numbers, titles, artwork and ratings using the configured credential. The service can see the requested metadata and your IP address. |
+| Discord desktop | Publish the current activity through local IPC. Discord receives the title, optional rating and episode information, artwork references, timestamps and a public title link when available. Discord controls access to the published activity. |
+| GitHub | Check the signed release manifest and download updates. The website also queries GitHub for releases and links directly to its downloads. |
+
+Metadata lookups and playback detection can continue when sharing is disabled or snoozed; these controls specifically stop publication to Discord. Sign out of a provider to stop reading that provider. Use HTTPS for remote media servers; local HTTP connections, including the Nuvio add-on, are not encrypted in transit. Do not expose Nuvio to the internet.
+
+## Local storage
+
+- Preferences include presentation settings, source selections, application IDs, device filters and snooze state.
+- On macOS, provider credentials are stored in an owner-only file under `~/Library/Application Support/ReelSignal Rust/`. It is protected by filesystem permissions, not Keychain or separate file encryption. Another process running as your user can read it. Disk encryption and keeping your operating system secure help protect it.
+- On Windows, provider credentials use Windows Credential Manager. Linux uses the desktop Secret Service keyring. Unlock your keyring if connection saving or restoration fails.
+- The local Nuvio pairing stores its private addresses or names, port and random token. Disconnecting revokes the pairing. Treat the private add-on URL as a credential.
+- Current and previous diagnostic logs contain timestamps, redacted categories and recognized status messages, not raw tokens, private server addresses or playback titles. You can view or copy them in **Settings → Advanced → Diagnostic Log**. Diagnostic exports redact unrecognized legacy messages.
+
+## Control what others see
+
+Turn off **Share on Discord** to stop publishing activity or use a timed snooze. The separate controls in **Advanced → Discord Presence** hide episode names, movie ratings and playback times. Hiding an episode name still shows its season and episode numbers; it does not hide the title or artwork. Public title links point to IMDb or Trakt, not private media server addresses.
+
+Only connect accounts and devices you are authorized to use. To remove a saved connection, sign out in **Connections**; revoke access with the provider if you also want to invalidate its existing authorization. Remove local application data only if you intend to reset settings and credentials. Never share your local credential file or Nuvio link in a bug report.

@@ -1,17 +1,29 @@
-# Nuvio on the local network
+# Nuvio setup
 
-This prototype is on `prototype/nuvio`. Run `cargo run --locked -p reelsignal` in this worktree. Open Settings → Connections and choose Connect beside Nuvio. Select the playback device, generate its private link, and copy it into Nuvio as an add-on. Start playback or pause and resume a title. Enable Share on Discord and use Automatic for Presence Source.
+ReelSignal can display Nuvio playback directly, without Trakt or a public relay server. Both devices must be on the same trusted local network, with ReelSignal and Discord running on your desktop computer.
 
-If playback does not appear on an older NuvioTVOS build, open Tracking Add-ons and enable ReelSignal for the active profile. NuvioTVOS 3.5.9 required that step.
+1. Open **Settings → Connections → Nuvio → Connect**.
+2. Choose your playback device. If discovery misses it, select **Search Again** or enter its private address or `.local` hostname in **Advanced network setup**.
+3. Click **Connect**, then **Copy Link**. Install this private link as an add-on in Nuvio.
+4. Start playback. ReelSignal should receive the playback event and show the activity on Discord.
 
-The receiver is off until you explicitly connect it. Once paired, it reopens the saved port on the specified private interface across restarts and updates and accepts requests from only the paired TV address with the current random link. This is HTTP on your LAN. Use a trusted network, keep the link private, and avoid port forwarding. Disconnect closes the port, removes the private pairing and clears the Nuvio playback state. After a relaunch the same link remains installed on the Apple TV. Nuvio sends state when playback starts or changes, so pause and resume an already playing title to send a fresh event. Starting again produces a new link, which must be installed and approved again.
+Automatic discovery uses local network services and may not list every type of playback device. Make sure the Nuvio client supports tracking add-ons. If a previously installed add-on does not send events, check the client's tracking add-on settings.
 
-Nuvio sends playback position and duration in milliseconds and includes an IMDb item ID for supported movies and episodes. ReelSignal uses that position for the Discord timestamp, pauses or clears sharing when Nuvio reports a pause or stop, and expires playback at the reported end if the final event never arrives. A stop for an older item leaves the newer item alone. Without metadata, the title displays the IMDb ID. Nuvio sends no regular heartbeat. A crash or lost connection can leave the last title up until its reported end, with an eight-hour bound on the total reported duration.
+## Network and connection changes
 
-The protocol was checked against the [3.5.9 tracking add-on](https://github.com/bobsupra/NuvioTVOS/blob/tvos-beta-3.5.9/tvosApp/NuvioTV/Sources/Core/Addons/TrackingAddonService.swift) and [URL builder](https://github.com/bobsupra/NuvioTVOS/blob/tvos-beta-3.5.9/tvosApp/NuvioTV/Sources/Core/Addons/AddonTransportUrls.swift). Synthetic tests cover each playback transition, expiry, the timing and item contract, and the receiver's accepted HTTP routes. Real tvOS testing still needs to check local-network permission, the manifest install and approval flow, actual pause, seek and resume events, and what Discord displays.
+ReelSignal prefers a verified system `.local` hostname, then a dedicated hostname it advertises on the network, then a private IP address if neither hostname is available. The saved port, pairing token and URL are retained across normal restarts and app updates. The receiver resolves saved hostnames again when network addresses change; it does not silently replace the installed link. A hostname requires working local network name resolution, and an IP-only connection may require a DHCP reservation. If discovery is blocked by guest Wi-Fi, network isolation, a VPN or a firewall, use a reachable local connection.
+
+The link is private. It uses HTTP within your LAN, only accepts requests from the paired playback device and includes a random pairing token. Never port-forward it or share the link publicly. **Disconnect** closes the receiver, revokes the pairing and clears playback. Reconnecting after intentionally disconnecting generates a new link that needs to be installed in Nuvio.
+
+## Playback and troubleshooting
+
+- Nuvio sends playback position and duration with start, pause and stop events, using IMDb IDs for supported titles. ReelSignal can use TMDB to resolve names and artwork.
+- If ReelSignal starts while a title is already playing, pause and resume playback to send a fresh event. Ordinary updates preserve the add-on link, but do not provide a live playback event retroactively.
+- If Nuvio is force-closed or loses the connection without sending a stop, the last activity can remain until the reported end time. A paused report expires after 15 minutes without a new event. The existing protocol has no periodic heartbeat, so ReelSignal cannot guarantee immediate recovery or clearing in these cases.
+- Set **Presence Source** to Nuvio or Automatic and enable **Share on Discord** if playback is visible locally but not appearing on Discord.
+
+For diagnostic logs, use **Settings → Advanced → Diagnostic Log**. Do not include your private manifest URL in support messages.
+
+The tracking protocol is based on Nuvio's [tracking add-on implementation](https://github.com/bobsupra/NuvioTVOS/blob/tvos-beta-3.5.9/tvosApp/NuvioTV/Sources/Core/Addons/TrackingAddonService.swift) and [URL builder](https://github.com/bobsupra/NuvioTVOS/blob/tvos-beta-3.5.9/tvosApp/NuvioTV/Sources/Core/Addons/AddonTransportUrls.swift).
 
 The Connections icon is the unmodified [NuvioTVOS 3.6.0 guide icon](https://github.com/bobsupra/NuvioTVOS/blob/tvos-beta-3.6.0/docs/settings-guides/images/nuvio-icon.png) from the [GPL-3.0 repository](https://github.com/bobsupra/NuvioTVOS/blob/tvos-beta-3.6.0/LICENSE). It identifies the compatible Nuvio service.
-
-Connect can discover Apple TVs over AirPlay Bonjour on active physical Wi-Fi or Ethernet. Choose the playback device and confirm before generating its private link. If discovery fails, Advanced network setup accepts a private IPv4 address or a resolvable .local hostname on the same subnet.
-
-The manifest still uses the selected IPv4 address. The link is specific to this ReelSignal profile and the selected TV address. Keep both addresses stable with DHCP reservations if you need the link to remain reachable after network changes. Ordinary app restarts and updates keep the existing URL and port. A deliberate Disconnect revokes it. ReelSignal does not query the TV’s current playback on launch. A fresh start, resume or seek event is required to restore live presence.
