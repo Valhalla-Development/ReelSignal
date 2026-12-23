@@ -546,6 +546,18 @@ fn main() {
     let demo = fixture_bundle || idle || std::env::args().any(|value| value == "--demo");
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
+            #[cfg(windows)]
+            if argv.iter().skip(1).any(|arg| arg == "--quit-for-update") {
+                let app = app.clone();
+                tauri::async_runtime::spawn(async move {
+                    if app.try_state::<Handle>().is_some() {
+                        quit(app).await;
+                    } else {
+                        app.exit(0);
+                    }
+                });
+                return;
+            }
             if !argv.iter().any(|arg| arg.starts_with("reelsignal:")) {
                 open_panel(app);
             }
@@ -582,6 +594,14 @@ fn main() {
             updates::install,
         ])
         .setup(move |app| {
+            #[cfg(windows)]
+            if std::env::args()
+                .skip(1)
+                .any(|arg| arg == "--quit-for-update")
+            {
+                // If no primary instance exists, the installer needs no new tray app.
+                std::process::exit(0);
+            }
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let language = sys_locale::get_locale().unwrap_or_else(|| "en-US".into());
