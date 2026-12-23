@@ -76,7 +76,9 @@ Official signed release builds check for updates at launch and every 24 hours. T
 - macOS, Windows and AppImage: **Install and Relaunch**.
 - DEB and RPM: **Download Verified Package**. Quit ReelSignal, install the downloaded package with your package manager, then reopen it.
 
-Updater signatures are verified before installation. The updater follows stable GitHub releases; prerelease and isolated development builds may require manual installation. If you are upgrading from the previous Swift or Linux app, install the new release once and reconnect your services.
+Updater signatures are verified before installation. The updater follows stable GitHub releases; prerelease and isolated development builds may require manual installation.
+
+**Upgrading from the original Swift app?** Quit and remove the old macOS application, then manually install the Rust version from the official website. The old updater cannot perform this migration. Previous Linux users must also install the new release manually. Reconnect playback services after installation.
 
 ## Development
 
