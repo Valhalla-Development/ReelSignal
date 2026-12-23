@@ -744,34 +744,55 @@ function suggestNuvioAddresses() {
   }
 }
 
+function syncNuvioStart() {
+  $("nuvio-start").disabled = nuvioScanning ||
+    (!$("nuvio-device").value && !$("nuvio-manual").open);
+}
+
 function selectNuvioInterface() {
+  if (!nuvioNetworks) return;
   const address = $("nuvio-interface").value;
-  const devices = nuvioNetworks.devices.filter(device => device.interface === address);
-  fillOptions($("nuvio-device"), devices, devices.length === 1 ? "" : "Choose a playback device");
+  const device = $("nuvio-device");
+  const previous = device.value;
+  const devices = nuvioNetworks.devices.filter(item => item.interface === address);
+  fillOptions(device, devices, devices.length === 1 ? "" : "Choose a playback device");
+  if (devices.some(item => item.address === previous)) device.value = previous;
   $("nuvio-device-choice").hidden = devices.length === 0;
   suggestNuvioAddresses();
-  $("nuvio-start").disabled = !$("nuvio-device").value && !$("nuvio-manual").open;
+  syncNuvioStart();
   text("nuvio-discovery", devices.length ? "" : "No supported playback devices found on this network. Enter the address in Advanced network setup.");
 }
 
 async function discoverNuvio() {
   if (nuvioScanning) return;
   nuvioScanning = true;
+  $("nuvio-search-again").disabled = true;
+  syncNuvioStart();
   text("nuvio-discovery", "Looking for playback devices on your local network…");
   try {
     nuvioNetworks = await invoke("nuvio_network");
     const interfaces = nuvioNetworks.interfaces;
-    fillOptions($("nuvio-interface"), interfaces, "");
+    const select = $("nuvio-interface");
+    const previous = select.value;
+    fillOptions(select, interfaces, "");
     const usableNetwork = interfaces.find((network) =>
       nuvioNetworks.devices.some((device) => device.interface === network.address));
-    if (usableNetwork) $("nuvio-interface").value = usableNetwork.address;
+    // Preserve a previously selected network when it is still available.
+    if (interfaces.some(network => network.address === previous)) select.value = previous;
+    else if (usableNetwork) select.value = usableNetwork.address;
     $("nuvio-interface-choice").hidden = interfaces.length < 2;
     selectNuvioInterface();
   } catch {
+    nuvioNetworks = { interfaces: [], devices: [] };
+    fillOptions($("nuvio-interface"), [], "");
+    $("nuvio-interface-choice").hidden = true;
+    selectNuvioInterface();
     $("nuvio-manual").open = true;
     text("nuvio-discovery", "Discovery is unavailable. Enter both addresses in Advanced network setup.");
   } finally {
     nuvioScanning = false;
+    $("nuvio-search-again").disabled = false;
+    syncNuvioStart();
   }
 }
 
@@ -781,14 +802,13 @@ $("nuvio-connect").addEventListener("click", (event) => {
   renderNuvio();
   if (nuvioDetailsOpen && nuvio.phase === "disconnected" && event.isTrusted) void discoverNuvio();
 });
+$("nuvio-search-again").addEventListener("click", () => void discoverNuvio());
 $("nuvio-interface").addEventListener("change", selectNuvioInterface);
 $("nuvio-device").addEventListener("change", () => {
   suggestNuvioAddresses();
-  $("nuvio-start").disabled = !$("nuvio-device").value && !$("nuvio-manual").open;
+  syncNuvioStart();
 });
-$("nuvio-manual").addEventListener("toggle", () => {
-  $("nuvio-start").disabled = !$("nuvio-device").value && !$("nuvio-manual").open;
-});
+$("nuvio-manual").addEventListener("toggle", syncNuvioStart);
 
 $("nuvio-copy").addEventListener("click", async () => {
   const link = $("nuvio-link");
@@ -826,7 +846,7 @@ $("nuvio-form").addEventListener("submit", (event) => {
   const form = event.currentTarget;
   const settings = $("nuvio-manual").open ? values(form) :
     { local: $("nuvio-interface").value, tv: $("nuvio-device").value };
-  void changeReceiver(form.querySelector("button"), () => invoke("start_nuvio", settings));
+  if (!nuvioScanning) void changeReceiver($("nuvio-start"), () => invoke("start_nuvio", settings));
 });
 $("nuvio-stop").addEventListener("click", (event) => {
   void changeReceiver(event.currentTarget, async () => {

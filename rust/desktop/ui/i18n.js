@@ -191,6 +191,7 @@ const ReelI18n = (() => {
     "Language": ["Idioma", "Langue", "Ngôn ngữ"],
     "Launch at Login": ["Iniciar al iniciar sesión", "Lancer à l’ouverture de session", "Mở khi đăng nhập"],
     "Log file": ["Archivo de registro", "Fichier journal", "Tệp nhật ký"],
+    "Search Again": ["Buscar de nuevo", "Rechercher à nouveau", "Tìm lại"],
     "Looking for playback devices on your local network…": ["Buscando dispositivos en tu red local…", "Recherche d’appareils sur votre réseau local…", "Đang tìm thiết bị phát trên mạng nội bộ…"],
     "No supported playback devices found on this network. Enter the address in Advanced network setup.": ["No se encontraron dispositivos compatibles. Introduce la dirección en la configuración avanzada.", "Aucun appareil compatible trouvé. Saisissez l’adresse dans la configuration avancée.", "Không tìm thấy thiết bị phát được hỗ trợ. Nhập địa chỉ trong Cài đặt mạng nâng cao."],
     "Discovery is unavailable. Enter both addresses in Advanced network setup.": ["La detección no está disponible. Introduce ambas direcciones en la configuración avanzada.", "Détection indisponible. Saisissez les deux adresses dans la configuration avancée.", "Không thể tự động tìm thiết bị. Nhập cả hai địa chỉ trong Cài đặt mạng nâng cao."],

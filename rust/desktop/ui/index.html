@@ -150,7 +150,8 @@
               <button id="nuvio-connect" class="connection" aria-describedby="nuvio-state" aria-controls="nuvio-form nuvio-pairing" aria-expanded="false">Connect</button>
             </div>
             <form id="nuvio-form" hidden>
-              <small id="nuvio-discovery">Looking for playback devices on your local network…</small>
+              <small id="nuvio-discovery" role="status">Looking for playback devices on your local network…</small>
+              <button id="nuvio-search-again" type="button" disabled>Search Again</button>
               <label id="nuvio-interface-choice" hidden>Network <select id="nuvio-interface"></select></label>
               <label id="nuvio-device-choice" hidden>Playback device <select id="nuvio-device"></select></label>
               <details id="nuvio-manual">

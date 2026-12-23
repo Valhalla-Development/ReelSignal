@@ -480,7 +480,7 @@ test("Nuvio suggests discovered hostnames in Advanced without overwriting manual
       devices: [{ interface: "10.42.0.10", address: "10.42.0.20", hostname: "tv.local" }],
     },
   });
-  runInContext(script.match(/function suggestNuvioAddresses\(\) \{[\s\S]*?(?=\nfunction selectNuvioInterface)/)[0], context);
+  runInContext(script.match(/function suggestNuvioAddresses\(\) \{[\s\S]*?(?=\nfunction syncNuvioStart)/)[0], context);
   runInContext("suggestNuvioAddresses()", context);
   assert.equal(local.value, "computer.local");
   assert.equal(tv.value, "tv.local");
@@ -488,5 +488,47 @@ test("Nuvio suggests discovered hostnames in Advanced without overwriting manual
   const updated = { interface: "10.42.0.10", address: "10.42.0.20", hostname: "other-tv.local" };
   context.nuvioNetworks.devices = [updated];
   runInContext("suggestNuvioAddresses()", context);
+  assert.equal(tv.value, "10.42.0.33");
+});
+
+test("Nuvio can search again without overlapping requests or overwriting manual addresses", async () => {
+  assert.match(html, /id="nuvio-search-again"[^>]*type="button"[^>]*>Search Again<\/button>/);
+  const local = { value: "", dataset: {} };
+  const tv = { value: "10.42.0.33", dataset: {} };
+  const select = () => ({
+    value: "", options: [],
+    replaceChildren() { this.options = []; this.value = ""; },
+    add(option) { if (!this.options.length) this.value = option.value; this.options.push(option); },
+  });
+  const nodes = {
+    "nuvio-form": { elements: { local, tv } },
+    "nuvio-interface": select(), "nuvio-device": select(),
+    "nuvio-interface-choice": {}, "nuvio-device-choice": {},
+    "nuvio-start": {}, "nuvio-manual": { open: false },
+    "nuvio-search-again": {}, "nuvio-discovery": {},
+  };
+  let resolve, calls = 0;
+  const context = createContext({
+    $: id => nodes[id], nuvioScanning: false,
+    text: (id, value) => { nodes[id].textContent = value; },
+    invoke: () => { calls++; return new Promise(r => { resolve = r; }); },
+    Option: class { constructor(label, value) { this.label = label; this.value = value; } },
+  });
+  runInContext("let nuvioNetworks;\n" + script.slice(script.indexOf("function fillOptions"), script.indexOf('$("nuvio-connect").addEventListener')), context);
+  const network = { name: "Ethernet", address: "10.42.0.10" };
+  const first = runInContext("discoverNuvio()", context);
+  assert.equal(nodes["nuvio-search-again"].disabled, true);
+  await runInContext("discoverNuvio()", context);
+  assert.equal(calls, 1);
+  resolve({ interfaces: [network], devices: [] });
+  await first;
+  assert.equal(nodes["nuvio-search-again"].disabled, false);
+  assert.match(nodes["nuvio-discovery"].textContent, /No supported playback devices/);
+  const second = runInContext("discoverNuvio()", context);
+  resolve({ interfaces: [network], devices: [{ name: "TV", address: "10.42.0.20", interface: network.address }] });
+  await second;
+  assert.equal(calls, 2);
+  assert.equal(nodes["nuvio-device"].value, "10.42.0.20");
+  assert.equal(nodes["nuvio-start"].disabled, false);
   assert.equal(tv.value, "10.42.0.33");
 });
