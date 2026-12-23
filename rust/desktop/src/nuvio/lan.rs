@@ -434,7 +434,11 @@ fn physical_interfaces() -> HashMap<String, String> {
 
 #[cfg(any(test, windows))]
 fn windows_port(name: &str, description: &str, hardware: bool, up: bool, lan: bool) -> bool {
-    hardware && up && lan && physical_name(name) && physical_name(description)
+    // Parallels presents the guest's VirtIO Ethernet adapter as hardware.
+    // Still require Windows to report an active LAN interface and exclude
+    // host-side virtual adapters, tunnels and VPNs by their names.
+    let guest_ethernet = description.eq_ignore_ascii_case("Parallels VirtIO Ethernet Adapter");
+    hardware && up && lan && physical_name(name) && (physical_name(description) || guest_ethernet)
 }
 
 #[cfg(test)]
@@ -449,6 +453,27 @@ mod tests {
         assert_eq!(mac.keys().collect::<Vec<_>>(), ["en0"]);
         assert!(windows_port("Wi-Fi", "Intel Wi-Fi", true, true, true));
         assert!(windows_port("Ethernet", "Realtek PCIe", true, true, true));
+        assert!(windows_port(
+            "Ethernet",
+            "Parallels VirtIO Ethernet Adapter",
+            true,
+            true,
+            true
+        ));
+        assert!(!windows_port(
+            "Ethernet",
+            "Parallels VirtIO Ethernet Adapter",
+            false,
+            true,
+            true
+        ));
+        assert!(!windows_port(
+            "Ethernet",
+            "Parallels Host-Only Ethernet Adapter",
+            true,
+            true,
+            true
+        ));
         assert!(!windows_port(
             "Ethernet",
             "Tailscale Tunnel",
