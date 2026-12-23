@@ -1,9 +1,29 @@
 name: Checks
 
+# Documentation and website-only changes do not require Rust compilation.
+# The website workflow runs its own tests.
 on:
   pull_request:
+    paths-ignore:
+      - "README.md"
+      - "LICENSE"
+      - "docs/**"
+      - "release-notes/**"
+      - ".github/release-notes/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/pull_request_template.md"
+      - "website/**"
   push:
     branches: [main]
+    paths-ignore:
+      - "README.md"
+      - "LICENSE"
+      - "docs/**"
+      - "release-notes/**"
+      - ".github/release-notes/**"
+      - ".github/ISSUE_TEMPLATE/**"
+      - ".github/pull_request_template.md"
+      - "website/**"
 
 permissions:
   contents: read
