@@ -9,7 +9,7 @@ ReelSignal can use separate Discord applications for films and series. Their nam
 
 | Upload key | Download | When used |
 | --- | --- | --- |
-| `reelsignal_playback` | [Playback artwork](../rust/desktop/ui/assets/discord-playback.png) | A missing or disabled poster uses this fallback with the built-in application IDs. The current custom-ID path sends a real poster when available. |
+| `reelsignal_playback` | [Playback artwork](../rust/desktop/ui/assets/discord-playback.png) | The fallback when a title has no poster. Real poster artwork takes priority. |
 | `pause` | [Paused artwork](../rust/desktop/ui/assets/discord-pause.png) | The small image for authoritative paused playback. |
 
 The two downloads match the artwork in both default ReelSignal applications. ReelSignal needs the numeric application IDs. Bot tokens, OAuth client secrets and bot invitations are unnecessary.

@@ -1771,7 +1771,6 @@ impl Engine {
             };
             let activity = item.activity(
                 &self.state.metadata,
-                &id,
                 self.state.settings.presence_visibility,
             );
             if self.state.discord == Status::Connected || self.discord_due(&id, Instant::now()) {

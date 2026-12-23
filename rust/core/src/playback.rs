@@ -154,12 +154,7 @@ impl Playback {
         self
     }
 
-    pub fn activity(
-        &self,
-        metadata: &Metadata,
-        application_id: &str,
-        visibility: PresenceVisibility,
-    ) -> Value {
+    pub fn activity(&self, metadata: &Metadata, visibility: PresenceVisibility) -> Value {
         let details = match self.year {
             Some(year) => format!("{} ({year})", self.title),
             None => self.title.clone(),
@@ -222,17 +217,10 @@ impl Playback {
         if let Some((label, url)) = public_link {
             activity["buttons"] = json!([{"label": label, "url": url}]);
         }
-        let default_app = matches!(
-            application_id,
-            crate::discord::MOVIE_ID | crate::discord::SERIES_ID
-        );
-        if let Some(image) = metadata
-            .poster
-            .as_deref()
-            .or(default_app.then_some("reelsignal_playback"))
-        {
-            activity["assets"]["large_image"] = json!(image);
-        }
+        // Custom applications use the same documented asset keys as the
+        // built-in applications. A real poster still takes priority.
+        activity["assets"]["large_image"] =
+            json!(metadata.poster.as_deref().unwrap_or("reelsignal_playback"));
         let state = match self.paused_at {
             Some(position) => {
                 let progress = if visibility.hide_progress {
@@ -349,19 +337,14 @@ mod tests {
             ..Metadata::default()
         };
         item.paused_at = Some(90);
-        for id in [crate::discord::MOVIE_ID, crate::discord::SERIES_ID] {
-            let activity = item.activity(&metadata, id, PresenceVisibility::default());
-            assert!(activity.get("timestamps").is_none());
-            assert_eq!(activity["assets"]["small_image"], "pause");
-            assert_eq!(activity["assets"]["small_text"], "Paused");
-            assert_eq!(activity["state"], "Paused · 1:30 / 16:40 · S1 E2 · Episode");
-        }
+        let activity = item.activity(&metadata, PresenceVisibility::default());
+        assert!(activity.get("timestamps").is_none());
+        assert_eq!(activity["assets"]["small_image"], "pause");
+        assert_eq!(activity["assets"]["small_text"], "Paused");
+        assert_eq!(activity["assets"]["large_image"], "reelsignal_playback");
+        assert_eq!(activity["state"], "Paused · 1:30 / 16:40 · S1 E2 · Episode");
         item.paused_at = None;
-        let resumed = item.activity(
-            &metadata,
-            crate::discord::SERIES_ID,
-            PresenceVisibility::default(),
-        );
+        let resumed = item.activity(&metadata, PresenceVisibility::default());
         assert_eq!(resumed["timestamps"]["end"], 2_000);
         assert_eq!(
             resumed["assets"]["small_image"],
@@ -383,13 +366,13 @@ mod tests {
             hide_rating: true,
             hide_progress: true,
         };
-        let detail = item.activity(&Metadata::default(), crate::discord::SERIES_ID, visibility);
+        let detail = item.activity(&Metadata::default(), visibility);
         assert_eq!(detail["state"], "S2 E3");
         assert!(detail.get("timestamps").is_none());
         let paused = item.clone();
         item.paused_at = Some(90);
         assert_eq!(
-            item.activity(&Metadata::default(), crate::discord::SERIES_ID, visibility)["state"],
+            item.activity(&Metadata::default(), visibility)["state"],
             "Paused · S2 E3"
         );
         assert!(matches!(
@@ -454,18 +437,10 @@ mod tests {
             }),
             ..Default::default()
         };
-        let activity = movie(Source::Plex).activity(
-            &metadata,
-            crate::discord::MOVIE_ID,
-            PresenceVisibility::default(),
-        );
+        let activity = movie(Source::Plex).activity(&metadata, PresenceVisibility::default());
         metadata.rating.as_mut().unwrap().tmdb = true;
         assert_eq!(
-            movie(Source::Plex).activity(
-                &metadata,
-                crate::discord::MOVIE_ID,
-                PresenceVisibility::default()
-            )["state"],
+            movie(Source::Plex).activity(&metadata, PresenceVisibility::default())["state"],
             "⭐ 8.3"
         );
         assert_eq!(activity["type"], 3);
@@ -480,20 +455,12 @@ mod tests {
         );
         let mut private_item = movie(Source::Plex);
         private_item.imdb = None;
-        let private_activity = private_item.activity(
-            &metadata,
-            crate::discord::MOVIE_ID,
-            PresenceVisibility::default(),
-        );
+        let private_activity = private_item.activity(&metadata, PresenceVisibility::default());
         assert!(private_activity.get("buttons").is_none());
         assert!(private_activity["assets"].get("small_image").is_none());
         assert!(
             !movie(Source::Plex)
-                .activity(
-                    &Metadata::default(),
-                    crate::discord::MOVIE_ID,
-                    PresenceVisibility::default()
-                )
+                .activity(&Metadata::default(), PresenceVisibility::default())
                 .as_object()
                 .unwrap()
                 .contains_key("state")
@@ -501,7 +468,7 @@ mod tests {
     }
 
     #[test]
-    fn defaults_use_shared_art_and_custom_apps_preserve_real_posters() {
+    fn shared_asset_keys_apply_to_all_applications_and_preserve_real_posters() {
         let still = "https://image.tmdb.org/t/p/w500/still.jpg";
         let poster = "https://image.tmdb.org/t/p/w500/poster.jpg";
         for source in Source::PRIORITY {
@@ -510,23 +477,14 @@ mod tests {
                 still: Some(still.into()),
                 ..Default::default()
             };
-            for id in [crate::discord::MOVIE_ID, crate::discord::SERIES_ID] {
-                let activity = item.activity(&metadata, id, PresenceVisibility::default());
-                assert_eq!(activity["assets"]["large_image"], "reelsignal_playback");
-                assert_eq!(activity["assets"]["small_image"], still);
-            }
-            assert!(
-                item.activity(&metadata, "123", PresenceVisibility::default())["assets"]
-                    .get("large_image")
-                    .is_none()
-            );
+            let activity = item.activity(&metadata, PresenceVisibility::default());
+            assert_eq!(activity["assets"]["large_image"], "reelsignal_playback");
+            assert_eq!(activity["assets"]["small_image"], still);
             metadata.poster = Some(poster.into());
-            for id in [crate::discord::MOVIE_ID, crate::discord::SERIES_ID, "123"] {
-                assert_eq!(
-                    item.activity(&metadata, id, PresenceVisibility::default())["assets"]["large_image"],
-                    poster
-                );
-            }
+            assert_eq!(
+                item.activity(&metadata, PresenceVisibility::default())["assets"]["large_image"],
+                poster
+            );
         }
     }
 
@@ -546,11 +504,7 @@ mod tests {
         let localized = item.clone().localized(&metadata);
         assert_eq!(localized.metadata_key(), item.metadata_key());
         assert_eq!(
-            localized.activity(
-                &metadata,
-                crate::discord::MOVIE_ID,
-                PresenceVisibility::default()
-            )["state"],
+            localized.activity(&metadata, PresenceVisibility::default())["state"],
             "S4 E7 · Translated"
         );
     }
