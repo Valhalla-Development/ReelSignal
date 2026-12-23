@@ -83,6 +83,7 @@ pub async fn nuvio_network() -> NetworkSetup {
     }
 }
 
+#[cfg(not(windows))]
 fn computer_hostname() -> Option<String> {
     #[cfg(target_os = "macos")]
     let output = std::process::Command::new("/usr/sbin/scutil")
@@ -94,7 +95,35 @@ fn computer_hostname() -> Option<String> {
     if !output.status.success() {
         return None;
     }
-    let name = String::from_utf8(output.stdout).ok()?;
+    hostname_hint(&String::from_utf8(output.stdout).ok()?)
+}
+
+#[cfg(windows)]
+fn computer_hostname() -> Option<String> {
+    use windows_sys::Win32::System::SystemInformation::{
+        ComputerNamePhysicalDnsHostname, GetComputerNameExW,
+    };
+
+    // Read the local DNS label directly. Running hostname.exe from the tray
+    // application creates a visible console on Windows.
+    let mut name = [0u16; 256];
+    let mut length = name.len() as u32;
+    // SAFETY: name is writable for length UTF-16 elements and length is an in/out size.
+    let ok = unsafe {
+        GetComputerNameExW(
+            ComputerNamePhysicalDnsHostname,
+            name.as_mut_ptr(),
+            &mut length,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let name = String::from_utf16(name.get(..length as usize)?).ok()?;
+    hostname_hint(&name)
+}
+
+fn hostname_hint(name: &str) -> Option<String> {
     let short = name.trim().split('.').next()?;
     local_hostname(&format!("{short}.local"))
 }
@@ -367,39 +396,45 @@ fn physical_interfaces() -> HashMap<String, String> {
 
 #[cfg(windows)]
 fn physical_interfaces() -> HashMap<String, String> {
-    use std::os::windows::process::CommandExt;
-    let Some(system_root) = std::env::var_os("SystemRoot") else {
-        return HashMap::new();
+    use windows_sys::Win32::NetworkManagement::{
+        IpHelper::{GetIfEntry2, IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211, MIB_IF_ROW2},
+        Ndis::IfOperStatusUp,
     };
-    let shell = std::path::PathBuf::from(system_root)
-        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
-    let output = std::process::Command::new(shell)
-        .args(["-NoProfile", "-NonInteractive", "-Command",
-           "[Console]::OutputEncoding = [Text.Encoding]::UTF8; ConvertTo-Json -InputObject @(Get-NetAdapter -Physical | Where-Object Status -eq Up | Select-Object Name,InterfaceDescription) -Compress"])
-        .creation_flags(0x08000000).output();
-    output
-        .ok()
-        .filter(|output| output.status.success())
-        .map(|output| windows_ports(&output.stdout))
+
+    get_if_addrs()
         .unwrap_or_default()
+        .into_iter()
+        .filter(|interface| matches!(interface.addr, IfAddr::V4(_)))
+        .filter_map(|interface| {
+            let mut row = MIB_IF_ROW2 {
+                InterfaceIndex: interface.index?,
+                ..Default::default()
+            };
+            // SAFETY: row is initialized, writable and identifies a local interface
+            // by the IPv4 interface index returned by GetAdaptersAddresses.
+            if unsafe { GetIfEntry2(&mut row) } != 0 {
+                return None;
+            }
+            let description = String::from_utf16_lossy(
+                &row.Description[..row
+                    .Description
+                    .iter()
+                    .position(|&ch| ch == 0)
+                    .unwrap_or(row.Description.len())],
+            );
+            // HardwareInterface is the first bit in InterfaceAndOperStatusFlags.
+            let hardware = row.InterfaceAndOperStatusFlags._bitfield & 1 != 0;
+            let up = row.OperStatus == IfOperStatusUp;
+            let lan = matches!(row.Type, IF_TYPE_ETHERNET_CSMACD | IF_TYPE_IEEE80211);
+            windows_port(&interface.name, &description, hardware, up, lan)
+                .then(|| (interface.name.clone(), interface.name))
+        })
+        .collect()
 }
 
 #[cfg(any(test, windows))]
-fn windows_ports(data: &[u8]) -> HashMap<String, String> {
-    #[derive(serde::Deserialize)]
-    #[serde(rename_all = "PascalCase")]
-    struct Adapter {
-        name: String,
-        interface_description: String,
-    }
-    serde_json::from_slice::<Vec<Adapter>>(data)
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|port| {
-            (physical_name(&port.name) && physical_name(&port.interface_description))
-                .then(|| (port.name.clone(), port.name))
-        })
-        .collect()
+fn windows_port(name: &str, description: &str, hardware: bool, up: bool, lan: bool) -> bool {
+    hardware && up && lan && physical_name(name) && physical_name(description)
 }
 
 #[cfg(test)]
@@ -412,12 +447,43 @@ mod tests {
             "Hardware Port: Wi-Fi\nDevice: en0\n\nHardware Port: Parallels Ethernet\nDevice: vnic0\n\nHardware Port: Thunderbolt Bridge\nDevice: bridge0\n\nHardware Port: VPN Ethernet\nDevice: utun1",
         );
         assert_eq!(mac.keys().collect::<Vec<_>>(), ["en0"]);
-        let windows = windows_ports(br#"[{"Name":"Wi-Fi","InterfaceDescription":"Intel Wi-Fi"},{"Name":"Ethernet","InterfaceDescription":"Tailscale Tunnel"},{"Name":"vEthernet","InterfaceDescription":"Hyper-V"}]"#);
-        assert_eq!(windows.keys().collect::<Vec<_>>(), ["Wi-Fi"]);
+        assert!(windows_port("Wi-Fi", "Intel Wi-Fi", true, true, true));
+        assert!(windows_port("Ethernet", "Realtek PCIe", true, true, true));
+        assert!(!windows_port(
+            "Ethernet",
+            "Tailscale Tunnel",
+            true,
+            true,
+            true
+        ));
+        assert!(!windows_port("vEthernet", "Hyper-V", true, true, true));
+        assert!(!windows_port(
+            "Ethernet",
+            "Virtual adapter",
+            false,
+            true,
+            true
+        ));
+        assert!(!windows_port("Ethernet", "Realtek PCIe", true, false, true));
+        assert!(!windows_port("WAN", "WAN adapter", true, true, false));
         assert!(physical_name("enp3s0"));
         for virtual_name in ["veth123", "docker0", "virbr0", "lo", "wg-vpn"] {
             assert!(!physical_name(virtual_name));
         }
+    }
+
+    #[test]
+    fn normalizes_hostname_hints_without_weakening_validation() {
+        assert_eq!(
+            hostname_hint("DESKTOP-123").as_deref(),
+            Some("desktop-123.local")
+        );
+        assert_eq!(
+            hostname_hint("Workstation.example.net").as_deref(),
+            Some("workstation.local")
+        );
+        assert_eq!(hostname_hint(""), None);
+        assert_eq!(hostname_hint("invalid host"), None);
     }
 
     #[test]
