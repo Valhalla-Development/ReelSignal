@@ -500,7 +500,8 @@ impl Engine {
                 [
                     self.next_local,
                     self.next_trakt,
-                    self.next_discord.unwrap_or_else(|| Instant::now() + WAIT),
+                    self.discord_deadline()
+                        .unwrap_or_else(|| Instant::now() + WAIT),
                     next_quick,
                     next_plex,
                     outage.unwrap_or_else(|| Instant::now() + WAIT),
@@ -1041,6 +1042,7 @@ impl Engine {
                 self.update_quiescent = active;
                 if active {
                     let _ = self.discord.clear().await;
+                    self.state.discord_preview = None;
                 } else {
                     self.next_local = Instant::now();
                     self.next_discord = Some(Instant::now());
@@ -1670,7 +1672,8 @@ impl Engine {
                 .playback
                 .as_ref()
                 .is_none_or(|item| item.paused_at.is_some() && !self.state.settings.show_paused)
-                || !self.state.settings.sharing)
+                || !self.state.settings.sharing
+                || self.state.settings.snooze.is_some())
         {
             let id = self.state.settings.movie_id.clone();
             if self.discord_due(&id, Instant::now()) {
@@ -1685,6 +1688,16 @@ impl Engine {
         self.state.snooze_needs_resume = false;
         self.snoozed_title = None;
         Ok(())
+    }
+
+    // Installation quiescence suppresses IPC work, including expired retry timers.
+    // Snoozing suppresses publishing only; connection checks continue normally.
+    fn discord_deadline(&self) -> Option<Instant> {
+        if self.update_quiescent {
+            None
+        } else {
+            self.next_discord
+        }
     }
 
     fn discord_due(&self, id: &str, now: Instant) -> bool {
@@ -2131,6 +2144,30 @@ fn demo_snapshot() -> Snapshot {
 #[cfg(test)]
 mod discord_retry_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn snoozed_playback_advances_discord_deadline_without_publishing() {
+        let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+        engine.state.settings.sharing = true;
+        engine.state.settings.snooze = Some(Snooze::Timed { until: now() + 600 });
+        // An invalid application ID cannot open Discord IPC in this fixture.
+        engine.state.settings.movie_id = "invalid".into();
+        let item = demo_snapshot().playback.unwrap();
+        engine.store_report(item.source, Ok(Some(item)));
+        engine.next_discord = Some(Instant::now() - Duration::from_secs(1));
+        engine.refresh_presence().await;
+        assert!(engine.state.playback.is_some());
+        assert!(engine.state.discord_preview.is_none());
+        assert!(engine.state.settings.snooze.is_some());
+        assert!(engine.discord_deadline().is_none());
+        assert_eq!(engine.state.discord, Status::Unavailable);
+
+        engine.next_discord = Some(Instant::now());
+        engine.update_quiescent = true;
+        assert!(engine.discord_deadline().is_none());
+        engine.update_quiescent = false;
+        assert!(engine.discord_deadline().is_some());
+    }
 
     #[tokio::test]
     async fn schedules_transient_failures_and_stops_countdown_on_recovery() {
