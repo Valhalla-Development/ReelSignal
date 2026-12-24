@@ -337,6 +337,19 @@ impl Drop for PendingMetadata {
 
 type ProviderResult = Result<Option<Playback>, Failure>;
 
+struct TraktPoll {
+    renewed: Option<trakt::Token>,
+    result: ProviderResult,
+}
+
+struct PendingTraktPoll(JoinHandle<TraktPoll>);
+
+impl Drop for PendingTraktPoll {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
 struct LocalPoll {
     plex: Option<(plex::Plex, ProviderResult)>,
     jellyfin: Option<(jellyfin::Jellyfin, ProviderResult)>,
@@ -379,6 +392,7 @@ pub struct Engine {
     reports: HashMap<Source, Playback>,
     outage_deadlines: HashMap<Source, Instant>,
     trakt_failures: u32,
+    pending_trakt: Option<PendingTraktPoll>,
     cache: HashMap<String, (metadata::Details, Instant)>,
     last_rating_log: Option<String>,
     pending_metadata: Option<PendingMetadata>,
@@ -441,6 +455,7 @@ impl Engine {
                 reports: HashMap::new(),
                 outage_deadlines: HashMap::new(),
                 trakt_failures: 0,
+                pending_trakt: None,
                 cache: HashMap::new(),
                 last_rating_log: None,
                 pending_metadata: None,
@@ -565,6 +580,20 @@ impl Engine {
                             Err(_) => Err("Trakt sign-in stopped. Start again in Settings.".into()),
                         };
                         self.state.trakt_issue = result.err();
+                        self.emit();
+                    }
+                    result = async {
+                        match self.pending_trakt.as_mut() {
+                            Some(pending) => (&mut pending.0).await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        self.pending_trakt = None;
+                        match result {
+                            Ok(poll) => self.accept_trakt(poll),
+                            Err(_) => self.next_trakt = Instant::now() + Duration::from_secs(30),
+                        }
+                        self.refresh_presence().await;
                         self.emit();
                     }
                     result = async {
@@ -886,7 +915,9 @@ impl Engine {
                     Source::Emby => self.emby = None,
                     Source::Kodi => self.kodi = None,
                     Source::Trakt => {
+                        self.pending_trakt = None;
                         self.trakt = None;
+                        self.trakt_failures = 0;
                         self.cancel_trakt_sign_in();
                     }
                     Source::Nuvio => unreachable!(),
@@ -1240,7 +1271,11 @@ impl Engine {
                 client_id
             };
         })?;
+        self.pending_trakt = None;
         self.trakt = Some(token);
+        self.trakt_failures = 0;
+        self.reports.remove(&Source::Trakt);
+        self.outage_deadlines.remove(&Source::Trakt);
         self.connection(Source::Trakt, true);
         self.state.trakt_issue = None;
         self.restart().await;
@@ -1251,44 +1286,105 @@ impl Engine {
         trakt::account(trakt::client_id(&self.state.settings.trakt_client))
     }
 
-    async fn refresh(
-        &mut self,
-        client: &trakt::Trakt,
-        old: &trakt::Token,
-    ) -> Result<trakt::Token, Failure> {
-        let token = client.refresh(old).await?;
-        self.trakt = Some(token.clone());
-        let saved = self.store().and_then(|store| {
-            store
-                .save_secret(&self.trakt_account(), &token)
-                .map_err(display)
-        });
-        if let Err(error) = saved {
-            self.state.startup_issue = Some(error);
-            self.record("Trakt", "Could not save a refreshed connection");
+    async fn trakt_watching(client: trakt::Trakt, mut token: trakt::Token) -> TraktPoll {
+        let mut renewed = None;
+        let expires = token.expires_soon();
+        if expires {
+            match client.refresh(&token).await {
+                Ok(value) => {
+                    token = value.clone();
+                    renewed = Some(value);
+                }
+                Err(error) => {
+                    return TraktPoll {
+                        renewed,
+                        result: Err(error),
+                    };
+                }
+            }
         }
-        Ok(token)
+        let result = match client.watching(&token).await {
+            Err(Failure::ExpiredTrakt) if !expires => match client.refresh(&token).await {
+                Ok(value) => {
+                    renewed = Some(value.clone());
+                    client.watching(&value).await
+                }
+                Err(error) => Err(error),
+            },
+            result => result,
+        };
+        TraktPoll { renewed, result }
     }
 
-    async fn trakt_watching(
-        &mut self,
-        mut token: trakt::Token,
-    ) -> Result<Option<Playback>, Failure> {
-        let client = trakt::Trakt::new(
-            self.http.clone(),
-            trakt::client_id(&self.state.settings.trakt_client).into(),
-        );
-        let renewed = token.expires_soon();
-        if renewed {
-            token = self.refresh(&client, &token).await?;
+    fn start_trakt(&mut self) {
+        self.next_trakt = Instant::now() + WAIT;
+        if self.pending_trakt.is_some() {
+            return;
         }
-        match client.watching(&token).await {
-            Err(Failure::ExpiredTrakt) if !renewed => {
-                let token = self.refresh(&client, &token).await?;
-                client.watching(&token).await
+        if let Some(token) = self.trakt.clone() {
+            let client = trakt::Trakt::new(
+                self.http.clone(),
+                trakt::client_id(&self.state.settings.trakt_client).into(),
+            );
+            self.pending_trakt = Some(PendingTraktPoll(tokio::spawn(Self::trakt_watching(
+                client, token,
+            ))));
+        }
+    }
+
+    fn accept_trakt(&mut self, poll: TraktPoll) {
+        if let Some(token) = poll.renewed {
+            self.trakt = Some(token.clone());
+            let saved = self.store().and_then(|store| {
+                store
+                    .save_secret(&self.trakt_account(), &token)
+                    .map_err(display)
+            });
+            if let Err(error) = saved {
+                self.state.startup_issue = Some(error);
+                self.record("Trakt", "Could not save a refreshed connection");
             }
-            result => result,
         }
+        let delay = match poll.result {
+            Err(Failure::ExpiredTrakt) => {
+                self.trakt = None;
+                self.connection(Source::Trakt, false);
+                self.state.trakt_issue = Some(Failure::ExpiredTrakt.to_string());
+                self.reports.remove(&Source::Trakt);
+                self.outage_deadlines.remove(&Source::Trakt);
+                self.trakt_failures = 0;
+                if let Some(store) = &self.store {
+                    let _ = store.delete_secret(&self.trakt_account());
+                }
+                WAIT
+            }
+            result => {
+                let delay = if let Ok(item) = &result {
+                    self.trakt_failures = 0;
+                    item.as_ref().map_or(Duration::from_secs(30), |item| {
+                        Duration::from_secs((item.end - now()).clamp(1, 15) as u64)
+                    })
+                } else {
+                    let requested = match &result {
+                        Err(Failure::Http { retry_after, .. }) => *retry_after,
+                        _ => None,
+                    };
+                    let fallback = Duration::from_secs(30 * (1_u64 << self.trakt_failures.min(6)));
+                    let jitter =
+                        Duration::from_secs(u64::from(uuid::Uuid::new_v4().as_bytes()[0] % 6));
+                    self.trakt_failures = self.trakt_failures.saturating_add(1);
+                    requested
+                        .unwrap_or(fallback)
+                        .max(Duration::from_secs(30))
+                        .saturating_add(jitter)
+                };
+                self.store_report(Source::Trakt, result);
+                delay
+            }
+        };
+        self.next_trakt = Instant::now()
+            .checked_add(delay)
+            .unwrap_or_else(|| Instant::now() + WAIT);
     }
 
     fn start_local(&mut self) {
@@ -1479,52 +1575,7 @@ impl Engine {
             self.start_local();
         }
         if self.next_trakt <= instant {
-            self.next_trakt = Instant::now() + WAIT;
-            if let Some(token) = self.trakt.clone() {
-                let result = self.trakt_watching(token).await;
-                let delay = match result {
-                    Err(Failure::ExpiredTrakt) => {
-                        self.trakt = None;
-                        self.connection(Source::Trakt, false);
-                        self.state.trakt_issue = Some(Failure::ExpiredTrakt.to_string());
-                        self.reports.remove(&Source::Trakt);
-                        self.outage_deadlines.remove(&Source::Trakt);
-                        self.trakt_failures = 0;
-                        if let Some(store) = &self.store {
-                            let _ = store.delete_secret(&self.trakt_account());
-                        }
-                        WAIT
-                    }
-                    result => {
-                        let delay = if let Ok(item) = &result {
-                            self.trakt_failures = 0;
-                            item.as_ref().map_or(Duration::from_secs(30), |item| {
-                                Duration::from_secs((item.end - now()).clamp(1, 15) as u64)
-                            })
-                        } else {
-                            let requested = match &result {
-                                Err(Failure::Http { retry_after, .. }) => *retry_after,
-                                _ => None,
-                            };
-                            let fallback =
-                                Duration::from_secs(30 * (1_u64 << self.trakt_failures.min(6)));
-                            let jitter = Duration::from_secs(u64::from(
-                                uuid::Uuid::new_v4().as_bytes()[0] % 6,
-                            ));
-                            self.trakt_failures = self.trakt_failures.saturating_add(1);
-                            requested
-                                .unwrap_or(fallback)
-                                .max(Duration::from_secs(30))
-                                .saturating_add(jitter)
-                        };
-                        self.store_report(Source::Trakt, result);
-                        delay
-                    }
-                };
-                self.next_trakt = Instant::now()
-                    .checked_add(delay)
-                    .unwrap_or_else(|| Instant::now() + WAIT);
-            }
+            self.start_trakt();
         }
         self.refresh_presence().await;
     }
@@ -1979,6 +2030,42 @@ async fn provider_outage_grace_cannot_extend_and_stop_clears_immediately() {
     engine.store_report(source, Ok(None));
     assert!(!engine.reports.contains_key(&source));
     assert!(!engine.outage_deadlines.contains_key(&source));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn pending_trakt_poll_does_not_delay_tracking_or_restart() {
+    let (mut engine, handle) = Engine::new(false, "en-US".into(), String::new());
+    engine.state.settings.sharing = false;
+    engine.update_quiescent = true;
+    engine.next_trakt = Instant::now() + WAIT;
+    let task = tokio::spawn(std::future::pending::<TraktPoll>());
+    let abort = task.abort_handle();
+    engine.pending_trakt = Some(PendingTraktPoll(task));
+    engine.restart().await;
+    // Unrelated preference changes must not discard a possibly rotated token.
+    assert!(!abort.is_finished());
+    let worker = tokio::spawn(engine.run_commands());
+    tokio::time::timeout(Duration::from_millis(250), async {
+        handle.tracking_receiver(Source::Nuvio, true).await.unwrap();
+        let event = crate::nuvio::Event::parse(
+            "movie",
+            "tt1234567",
+            "action=start&currentTime=1000&duration=60000.json",
+        )
+        .unwrap();
+        handle
+            .tracking_event(Source::Nuvio, event, Instant::now(), now())
+            .await
+            .unwrap();
+    })
+    .await
+    .expect("Nuvio events must not wait on Trakt");
+    assert_eq!(handle.snapshot().playback.unwrap().source, Source::Nuvio);
+    drop(handle);
+    worker.await.unwrap();
+    tokio::task::yield_now().await;
+    assert!(abort.is_finished());
 }
 
 #[cfg(test)]
