@@ -144,6 +144,8 @@ const ReelI18n = (() => {
     "Connect to Server": ["Conectar al servidor", "Connecter au serveur", "Kết nối máy chủ"],
     "Connect to create a private link for the selected playback device.": ["Conecta para crear un enlace privado para el dispositivo seleccionado.", "Connectez pour créer un lien privé pour l’appareil sélectionné.", "Kết nối để tạo liên kết riêng tư cho thiết bị phát đã chọn."],
     "Connections": ["Conexiones", "Connexions", "Kết nối"],
+    "Clear Playback": ["Borrar reproducción", "Effacer la lecture", "Xóa trạng thái phát"],
+    "Clear cached playback. Active playback can return automatically.": ["Borra la reproducción guardada. La reproducción activa puede volver automáticamente.", "Efface la lecture mémorisée. La lecture active peut réapparaître automatiquement.", "Xóa trạng thái phát đã lưu. Nội dung đang phát có thể xuất hiện lại tự động."],
     "Copy Diagnostics": ["Copiar diagnóstico", "Copier le diagnostic", "Sao chép chẩn đoán"],
     "Copy Link": ["Copiar enlace", "Copier le lien", "Sao chép liên kết"],
     "✓ Copied": ["✓ Copiado", "✓ Copié", "✓ Đã sao chép"],

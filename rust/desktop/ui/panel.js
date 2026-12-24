@@ -290,6 +290,7 @@ function displayPlaybackTitle(item, metadata) {
 function playback() {
   const { playback: item, metadata, message, services, settings, demo } = snapshot;
   $("playing").hidden = !item;
+  $("clear-playback").disabled = !item || Boolean(demo);
   $("idle").hidden = Boolean(item);
   const waiting = nuvio.phase === "waiting_for_install" || nuvio.phase === "waiting_for_playback";
   const hasConnectedService = Object.values(services).some((service) => service.connected);
@@ -1021,6 +1022,7 @@ $("login").addEventListener("change", async () => {
 });
 $("update-check").addEventListener("click", () => void act(() => invoke("check")));
 $("update-install").addEventListener("click", () => void act(() => invoke("install")));
+$("clear-playback").addEventListener("click", () => void act(() => send("clear_playback")));
 $("active-link").addEventListener("click", () => void act(() => invoke("active_link")));
 $("poster-image").addEventListener("load", refreshPoster);
 $("poster-image").addEventListener("error", refreshPoster);

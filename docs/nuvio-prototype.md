@@ -21,6 +21,7 @@ The link is private. It uses HTTP within your LAN, only accepts requests from th
 - On clients that support Playback Heartbeat, enable it for ReelSignal in Nuvio’s tracking add-on settings. Repeated playback events restore an active title after a ReelSignal restart, without reinstalling the add-on. No ReelSignal setting is needed.
 - ReelSignal supports an explicit `X-Nuvio-Playback-Heartbeat: 30` request header for automatic 90-second stale activity expiry and paused recovery. The Nuvio client must send that header on every playback event when heartbeat is enabled for the add-on. Current clients without that header retain the original playback expiry (15 minutes when paused). An absent or disabled heartbeat signal never shortens ordinary playback.
 - For event-only clients, pause and resume to recover playback after a restart. If Nuvio closes without sending a stop, activity may remain until the reported end time (15 minutes for paused playback).
+- If a client leaves stale activity behind, select **Settings → General → Clear Playback**. The button is disabled when nothing is detected. The paired add-on remains connected and fresh playback events will restore activity.
 - Set **Presence Source** to Nuvio or Automatic and enable **Share on Discord** if playback is visible locally but not appearing on Discord.
 
 For diagnostic logs, use **Settings → Advanced → Diagnostic Log**. Do not include your private manifest URL in support messages.

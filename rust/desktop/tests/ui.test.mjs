@@ -340,6 +340,23 @@ test("Nuvio exposes separate waiting and connected states with a stable link", (
   }
 });
 
+test("Clear Playback is first in General and disabled without active playback", () => {
+  const played = [];
+  const button = { addEventListener(name, callback) { this[name] = callback; } };
+  const fixture = createContext({ $: () => button, act: work => work(), send: action => played.push(action) });
+  runInContext(script.match(/\$\("clear-playback"\)\.addEventListener\([^\n]+/)[0], fixture);
+  button.click();
+  assert.deepEqual(played, ["clear_playback"]);
+  assert.match(html, /id="general"[^>]*>\s*<button id="clear-playback"[^>]*disabled[^>]*>Clear Playback<\/button>/);
+  assert.doesNotMatch(html.split('id="playing"')[1].split('id="idle"')[0], /clear-playback/);
+  runInContext(script.match(/\$\("clear-playback"\)\.disabled = [^;]+;/)[0], Object.assign(fixture, { item: null, demo: false }));
+  assert.equal(button.disabled, true);
+  runInContext(script.match(/\$\("clear-playback"\)\.disabled = [^;]+;/)[0], Object.assign(fixture, { item: {}, demo: false }));
+  assert.equal(button.disabled, false);
+  runInContext(script.match(/\$\("clear-playback"\)\.disabled = [^;]+;/)[0], Object.assign(fixture, { item: {}, demo: true }));
+  assert.equal(button.disabled, true);
+});
+
 test("Home only shows portrait artwork that can render at native pixel density", () => {
   const fixture = createContext({});
   runInContext(script.match(/function sharpPortrait\([\s\S]*?\n\}/)[0], fixture);

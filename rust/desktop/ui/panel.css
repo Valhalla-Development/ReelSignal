@@ -159,6 +159,7 @@ footer[data-page]:not([data-page=home]) .status { display: none; }
 .settings-tabs [aria-selected=true] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 .tab-content { display: grid; gap: 8px; min-width: 0; padding: 6px 0; }
 .tab-content > .stack { margin-top: 0; }
+#clear-playback { min-height: 30px; }
 .setting-card, .connection-card {
   min-width: 0; background: var(--surface); border: 1px solid var(--line);
   border-radius: 8px; padding: 9px;

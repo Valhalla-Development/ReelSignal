@@ -176,6 +176,7 @@ pub enum Action {
         duration: SnoozeDuration,
     },
     ResumeSharing,
+    ClearPlayback,
     Appearance {
         appearance: storage::Appearance,
     },
@@ -1024,6 +1025,14 @@ impl Engine {
             }
             Action::ResumeSharing => {
                 self.end_snooze()?;
+                self.refresh_presence().await;
+            }
+            Action::ClearPlayback => {
+                // Drop cached reports only. Keep connections, schedules and
+                // privacy preferences intact so fresh events can recover.
+                self.reports.clear();
+                self.tracking_expiry.clear();
+                self.outage_deadlines.clear();
                 self.refresh_presence().await;
             }
             Action::UiLanguage { language } => {
@@ -2547,4 +2556,55 @@ fn nuvio_heartbeat_expiry_and_paused_recovery_follow_client_signal() {
     engine.apply_tracking(source, event("start", 2000, false), 1401, time(1301));
     engine.expire_tracking(time(1392));
     assert!(engine.reports.contains_key(&source));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn clear_playback_discards_stale_reports_without_disconnecting() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    engine.update_quiescent = true;
+    engine.state.settings.sharing = false;
+    engine.set_tracking_receiver(Source::Nuvio, true);
+    engine.connection(Source::Trakt, true);
+    let instant = Instant::now();
+    let event = |action| {
+        crate::nuvio::Event::parse(
+            "movie",
+            "tt1234567",
+            &format!("action={action}&currentTime=1000&duration=120000.json"),
+        )
+        .unwrap()
+    };
+    engine.apply_tracking(Source::Nuvio, event("start"), now(), instant);
+    engine.apply_tracking(Source::Nuvio, event("pause"), now(), instant);
+    let mut trakt = engine.reports[&Source::Nuvio].clone();
+    trakt.source = Source::Trakt;
+    engine.store_report(Source::Trakt, Ok(Some(trakt.clone())));
+    engine.refresh_presence().await;
+    assert!(engine.state.playback.is_some());
+    engine.apply(Action::ClearPlayback).await.unwrap();
+    assert!(engine.state.playback.is_none());
+    assert!(engine.state.discord_preview.is_none());
+    assert!(engine.reports.is_empty());
+    assert!(engine.tracking_expiry.is_empty());
+    assert!(engine.tracking_enabled.contains(&Source::Nuvio));
+    assert!(engine.state.services[&Source::Nuvio].connected);
+    assert!(engine.state.services[&Source::Trakt].connected);
+    assert!(!engine.state.settings.sharing);
+    engine.refresh_presence().await;
+    assert!(engine.state.playback.is_none());
+    // A later poll or event restores actual playback without reconnecting.
+    engine.store_report(Source::Trakt, Ok(Some(trakt)));
+    engine.refresh_presence().await;
+    assert_eq!(
+        engine.state.playback.as_ref().unwrap().source,
+        Source::Trakt
+    );
+    engine.apply(Action::ClearPlayback).await.unwrap();
+    engine.apply_tracking(Source::Nuvio, event("start"), now(), Instant::now());
+    engine.refresh_presence().await;
+    assert_eq!(
+        engine.state.playback.as_ref().unwrap().source,
+        Source::Nuvio
+    );
 }
