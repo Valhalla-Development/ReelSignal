@@ -85,3 +85,5 @@ Updater signatures are verified before installation. The updater follows stable 
 See the [build and verification guide](docs/rust-rewrite.md) for local builds, dependencies, testing and release packaging. Report problems on [GitHub Issues](https://github.com/Valhalla-Development/ReelSignal/issues) or join the Discord community.
 
 ReelSignal is licensed under [GPL-3.0](LICENSE). It uses the [TMDB](https://www.themoviedb.org/) API but is not endorsed or certified by TMDB. See **Settings → Advanced → Credits** for attribution.
+
+Reel Signal uses Trakt but is not endorsed or certified by Trakt.
