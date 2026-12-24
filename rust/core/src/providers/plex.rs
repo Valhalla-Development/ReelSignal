@@ -199,7 +199,7 @@ impl Plex {
 
     /// Official Plex events are hints only. Reconcile the real sessions using
     /// the selected username/device rather than trusting notification metadata.
-    pub async fn playback_hints(&self, changes: tokio::sync::mpsc::Sender<()>) {
+    pub async fn playback_hints(&self, changes: tokio::sync::mpsc::Sender<Source>) {
         if !credentialed_server(&self.credential.server) {
             return;
         }
@@ -239,7 +239,7 @@ impl Plex {
                     buffer.extend_from_slice(&chunk);
                     while let Some((end, delimiter)) = event_boundary(&buffer) {
                         if is_playback_hint(&buffer[..end]) {
-                            let _ = changes.try_send(());
+                            let _ = changes.try_send(Source::Plex);
                         }
                         buffer.drain(..end + delimiter);
                     }

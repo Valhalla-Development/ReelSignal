@@ -310,7 +310,7 @@ impl Jellyfin {
         Some(request)
     }
 
-    pub async fn playback_hints(&self, changes: tokio::sync::mpsc::Sender<()>) {
+    pub async fn playback_hints(&self, changes: tokio::sync::mpsc::Sender<Source>) {
         let Some(credential) = &self.credential else {
             return;
         };
@@ -346,7 +346,7 @@ impl Jellyfin {
                                         && previous.as_ref() != Some(&fingerprint)
                                     {
                                         previous = Some(fingerprint);
-                                        let _ = changes.try_send(());
+                                        let _ = changes.try_send(Source::Jellyfin);
                                     }
                                     if value["MessageType"] == "ForceKeepAlive"
                                         && socket
