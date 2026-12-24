@@ -19,3 +19,7 @@
 @media(max-width:680px){.nav nav a.nav-icon{display:grid}.nav nav:has(.nav-icon){gap:9px}.nav nav .nav-icon + .nav-icon{margin-left:0}.nav-icon{width:35px;height:35px}.api-guide{grid-template-columns:1fr}}
 .download-split{display:inline-flex;align-items:stretch;filter:drop-shadow(0 4px 10px #6559e820)}.download-split .quick-download{border-radius:11px 0 0 11px;box-shadow:none;white-space:nowrap}.download-split .download-trigger{border-radius:0 11px 11px 0;border-left:1px solid #ffffff35;padding:0 13px;box-shadow:none}.download-split .download-trigger .chevron{margin:0}.download-split .primary:hover{transform:none}
 @media(max-width:360px){.download-split .quick-download{font-size:14px;padding:13px 12px}.download-split .download-trigger{padding-inline:10px}}
+
+.faq-guide{margin-top:0}.faq-grid{grid-template-columns:1fr;gap:10px;margin-bottom:0}.faq-grid details p a{color:var(--accent);text-decoration:underline}
+
+#setup{padding-bottom:28px}#faq{padding-top:10px}.faq-grid details ol{font-size:14px;color:var(--muted);line-height:1.65;margin:10px 0 0;padding-left:21px}.faq-grid details li+li{margin-top:7px}.faq-grid details li a{color:var(--accent);text-decoration:underline}.faq-grid code{overflow-wrap:anywhere;color:var(--text)}
