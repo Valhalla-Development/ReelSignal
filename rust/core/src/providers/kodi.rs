@@ -1,9 +1,13 @@
-use super::{Failure, append, decode, server_url, status_error, valid_server};
+use super::{Failure, append, cache_put, decode, server_url, status_error, valid_server};
 use crate::{Content, Playback, Source, now};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use url::{Host, Url};
 
 const NAME: &str = "Kodi";
@@ -89,20 +93,61 @@ struct Item {
     season: Option<i64>,
     episode: Option<i64>,
     year: Option<i64>,
+    tvshowid: Option<i64>,
+    #[serde(flatten)]
+    ids: ExternalIds,
+}
+
+#[derive(Clone, Default, Deserialize)]
+struct ExternalIds {
     imdbnumber: Option<String>,
     #[serde(default)]
     uniqueid: HashMap<String, String>,
 }
 
+impl ExternalIds {
+    fn canonical(&self) -> (Option<String>, Option<i64>) {
+        let imdb = self
+            .uniqueid
+            .get("imdb")
+            .or(self.imdbnumber.as_ref())
+            .filter(|value| {
+                value.strip_prefix("tt").is_some_and(|digits| {
+                    (7..=12).contains(&digits.len())
+                        && digits.bytes().all(|byte| byte.is_ascii_digit())
+                })
+            })
+            .cloned();
+        let tmdb = self
+            .uniqueid
+            .get("tmdb")
+            .and_then(|value| value.parse::<i64>().ok())
+            .filter(|id| *id > 0);
+        (imdb, tmdb)
+    }
+}
+
+#[derive(Deserialize)]
+struct ShowReply {
+    tvshowdetails: ExternalIds,
+}
+
+type ShowCache = HashMap<i64, (ExternalIds, Instant)>;
+
 #[derive(Clone)]
 pub struct Kodi {
     http: Client,
     credential: Credentials,
+    shows: Arc<Mutex<ShowCache>>,
 }
 
 impl Kodi {
     pub fn new(http: Client, credential: Credentials) -> Self {
-        Self { http, credential }
+        Self {
+            http,
+            credential,
+            shows: Arc::default(),
+        }
     }
 
     pub async fn watching(&self) -> Result<Option<Playback>, Failure> {
@@ -129,7 +174,7 @@ impl Kodi {
         }
         let reply: ItemReply = self.read("Player.GetItem", json!({
             "playerid": player.playerid,
-            "properties": ["title", "showtitle", "season", "episode", "year", "imdbnumber", "uniqueid"]
+            "properties": ["title", "showtitle", "season", "episode", "year", "imdbnumber", "uniqueid", "tvshowid"]
         })).await?;
         let item = reply.item;
         let title = item
@@ -154,22 +199,12 @@ impl Kodi {
         if title.trim().is_empty() {
             return Ok(None);
         }
-        let imdb = item
-            .uniqueid
-            .get("imdb")
-            .cloned()
-            .or(item.imdbnumber)
-            .filter(|value| {
-                value.strip_prefix("tt").is_some_and(|digits| {
-                    (7..=12).contains(&digits.len())
-                        && digits.bytes().all(|byte| byte.is_ascii_digit())
-                })
-            });
-        let tmdb = item
-            .uniqueid
-            .get("tmdb")
-            .and_then(|value| value.parse::<i64>().ok())
-            .filter(|id| *id > 0 && matches!(content, Content::Movie));
+        // The playing episode's IDs identify the episode, not its parent show.
+        // Artwork and cross-provider identity both require the show's IDs.
+        let (imdb, tmdb) = match content {
+            Content::Movie => item.ids.canonical(),
+            Content::Episode { .. } => self.series_ids(item.tvshowid).await.canonical(),
+        };
         let sampled = now();
         Ok(Some(Playback {
             source: Source::Kodi,
@@ -184,6 +219,44 @@ impl Kodi {
             paused_at: (properties.speed == 0).then_some(elapsed),
             item_id: item.id.map(|id| format!("{}:{id}", item.kind)),
         }))
+    }
+
+    async fn series_ids(&self, id: Option<i64>) -> ExternalIds {
+        let Some(id) = id.filter(|id| *id > 0) else {
+            return ExternalIds::default();
+        };
+        if let Some(ids) = self
+            .shows
+            .lock()
+            .ok()
+            .and_then(|shows| {
+                shows
+                    .get(&id)
+                    .filter(|(_, expiry)| *expiry > Instant::now())
+                    .cloned()
+            })
+            .map(|(ids, _)| ids)
+        {
+            return ids;
+        }
+        let result: Result<ShowReply, _> = self
+            .read(
+                "VideoLibrary.GetTVShowDetails",
+                json!({"tvshowid": id, "properties": ["imdbnumber", "uniqueid"]}),
+            )
+            .await;
+        // A library lookup failure must not hide valid playback. Retry it soon
+        // without adding a failing request to every subsequent poll.
+        let ttl = if result.is_ok() { 300 } else { 15 };
+        let ids = result.map(|reply| reply.tvshowdetails).unwrap_or_default();
+        if let Ok(mut shows) = self.shows.lock() {
+            cache_put(
+                &mut shows,
+                id,
+                (ids.clone(), Instant::now() + Duration::from_secs(ttl)),
+            );
+        }
+        ids
     }
 
     async fn read<T: DeserializeOwned>(
@@ -249,6 +322,7 @@ mod tests {
         assert_eq!(item.source, Source::Kodi);
         assert_eq!(item.paused_at, Some(5030));
         assert_eq!(item.end - item.start, 8638);
+        assert_eq!(item.imdb.as_deref(), Some("tt1234567"));
         assert_eq!(item.tmdb, Some(678));
         let requests = fixture.join().unwrap();
         assert!(
@@ -259,5 +333,90 @@ mod tests {
         assert!(
             Credentials::new("http://public.example.test", String::new(), String::new()).is_err()
         );
+    }
+
+    const ACTIVE_VIDEO: &str = r#"{"id":1,"result":[{"playerid":1,"type":"video"}]}"#;
+    const PLAYING_VIDEO: &str = r#"{"id":1,"result":{"speed":1,"time":{"hours":0,"minutes":10,"seconds":0},"totaltime":{"hours":0,"minutes":45,"seconds":0}}}"#;
+    const EPISODE: &str = r#"{"id":1,"result":{"item":{"id":123,"type":"episode","label":"Episode title","showtitle":"Series title","season":2,"episode":3,"tvshowid":14,"uniqueid":{"imdb":"tt1234567","tmdb":"999"}}}}"#;
+    const SHOW: &str = r#"{"id":1,"result":{"tvshowdetails":{"tvshowid":14,"uniqueid":{"imdb":"tt7654321","tmdb":"678"}}}}"#;
+
+    #[tokio::test]
+    async fn episodes_use_parent_show_ids_and_reuse_them_across_poll_clones() {
+        let (address, fixture) = serve(&[
+            ("200 OK", ACTIVE_VIDEO),
+            ("200 OK", PLAYING_VIDEO),
+            ("200 OK", EPISODE),
+            ("200 OK", SHOW),
+            ("200 OK", ACTIVE_VIDEO),
+            ("200 OK", PLAYING_VIDEO),
+            ("200 OK", EPISODE),
+        ]);
+        let credentials = Credentials::new(address.as_str(), String::new(), String::new()).unwrap();
+        let kodi = Kodi::new(http_client(), credentials);
+        for item in [
+            kodi.watching().await.unwrap().unwrap(),
+            kodi.clone().watching().await.unwrap().unwrap(),
+        ] {
+            assert_eq!(item.title, "Series title");
+            assert_eq!(item.imdb.as_deref(), Some("tt7654321"));
+            assert_eq!(item.tmdb, Some(678));
+            assert_eq!(item.item_id.as_deref(), Some("episode:123"));
+            assert_eq!(
+                item.content,
+                Content::Episode {
+                    season: 2,
+                    number: 3,
+                    title: Some("Episode title".into()),
+                }
+            );
+            assert_eq!(item.end - item.start, 2700);
+        }
+        assert_eq!(fixture.join().unwrap().len(), 7);
+    }
+
+    #[tokio::test]
+    async fn episodes_remain_playing_without_parent_metadata() {
+        let (address, fixture) = serve(&[
+            ("200 OK", ACTIVE_VIDEO),
+            ("200 OK", PLAYING_VIDEO),
+            ("200 OK", EPISODE),
+            (
+                "200 OK",
+                r#"{"id":1,"error":{"code":-32602,"message":"Invalid params"}}"#,
+            ),
+        ]);
+        let credentials = Credentials::new(address.as_str(), String::new(), String::new()).unwrap();
+        let item = Kodi::new(http_client(), credentials)
+            .watching()
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(item.title, "Series title");
+        assert_eq!(item.imdb, None);
+        assert_eq!(item.tmdb, None);
+        assert_eq!(item.item_id.as_deref(), Some("episode:123"));
+        assert_eq!(fixture.join().unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn episodes_without_a_library_parent_never_use_episode_ids_as_show_ids() {
+        let (address, fixture) = serve(&[
+            ("200 OK", ACTIVE_VIDEO),
+            ("200 OK", PLAYING_VIDEO),
+            (
+                "200 OK",
+                r#"{"id":1,"result":{"item":{"id":123,"type":"episode","label":"Episode title","showtitle":"Series title","season":2,"episode":3,"tvshowid":-1,"imdbnumber":"tt1234567","uniqueid":{"tmdb":"999"}}}}"#,
+            ),
+        ]);
+        let credentials = Credentials::new(address.as_str(), String::new(), String::new()).unwrap();
+        let item = Kodi::new(http_client(), credentials)
+            .watching()
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(item.imdb, None);
+        assert_eq!(item.tmdb, None);
+        assert_eq!(item.title, "Series title");
+        assert_eq!(fixture.join().unwrap().len(), 3);
     }
 }
