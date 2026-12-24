@@ -26,13 +26,15 @@ jobs:
       - uses: actions/setup-node@v6
         with:
           node-version: "24"
-      - run: node --test website/download.test.cjs
+      - run: node --test website/download.test.cjs website/trakt/callback/callback.test.cjs
       - uses: actions/configure-pages@v5
       - name: Stage static site
         run: |
           mkdir -p public
           cp website/index.html website/style.css website/download.js public/
           cp -r website/assets public/
+          mkdir -p public/trakt/callback
+          cp website/trakt/callback/index.html website/trakt/callback/callback.js public/trakt/callback/
       - uses: actions/upload-pages-artifact@v4
         with:
           path: public

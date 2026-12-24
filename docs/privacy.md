@@ -11,6 +11,7 @@ ReelSignal runs on your computer. You do not need a ReelSignal account, and the 
 | TMDB and optional OMDb | Look up media IDs, episode numbers, titles, artwork and ratings using the configured credential. The service can see the requested metadata and your IP address. |
 | Discord desktop | Publish the current activity through local IPC. Discord receives the title, optional rating and episode information, artwork references, timestamps and a public title link when available. Discord controls access to the published activity. |
 | GitHub | Check the signed release manifest and download updates. The website also queries GitHub for releases and links directly to its downloads. |
+| ReelSignal website | The production Trakt browser sign-in returns a short-lived authorization code and state through an HTTPS page hosted on GitHub Pages. The page passes them directly back to the app without analytics or storing them; the app alone holds the private PKCE verifier and exchanges the code for tokens. |
 
 Metadata lookups and playback detection can continue when sharing is disabled or snoozed; these controls specifically stop publication to Discord. Sign out of a provider to stop reading that provider. Remote media servers require HTTPS. For local HTTP connections, enter a private IPv4 or IPv6 address instead of a hostname. Local HTTP connections, including the Nuvio add-on, are not encrypted in transit. Do not expose Nuvio to the internet.
 
