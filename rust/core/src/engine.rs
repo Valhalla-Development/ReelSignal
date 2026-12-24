@@ -65,6 +65,7 @@ pub struct Snapshot {
     pub discord_preview: Option<DiscordPreview>,
     pub snooze_needs_resume: bool,
     pub playback: Option<Playback>,
+    pub nuvio_playback_active: bool,
     pub metadata: Metadata,
     pub message: String,
     pub settings: storage::Settings,
@@ -96,6 +97,7 @@ impl Default for Snapshot {
             discord_preview: None,
             snooze_needs_resume: false,
             playback: None,
+            nuvio_playback_active: false,
             metadata: Metadata::default(),
             message: "No playback service connected".into(),
             settings: storage::Settings::default(),
@@ -695,7 +697,18 @@ impl Engine {
     }
 
     fn emit(&self) {
-        self.output.send_replace(self.state.clone());
+        let mut snapshot = self.state.clone();
+        // Pairing is independent of playback and the selected source. Keep
+        // the receiver's status accurate even when another source takes priority.
+        snapshot.nuvio_playback_active = self
+            .reports
+            .get(&Source::Nuvio)
+            .is_some_and(|item| item.paused_at.is_some() || item.end > now())
+            && self
+                .tracking_expiry
+                .get(&Source::Nuvio)
+                .is_some_and(|deadline| *deadline > Instant::now());
+        self.output.send_replace(snapshot);
     }
 
     fn store(&self) -> Result<&Store, String> {
@@ -2561,7 +2574,7 @@ fn nuvio_heartbeat_expiry_and_paused_recovery_follow_client_signal() {
 #[cfg(test)]
 #[tokio::test]
 async fn clear_playback_discards_stale_reports_without_disconnecting() {
-    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let (mut engine, handle) = Engine::new(false, "en-US".into(), String::new());
     engine.update_quiescent = true;
     engine.state.settings.sharing = false;
     engine.set_tracking_receiver(Source::Nuvio, true);
@@ -2582,8 +2595,12 @@ async fn clear_playback_discards_stale_reports_without_disconnecting() {
     engine.store_report(Source::Trakt, Ok(Some(trakt.clone())));
     engine.refresh_presence().await;
     assert!(engine.state.playback.is_some());
+    engine.emit();
+    assert!(handle.snapshot().nuvio_playback_active);
     engine.apply(Action::ClearPlayback).await.unwrap();
     assert!(engine.state.playback.is_none());
+    engine.emit();
+    assert!(!handle.snapshot().nuvio_playback_active);
     assert!(engine.state.discord_preview.is_none());
     assert!(engine.reports.is_empty());
     assert!(engine.tracking_expiry.is_empty());

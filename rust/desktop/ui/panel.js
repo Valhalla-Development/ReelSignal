@@ -292,16 +292,18 @@ function playback() {
   $("playing").hidden = !item;
   $("clear-playback").disabled = !item || Boolean(demo);
   $("idle").hidden = Boolean(item);
-  const waiting = nuvio.phase === "waiting_for_install" || nuvio.phase === "waiting_for_playback";
+  const waiting = ["waiting_for_install", "waiting_for_playback", "paired_idle"].includes(nuvio.phase);
   const hasConnectedService = Object.values(services).some((service) => service.connected);
   const isSelectedNuvio = settings.source === "Nuvio";
-  const pendingNuvio = !item && (isSelectedNuvio || (!settings.source && !hasConnectedService)) &&
+  const hasOtherConnection = Object.entries(services).some(([name, service]) => name !== "Nuvio" && service.connected);
+  const pendingNuvio = !item && (isSelectedNuvio || (!settings.source && !hasOtherConnection)) &&
     (waiting || nuvio.phase === "unavailable");
   $("connect-source").hidden = !pendingNuvio && hasConnectedService;
   text("connect-source", pendingNuvio ? "Manage Nuvio" : "Connect a playback service");
   text("idle-text", pendingNuvio ? {
     waiting_for_install: "Finish Nuvio setup",
     waiting_for_playback: "Waiting for Nuvio playback",
+    paired_idle: "Waiting for Nuvio playback",
     unavailable: "Nuvio receiver unavailable",
   }[nuvio.phase] : message);
   const source = item?.source ?? settings.source ?? (
@@ -538,7 +540,7 @@ async function readPanelState() {
     if (!snapshot.demo) {
       const previous = nuvio.phase;
       nuvio = await invoke("nuvio_status");
-      if (previous !== "connected" && nuvio.phase === "connected") nuvioDetailsOpen = false;
+      if (["waiting_for_install", "waiting_for_playback"].includes(previous) && ["connected", "paired_idle"].includes(nuvio.phase)) nuvioDetailsOpen = false;
     }
     applyUiLanguage(snapshot.settings.ui_language);
     playback();
@@ -703,6 +705,7 @@ function renderNuvio() {
     disconnected: "Not connected",
     waiting_for_install: "Waiting for installation",
     waiting_for_playback: "Waiting for approval or playback",
+    paired_idle: "Waiting for playback",
     unavailable: "Receiver unavailable",
     connected: "Connected",
   }[nuvio.phase]);

@@ -294,6 +294,11 @@ test("active source wins on macOS for Nuvio alone or alongside other providers",
   fixture.nuvio.phase = "waiting_for_playback";
   runInContext("playback()", fixture);
   assert.deepEqual(badge, { state: "Checking", label: "Nuvio" });
+  fixture.nuvio.phase = "paired_idle";
+  fixture.snapshot.services = { Nuvio: nuvio };
+  runInContext("playback()", fixture);
+  assert.deepEqual(badge, { state: "Checking", label: "Nuvio" });
+  fixture.snapshot.services = { Trakt: { status: "SignedOut", connected: false }, Nuvio: nuvio };
   fixture.snapshot.settings.source = "Trakt";
   runInContext("playback()", fixture);
   assert.deepEqual(badge, { state: "SignedOut", label: "Trakt" });
@@ -330,6 +335,7 @@ test("Nuvio exposes separate waiting and connected states with a stable link", (
     ["disconnected", "Not connected"],
     ["waiting_for_install", "Waiting for installation"],
     ["waiting_for_playback", "Waiting for approval or playback"],
+    ["paired_idle", "Waiting for playback"],
     ["connected", "Connected"],
   ]) {
     fixture.nuvio = { phase, link: phase === "disconnected" ? null : "http://fixture.invalid/manifest.json" };

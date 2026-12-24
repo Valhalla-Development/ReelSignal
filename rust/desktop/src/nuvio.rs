@@ -67,13 +67,16 @@ pub enum PairingState {
     Disconnected,
     WaitingForInstall,
     WaitingForPlayback,
+    PairedIdle,
     Unavailable,
     Connected,
 }
 
-fn pairing_state(manifest_fetched: bool, connected: bool) -> PairingState {
-    if connected {
+fn pairing_state(manifest_fetched: bool, connected: bool, active: bool) -> PairingState {
+    if connected && active {
         PairingState::Connected
+    } else if connected {
+        PairingState::PairedIdle
     } else if manifest_fetched {
         PairingState::WaitingForPlayback
     } else {
@@ -118,9 +121,14 @@ fn receiver_status(state: &ReceiverState, engine: &Handle, source: Source) -> Pa
             issue,
         };
     };
-    let connected = engine.snapshot().services[&source].connected;
+    let snapshot = engine.snapshot();
+    let connected = snapshot.services[&source].connected;
     PairingStatus {
-        phase: pairing_state(session.manifest_fetched.load(Ordering::Relaxed), connected),
+        phase: pairing_state(
+            session.manifest_fetched.load(Ordering::Relaxed),
+            connected,
+            snapshot.nuvio_playback_active,
+        ),
         link: Some(session.link.clone()),
         fixed_addresses: state.fixed_addresses,
         issue: None,
@@ -519,7 +527,7 @@ mod tests {
             (installed.local, installed.tv, installed.port)
         );
         assert!(matches!(
-            pairing_state(true, false),
+            pairing_state(true, false, false),
             PairingState::WaitingForPlayback
         ));
         let get = |path| format!("GET {path} HTTP/1.1\r\nHost: fixture\r\n\r\n");
@@ -608,14 +616,21 @@ mod tests {
     #[test]
     fn manifest_request_and_confirmed_playback_have_distinct_states() {
         assert!(matches!(
-            pairing_state(false, false),
+            pairing_state(false, false, false),
             PairingState::WaitingForInstall
         ));
         assert!(matches!(
-            pairing_state(true, false),
+            pairing_state(true, false, false),
             PairingState::WaitingForPlayback
         ));
-        assert!(matches!(pairing_state(true, true), PairingState::Connected));
+        assert!(matches!(
+            pairing_state(true, true, true),
+            PairingState::Connected
+        ));
+        assert!(matches!(
+            pairing_state(true, true, false),
+            PairingState::PairedIdle
+        ));
     }
 
     #[test]
