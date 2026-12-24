@@ -12,6 +12,7 @@ pub enum Action {
 
 pub struct Event {
     pub action: Action,
+    pub heartbeat: bool,
     pub id: String,
     imdb: String,
     content: Content,
@@ -69,6 +70,7 @@ impl Event {
         }
         Some(Self {
             action,
+            heartbeat: false,
             imdb: imdb.into(),
             id,
             content,
@@ -87,7 +89,22 @@ impl Event {
     }
 
     pub fn playback(&self, source: Source, seconds: i64) -> Option<Playback> {
-        if self.action != Action::Start || self.remaining_ms() == 0 {
+        if self.action != Action::Start {
+            return None;
+        }
+        self.active_playback(source, seconds)
+    }
+
+    /// A heartbeat-enabled receiver can restore an already paused player.
+    pub fn paused_playback(&self, source: Source, seconds: i64) -> Option<Playback> {
+        if self.action != Action::Pause {
+            return None;
+        }
+        self.active_playback(source, seconds)
+    }
+
+    fn active_playback(&self, source: Source, seconds: i64) -> Option<Playback> {
+        if self.remaining_ms() == 0 {
             return None;
         }
         Some(Playback {
@@ -103,7 +120,7 @@ impl Event {
             link: Url::parse(&format!("https://www.imdb.com/title/{}/", self.imdb)).ok()?,
             start: seconds - (self.position_ms / 1000) as i64,
             end: seconds + self.remaining_ms().div_ceil(1000) as i64,
-            paused_at: None,
+            paused_at: self.pause_position(),
             item_id: Some(self.id.clone()),
         })
     }

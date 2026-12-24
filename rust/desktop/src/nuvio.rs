@@ -449,7 +449,17 @@ fn request(bytes: &[u8], pair: &str) -> Option<Request> {
         return Some(Request::Manifest);
     }
     let mut parts = path.strip_prefix("player/")?.split('/');
-    let event = Event::parse(parts.next()?, parts.next()?, parts.next()?)?;
+    let mut event = Event::parse(parts.next()?, parts.next()?, parts.next()?)?;
+    // The sender advertises its 30-second heartbeat on every playback event
+    // when enabled for this add-on. Missing, ambiguous or unsupported values
+    // retain legacy event-only behaviour.
+    let mut heartbeat = request.headers.iter().filter(|header| {
+        header
+            .name
+            .eq_ignore_ascii_case("X-Nuvio-Playback-Heartbeat")
+    });
+    event.heartbeat =
+        heartbeat.next().is_some_and(|header| header.value == b"30") && heartbeat.next().is_none();
     parts.next().is_none().then_some(Request::Playback(event))
 }
 
@@ -606,6 +616,29 @@ mod tests {
             PairingState::WaitingForPlayback
         ));
         assert!(matches!(pairing_state(true, true), PairingState::Connected));
+    }
+
+    #[test]
+    fn heartbeat_is_explicit_and_never_assumed_for_legacy_requests() {
+        for (headers, expected) in [
+            ("", false),
+            ("X-Nuvio-Playback-Heartbeat: 30\r\n", true),
+            ("x-nuvio-playback-heartbeat: 30\r\n", true),
+            ("X-Nuvio-Playback-Heartbeat: 0\r\n", false),
+            ("X-Nuvio-Playback-Heartbeat: 60\r\n", false),
+            (
+                "X-Nuvio-Playback-Heartbeat: 30\r\nX-Nuvio-Playback-Heartbeat: 0\r\n",
+                false,
+            ),
+        ] {
+            let bytes = format!(
+                "GET /token/player/movie/tt1234567/action=pause&currentTime=1000&duration=120000.json HTTP/1.1\r\nHost: receiver\r\n{headers}\r\n"
+            );
+            let Some(Request::Playback(event)) = request(bytes.as_bytes(), "token") else {
+                panic!("valid playback request")
+            };
+            assert_eq!(event.heartbeat, expected);
+        }
     }
 
     #[test]

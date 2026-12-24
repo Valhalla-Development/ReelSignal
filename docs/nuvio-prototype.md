@@ -18,8 +18,9 @@ The link is private. It uses HTTP within your LAN, only accepts requests from th
 ## Playback and troubleshooting
 
 - Nuvio sends playback position and duration with start, pause and stop events, using IMDb IDs for supported titles. ReelSignal can use TMDB to resolve names and artwork.
-- If ReelSignal starts while a title is already playing, pause and resume playback to send a fresh event. Ordinary updates preserve the add-on link, but do not provide a live playback event retroactively.
-- If Nuvio is force-closed or loses the connection without sending a stop, the last activity can remain until the reported end time. A paused report expires after 15 minutes without a new event. The existing protocol has no periodic heartbeat, so ReelSignal cannot guarantee immediate recovery or clearing in these cases.
+- On clients that support Playback Heartbeat, enable it for ReelSignal in Nuvio’s tracking add-on settings. Repeated playback events restore an active title after a ReelSignal restart, without reinstalling the add-on. No ReelSignal setting is needed.
+- ReelSignal supports an explicit `X-Nuvio-Playback-Heartbeat: 30` request header for automatic 90-second stale activity expiry and paused recovery. The Nuvio client must send that header on every playback event when heartbeat is enabled for the add-on. Current clients without that header retain the original playback expiry (15 minutes when paused). An absent or disabled heartbeat signal never shortens ordinary playback.
+- For event-only clients, pause and resume to recover playback after a restart. If Nuvio closes without sending a stop, activity may remain until the reported end time (15 minutes for paused playback).
 - Set **Presence Source** to Nuvio or Automatic and enable **Share on Discord** if playback is visible locally but not appearing on Discord.
 
 For diagnostic logs, use **Settings → Advanced → Diagnostic Log**. Do not include your private manifest URL in support messages.

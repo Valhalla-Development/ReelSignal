@@ -21,6 +21,7 @@ use url::Url;
 
 const WAIT: Duration = Duration::from_secs(3600);
 const DISCORD_INTERVAL: Duration = Duration::from_secs(10);
+const NUVIO_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(90);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub enum Status {
@@ -1605,24 +1606,41 @@ impl Engine {
     ) {
         self.state.services.get_mut(&source).unwrap().connected = true;
         self.report(source, Status::Connected, None);
+        // Only an explicit heartbeat signal can safely shorten the deadline.
+        // Legacy clients send the same playback paths without periodic updates.
+        let heartbeat = source == Source::Nuvio && event.heartbeat;
+        let deadline = |legacy: Duration| {
+            received_at
+                + if heartbeat {
+                    legacy.min(NUVIO_HEARTBEAT_TIMEOUT)
+                } else {
+                    legacy
+                }
+        };
         if let Some(item) = event.playback(source, seconds) {
             self.reports.insert(source, item);
             self.tracking_expiry.insert(
                 source,
-                received_at + Duration::from_millis(event.remaining_ms()),
+                deadline(Duration::from_millis(event.remaining_ms())),
             );
         } else if let Some(item) = self.reports.get_mut(&source)
             && item.item_id.as_deref() == Some(event.id.as_str())
         {
             if let Some(position) = event.pause_position() {
                 item.paused_at = Some(position.min(item.end - item.start));
-                // An abandoned push-only session should not show Paused indefinitely.
                 self.tracking_expiry
-                    .insert(source, received_at + Duration::from_secs(15 * 60));
+                    .insert(source, deadline(Duration::from_secs(15 * 60)));
             } else {
                 self.reports.remove(&source);
                 self.tracking_expiry.remove(&source);
             }
+        } else if heartbeat
+            && !self.reports.contains_key(&source)
+            && let Some(item) = event.paused_playback(source, seconds)
+        {
+            self.reports.insert(source, item);
+            self.tracking_expiry
+                .insert(source, deadline(Duration::from_secs(15 * 60)));
         }
     }
 
@@ -2474,4 +2492,59 @@ fn nuvio_starts_resumes_pauses_stops_and_expires_missing_stop() {
     assert!(!engine.state.services[&Source::Nuvio].connected);
     assert!(!engine.reports.contains_key(&Source::Nuvio));
     assert!(engine.tracking_expiry.is_empty());
+}
+
+#[cfg(test)]
+#[test]
+fn nuvio_heartbeat_expiry_and_paused_recovery_follow_client_signal() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let received = Instant::now();
+    let source = Source::Nuvio;
+    let event = |action, position, heartbeat| {
+        let mut event = crate::nuvio::Event::parse(
+            "movie",
+            "tt1234567",
+            &format!("action={action}&currentTime={position}&duration=3600000.json"),
+        )
+        .unwrap();
+        event.heartbeat = heartbeat;
+        event
+    };
+    let time = |seconds| received + Duration::from_secs(seconds);
+    engine.set_tracking_receiver(source, true);
+    // Old clients send events only; a pause alone must not create playback.
+    engine.apply_tracking(source, event("pause", 1000, false), 100, time(0));
+    assert!(!engine.reports.contains_key(&source));
+    engine.apply_tracking(source, event("start", 1000, false), 100, time(0));
+    engine.expire_tracking(time(100));
+    assert!(engine.reports.contains_key(&source));
+    engine.apply_tracking(source, event("pause", 101000, false), 200, time(100));
+    engine.expire_tracking(time(200));
+    assert!(engine.reports.contains_key(&source));
+    engine.expire_tracking(time(1000));
+    assert!(!engine.reports.contains_key(&source));
+
+    // Recover while paused without waiting for a resume event.
+    engine.apply_tracking(source, event("pause", 101000, true), 1100, time(1000));
+    assert_eq!(engine.reports[&source].paused_at, Some(101));
+    engine.apply_tracking(source, event("pause", 101000, true), 1130, time(1030));
+    engine.expire_tracking(time(1119));
+    assert!(engine.reports.contains_key(&source));
+    engine.expire_tracking(time(1120));
+    assert!(!engine.reports.contains_key(&source));
+    // Playing heartbeats also extend the deadline, and a stop removes immediately.
+    engine.apply_tracking(source, event("start", 101000, true), 1220, time(1120));
+    engine.apply_tracking(source, event("start", 131000, true), 1250, time(1150));
+    engine.expire_tracking(time(1239));
+    assert!(engine.reports.contains_key(&source));
+    engine.expire_tracking(time(1240));
+    assert!(!engine.reports.contains_key(&source));
+    engine.apply_tracking(source, event("start", 131000, true), 1340, time(1240));
+    engine.apply_tracking(source, event("stop", 132000, true), 1341, time(1241));
+    assert!(!engine.reports.contains_key(&source));
+    // A subsequent unmarked event uses the legacy deadline again.
+    engine.apply_tracking(source, event("start", 1000, true), 1400, time(1300));
+    engine.apply_tracking(source, event("start", 2000, false), 1401, time(1301));
+    engine.expire_tracking(time(1392));
+    assert!(engine.reports.contains_key(&source));
 }
