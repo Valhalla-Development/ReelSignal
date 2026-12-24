@@ -21,7 +21,7 @@ Metadata lookups and playback detection can continue when sharing is disabled or
 - On macOS, provider credentials are stored in an owner-only file under `~/Library/Application Support/ReelSignal Rust/`. It is protected by filesystem permissions, not Keychain or separate file encryption. Another process running as your user can read it. Disk encryption and keeping your operating system secure help protect it.
 - On Windows, provider credentials use Windows Credential Manager. Linux uses the desktop Secret Service keyring. Unlock your keyring if connection saving or restoration fails.
 - The local Nuvio pairing stores its private addresses or names, port and random token. Disconnecting revokes the pairing. Treat the private add-on URL as a credential.
-- Current and previous diagnostic logs contain timestamps, redacted categories and recognized status messages, not raw tokens, private server addresses or playback titles. You can view or copy them in **Settings → Advanced → Diagnostic Log**. Diagnostic exports redact unrecognized legacy messages.
+- New diagnostic entries are allowlisted before being written. The log viewer and Copy Diagnostics in **Settings → Advanced → Diagnostic Log** also redact unrecognized messages from current and previous logs, including legacy logs. Reports contain timestamps, provider statuses and recognized event messages, not raw tokens, private server addresses or playback titles. Review timestamps before sharing, and use Copy Diagnostics rather than attaching raw log files from the log folder, which may contain older unredacted entries.
 
 ## Control what others see
 

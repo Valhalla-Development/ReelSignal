@@ -404,6 +404,46 @@ mod tests {
     use super::*;
 
     #[test]
+    fn current_and_rotated_diagnostics_redact_private_fixture_data() {
+        let temporary = tempfile::tempdir().unwrap();
+        let store = Store {
+            path: temporary.path().join("config"),
+            logs: temporary.path().join("logs"),
+        };
+        fs::create_dir_all(&store.logs).unwrap();
+        let legacy = concat!(
+            "2026-01-02T03:04:05Z [Playback] Private fixture title\n",
+            "2026-01-02T03:04:06Z [Nuvio] http://192.168.1.8/private-token/manifest.json\n",
+            "2026-01-02T03:04:07Z [Trakt] user fixture-user authorization fixture-secret\n",
+            "2026-01-02T03:04:08Z [Ratings] Private API key fixture-key. Using TMDB rating.\n",
+            "2026-01-02T03:04:09Z [/Users/private-fixture] Connected\n",
+            "invalid fixture timestamp [Plex] private fixture\n",
+        );
+        for previous in [false, true] {
+            fs::write(store.log_path(previous), legacy).unwrap();
+            let report = store.read_log(previous).unwrap();
+            assert_eq!(
+                report,
+                concat!(
+                    "01-02 03:04:05 [Playback] Details omitted\n",
+                    "01-02 03:04:06 [Nuvio] Details omitted\n",
+                    "01-02 03:04:07 [Trakt] Details omitted\n",
+                    "01-02 03:04:08 [Ratings] Using TMDB rating\n",
+                    "01-02 03:04:09 [ReelSignal] Connected\n",
+                )
+            );
+        }
+        // Newly written disk events are allowlisted before opening the raw log.
+        fs::write(store.log_path(false), "").unwrap();
+        store.record("Nuvio", "Private fixture URL http://192.168.1.8/secret");
+        assert!(
+            fs::read_to_string(store.log_path(false))
+                .unwrap()
+                .ends_with("[Nuvio] Details omitted\n")
+        );
+    }
+
+    #[test]
     fn settings_roundtrip_and_logs_rotate() {
         let temporary = tempfile::tempdir().unwrap();
         let store = Store {

@@ -147,6 +147,7 @@ const ReelI18n = (() => {
     "Clear Playback": ["Borrar reproducción", "Effacer la lecture", "Xóa trạng thái phát"],
     "Clear cached playback. Active playback can return automatically.": ["Borra la reproducción guardada. La reproducción activa puede volver automáticamente.", "Efface la lecture mémorisée. La lecture active peut réapparaître automatiquement.", "Xóa trạng thái phát đã lưu. Nội dung đang phát có thể xuất hiện lại tự động."],
     "Copy Diagnostics": ["Copiar diagnóstico", "Copier le diagnostic", "Sao chép chẩn đoán"],
+    "Use Copy Diagnostics when sharing a report. Older raw log files may contain private information.": ["Usa Copiar diagnóstico para compartir un informe. Los archivos de registro antiguos pueden contener información privada.", "Utilisez Copier le diagnostic pour partager un rapport. Les anciens fichiers journaux peuvent contenir des informations privées.", "Dùng Sao chép chẩn đoán khi chia sẻ báo cáo. Tệp nhật ký cũ có thể chứa thông tin riêng tư."],
     "Copy Link": ["Copiar enlace", "Copier le lien", "Sao chép liên kết"],
     "✓ Copied": ["✓ Copiado", "✓ Copié", "✓ Đã sao chép"],
     "✓ Connected": ["✓ Conectado", "✓ Connecté", "✓ Đã kết nối"],
