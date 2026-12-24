@@ -673,6 +673,133 @@ mod tests {
         assert_eq!(playback.link.fragment(), Some("/details?id=a0"));
     }
     #[tokio::test]
+    async fn jellyfin_password_episode_pause_seek_resume_and_stop() {
+        let episode = |position: i64, paused: bool| {
+            json!([{
+                "UserId":"viewer", "DeviceId":"living-room", "DeviceName":"Living Room",
+                "NowPlayingItem":{"Id":"abcd","Type":"Episode","Name":"Episode",
+                    "SeriesId":"a0","SeriesName":"Series","ParentIndexNumber":2,
+                    "IndexNumber":3,"RunTimeTicks":900000000,
+                    "ProviderIds":{"Imdb":"tt0000001","Tmdb":"999"}},
+                "PlayState":{"IsPaused":paused,"PositionTicks":position}
+            }])
+            .to_string()
+        };
+        let playing = episode(100000000, false);
+        let paused = episode(200000000, true);
+        let sought = episode(600000000, false);
+        let (base, server) = serve(&[
+            (
+                "200 OK",
+                r#"{"AccessToken":"fixture-access","User":{"Id":"viewer"}}"#,
+            ),
+            ("200 OK", &playing),
+            (
+                "200 OK",
+                r#"{"Items":[{"Id":"a0","ProviderIds":{"Imdb":"tt1234567","Tmdb":"42"}}]}"#,
+            ),
+            ("200 OK", &paused),
+            ("200 OK", &sought),
+            (
+                "200 OK",
+                r#"[{"UserId":"viewer","DeviceId":"living-room","NowPlayingItem":null}]"#,
+            ),
+        ]);
+        let sign_in = Jellyfin::sign_in(http_client(), base.as_str()).unwrap();
+        let credentials = sign_in
+            .authenticate_password("viewer", "fixture-password")
+            .await
+            .unwrap();
+        let mut client = Jellyfin::new(http_client(), credentials);
+        let playback = client.watching().await.unwrap().unwrap();
+        assert_eq!(playback.source, Source::Jellyfin);
+        assert_eq!(playback.title, "Series");
+        assert_eq!(playback.imdb.as_deref(), Some("tt1234567"));
+        assert_eq!(playback.tmdb, Some(42));
+        assert_eq!(
+            playback.content,
+            Content::Episode {
+                season: 2,
+                number: 3,
+                title: Some("Episode".into())
+            }
+        );
+        assert_eq!(playback.end - playback.start, 90);
+        assert!(playback.paused_at.is_none());
+        assert_eq!(
+            client
+                .watching_filtered(Some("living-room"))
+                .await
+                .unwrap()
+                .unwrap()
+                .paused_at,
+            Some(20)
+        );
+        let playback = client.watching().await.unwrap().unwrap();
+        assert!(playback.paused_at.is_none());
+        assert!((now() - playback.start - 60).abs() <= 1);
+        assert!(client.watching().await.unwrap().is_none());
+        let requests = server.join().unwrap();
+        assert!(requests[0].starts_with("POST /proxy/Users/AuthenticateByName"));
+        assert!(requests[1].contains("Token=\"fixture-access\""));
+        assert!(requests[2].starts_with("GET /proxy/Items?ids=a0&fields=ProviderIds"));
+        assert!(
+            requests[1..]
+                .iter()
+                .all(|request| !request.contains("fixture-password"))
+        );
+    }
+
+    #[tokio::test]
+    async fn jellyfin_quick_connect_waits_then_reports_expired_code() {
+        let (base, server) = serve(&[
+            ("200 OK", r#"{"Code":"123456","Secret":"fixture-secret"}"#),
+            ("200 OK", r#"{"Authenticated":false}"#),
+            ("410 Gone", "{}"),
+        ]);
+        let client = Jellyfin::sign_in(http_client(), base.as_str()).unwrap();
+        let challenge = client.initiate().await.unwrap();
+        assert!(!client.check(&challenge).await.unwrap());
+        assert!(matches!(
+            client.check(&challenge).await,
+            Err(Failure::ExpiredQuickConnect)
+        ));
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn jellyfin_distinguishes_unavailable_and_unauthorized_from_idle() {
+        let (base, server) = serve(&[
+            (
+                "200 OK",
+                r#"{"AccessToken":"fixture-access","User":{"Id":"viewer"}}"#,
+            ),
+            ("503 Service Unavailable", "{}"),
+            ("401 Unauthorized", "{}"),
+            ("200 OK", "[]"),
+        ]);
+        let sign_in = Jellyfin::sign_in(http_client(), base.as_str()).unwrap();
+        let credentials = sign_in
+            .authenticate_password("viewer", "fixture-password")
+            .await
+            .unwrap();
+        let mut client = Jellyfin::new(http_client(), credentials);
+        assert!(matches!(
+            client.watching().await,
+            Err(Failure::Http {
+                status: StatusCode::SERVICE_UNAVAILABLE,
+                ..
+            })
+        ));
+        assert!(matches!(
+            client.watching().await,
+            Err(Failure::Unauthorized(_))
+        ));
+        assert!(client.watching().await.unwrap().is_none());
+        server.join().unwrap();
+    }
+
+    #[tokio::test]
     async fn playback_device_filter_uses_stable_id_and_never_offers_other_users_devices() {
         let sessions = r#"[
           {"UserId":"viewer","DeviceId":"tv","DeviceName":"TV","NowPlayingItem":{"Name":"Paused on TV","Type":"Movie","RunTimeTicks":900000000},"PlayState":{"IsPaused":true,"PositionTicks":100000000}},
