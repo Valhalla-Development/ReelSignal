@@ -1,7 +1,8 @@
 name: Checks
 
 # Documentation and website-only changes do not require Rust compilation.
-# The website workflow runs its own tests.
+# The website workflow runs its own tests. Direct pushes are checked locally;
+# run Checks manually before publishing a release.
 on:
   pull_request:
     paths-ignore:
@@ -13,17 +14,7 @@ on:
       - ".github/ISSUE_TEMPLATE/**"
       - ".github/pull_request_template.md"
       - "website/**"
-  push:
-    branches: [main]
-    paths-ignore:
-      - "README.md"
-      - "LICENSE"
-      - "docs/**"
-      - "release-notes/**"
-      - ".github/release-notes/**"
-      - ".github/ISSUE_TEMPLATE/**"
-      - ".github/pull_request_template.md"
-      - "website/**"
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -38,7 +29,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        runner: [macos-15, windows-2025, ubuntu-24.04]
+        runner: [macos-15-intel, windows-2025, ubuntu-24.04]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     steps:
