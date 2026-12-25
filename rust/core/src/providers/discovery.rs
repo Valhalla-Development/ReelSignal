@@ -78,7 +78,7 @@ fn name(value: &str) -> String {
         .collect()
 }
 
-fn valid_id(id: &str) -> bool {
+pub(crate) fn valid_id(id: &str) -> bool {
     !id.is_empty() && id.len() <= 128 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
@@ -111,7 +111,7 @@ pub(crate) async fn public_id(
     address: &Url,
     source: Source,
 ) -> Option<String> {
-    let response = client
+    let mut response = client
         .get(super::append(address, &["System", "Info", "Public"]))
         .header("Accept", "application/json")
         .timeout(Duration::from_secs(2))
@@ -121,7 +121,15 @@ pub(crate) async fn public_id(
     if response.status() != reqwest::StatusCode::OK {
         return None;
     }
-    let info: PublicInfo = response.json().await.ok()?;
+    // Public discovery responses are small; never allocate arbitrary server-supplied bodies.
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.ok()? {
+        if body.len().saturating_add(chunk.len()) > 64 * 1024 {
+            return None;
+        }
+        body.extend_from_slice(&chunk);
+    }
+    let info: PublicInfo = serde_json::from_slice(&body).ok()?;
     let valid_product = info.product_name.as_deref().is_none_or(|product| {
         product
             .to_ascii_lowercase()

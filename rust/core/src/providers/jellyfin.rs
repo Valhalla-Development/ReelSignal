@@ -1,13 +1,16 @@
 use super::{
     Failure, PlaybackDevice, SECURE_SERVER_REQUIRED, append, cache_put, credentialed_server,
-    decode, remember_device, server_url, status_error,
+    decode, discovery, remember_device, server_url, status_error,
 };
 use crate::{Content, Playback, Source, now};
 use futures_util::{SinkExt, StreamExt};
 use reqwest::{Client, Method, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::collections::HashMap;
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant},
+};
 use tokio_tungstenite::{
     connect_async_with_config,
     tungstenite::{
@@ -28,6 +31,8 @@ pub struct Credentials {
     access_token: String,
     #[serde(rename = "userID")]
     user_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    server_id: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -47,6 +52,7 @@ struct Authorization {
 #[serde(rename_all = "PascalCase")]
 struct Login {
     access_token: String,
+    server_id: Option<String>,
     user: User,
 }
 
@@ -60,6 +66,7 @@ struct User {
 #[serde(rename_all = "PascalCase")]
 struct Session {
     user_id: Option<String>,
+    server_id: Option<String>,
     device_id: Option<String>,
     device_name: Option<String>,
     now_playing_item: Option<Item>,
@@ -104,6 +111,8 @@ pub struct Jellyfin {
     credential: Option<Credentials>,
     ids: HashMap<String, Ids>,
     devices: Vec<PlaybackDevice>,
+    rediscover_at: Option<Instant>,
+    credential_dirty: bool,
 }
 
 impl Jellyfin {
@@ -140,6 +149,8 @@ impl Jellyfin {
             credential: None,
             ids: HashMap::new(),
             devices: Vec::new(),
+            rediscover_at: None,
+            credential_dirty: false,
         })
     }
 
@@ -160,6 +171,8 @@ impl Jellyfin {
             credential: Some(credential),
             ids: HashMap::new(),
             devices: Vec::new(),
+            rediscover_at: None,
+            credential_dirty: false,
         }
     }
 
@@ -222,6 +235,7 @@ impl Jellyfin {
             device_id: self.device_id.clone(),
             access_token: login.access_token,
             user_id: login.user.id,
+            server_id: login.server_id.filter(|id| discovery::valid_id(id)),
         })
     }
 
@@ -243,7 +257,7 @@ impl Jellyfin {
             .ok_or(Failure::Unauthorized(self.source.name()))?
             .user_id
             .clone();
-        let sessions: Vec<Session> = self.fetch(&["Sessions"], &[], None).await?;
+        let sessions = self.sessions().await?;
         let mut sessions: Vec<_> = sessions
             .into_iter()
             .filter(|session| session.user_id.as_deref() == Some(&user))
@@ -271,6 +285,114 @@ impl Jellyfin {
             }
         }
         Ok(None)
+    }
+
+    pub fn refreshed_credential(&self) -> Option<&Credentials> {
+        self.credential.as_ref().filter(|_| self.credential_dirty)
+    }
+
+    pub fn credential_saved(&mut self) {
+        self.credential_dirty = false;
+    }
+
+    async fn sessions(&mut self) -> Result<Vec<Session>, Failure> {
+        if !credentialed_server(&self.server) {
+            return Err(Failure::Input(SECURE_SERVER_REQUIRED));
+        }
+        let identity = self
+            .credential
+            .as_ref()
+            .and_then(|credential| credential.server_id.clone());
+        if let Some(id) = &identity {
+            // The stored address might now belong to a different DHCP client.
+            // Check its public server ID before sending the saved token.
+            if discovery::public_id(&self.http, &self.server, self.source)
+                .await
+                .as_ref()
+                != Some(id)
+            {
+                if self.rediscover_at.is_some_and(|when| when > Instant::now()) {
+                    return Err(Failure::Network(self.source.name()));
+                }
+                self.rediscover_at = Some(Instant::now() + Duration::from_secs(60));
+                let candidates = discovery::discover(self.source).await;
+                return self.recover_from_candidates(id, candidates).await;
+            }
+        }
+        let sessions = self.fetch::<Vec<Session>>(&["Sessions"], &[], None).await?;
+        self.rediscover_at = None;
+        // Older saved credentials do not contain the server ID. Learn it only
+        // from a successful authenticated session belonging to the saved user.
+        if let Some(credential) = self.credential.as_mut()
+            && credential.server_id.is_none()
+        {
+            let ids = sessions
+                .iter()
+                .filter(|session| session.user_id.as_deref() == Some(&credential.user_id))
+                .filter_map(|session| session.server_id.as_deref())
+                .filter(|id| discovery::valid_id(id))
+                .collect::<std::collections::HashSet<_>>();
+            if ids.len() == 1 {
+                credential.server_id = ids.into_iter().next().map(str::to_owned);
+                self.credential_dirty = true;
+            }
+        }
+        Ok(sessions)
+    }
+
+    async fn recover_from_candidates(
+        &mut self,
+        id: &str,
+        candidates: Vec<discovery::Server>,
+    ) -> Result<Vec<Session>, Failure> {
+        let mut candidates = candidates
+            .into_iter()
+            .filter_map(|candidate| {
+                if candidate.id != id {
+                    return None;
+                }
+                let address = if self.source == Source::Emby {
+                    discovery::emby_address(&candidate.address)
+                } else {
+                    candidate.address
+                };
+                // Never downgrade HTTPS, or change a custom remote connection to
+                // a LAN endpoint without an exact public server identity match.
+                (address.scheme() == self.server.scheme()
+                    && address != self.server
+                    && credentialed_server(&address))
+                .then_some(address)
+            })
+            .collect::<Vec<_>>();
+        candidates.sort_by(|a, b| a.as_str().cmp(b.as_str()));
+        candidates.dedup();
+        if candidates.len() != 1 {
+            return Err(Failure::Network(self.source.name()));
+        }
+        let address = candidates.pop().unwrap();
+        if discovery::public_id(&self.http, &address, self.source)
+            .await
+            .as_deref()
+            != Some(id)
+        {
+            return Err(Failure::Network(self.source.name()));
+        }
+        let previous = std::mem::replace(&mut self.server, address);
+        // Persist only after the old credential actually authorizes the new endpoint.
+        match self.fetch::<Vec<Session>>(&["Sessions"], &[], None).await {
+            Ok(sessions) => {
+                if let Some(credential) = self.credential.as_mut() {
+                    credential.server = self.server.clone();
+                    self.credential_dirty = true;
+                }
+                self.rediscover_at = None;
+                Ok(sessions)
+            }
+            Err(error) => {
+                self.server = previous;
+                Err(error)
+            }
+        }
     }
 
     fn socket_request(&self) -> Option<tokio_tungstenite::tungstenite::http::Request<()>> {
@@ -315,6 +437,15 @@ impl Jellyfin {
             return;
         };
         while !changes.is_closed() {
+            if let Some(id) = credential.server_id.as_deref()
+                && discovery::public_id(&self.http, &self.server, self.source)
+                    .await
+                    .as_deref()
+                    != Some(id)
+            {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                continue;
+            }
             let Some(request) = self.socket_request() else {
                 return;
             };
@@ -570,6 +701,137 @@ mod tests {
     use crate::providers::{fixture::serve, http_client};
 
     #[tokio::test]
+    async fn rediscovery_verifies_identity_before_sending_saved_credentials() {
+        let (replacement, worker) = serve(&[
+            (
+                "200 OK",
+                r#"{"Id":"same-server","ProductName":"Jellyfin Server"}"#,
+            ),
+            ("200 OK", "[]"),
+        ]);
+        let previous = Url::parse("http://127.0.0.1:12345/proxy").unwrap();
+        let credential = Credentials {
+            server: previous,
+            device_id: "fixture-device".into(),
+            access_token: "fixture-access".into(),
+            user_id: "viewer".into(),
+            server_id: Some("same-server".into()),
+        };
+        let mut client = Jellyfin::new(http_client(), credential);
+        let candidate = discovery::Server {
+            name: "Fixture".into(),
+            address: replacement.clone(),
+            id: "same-server".into(),
+        };
+        assert!(
+            client
+                .recover_from_candidates("same-server", vec![candidate])
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(client.refreshed_credential().unwrap().server, replacement);
+        let requests = worker.join().unwrap();
+        assert!(requests[0].starts_with("GET /proxy/System/Info/Public"));
+        assert!(!requests[0].contains("fixture-access"));
+        assert!(requests[1].contains("Token=\"fixture-access\""));
+    }
+
+    #[tokio::test]
+    async fn rediscovery_never_sends_credentials_to_mismatched_server() {
+        let (replacement, worker) = serve(&[(
+            "200 OK",
+            r#"{"Id":"different-server","ProductName":"Jellyfin Server"}"#,
+        )]);
+        let prior = Url::parse("http://127.0.0.1:12345/proxy").unwrap();
+        let credential = Credentials {
+            server: prior.clone(),
+            device_id: "fixture-device".into(),
+            access_token: "fixture-access".into(),
+            user_id: "viewer".into(),
+            server_id: Some("same-server".into()),
+        };
+        let mut client = Jellyfin::new(http_client(), credential);
+        let candidate = discovery::Server {
+            name: "Fixture".into(),
+            address: replacement,
+            id: "same-server".into(),
+        };
+        assert!(
+            client
+                .recover_from_candidates("same-server", vec![candidate])
+                .await
+                .is_err()
+        );
+        assert_eq!(client.server, prior);
+        assert!(client.refreshed_credential().is_none());
+        assert!(!worker.join().unwrap()[0].contains("fixture-access"));
+    }
+
+    #[tokio::test]
+    async fn legacy_session_can_learn_server_identity_without_collecting_other_users_ids() {
+        let (address, worker) = serve(&[(
+            "200 OK",
+            r#"[
+            {"UserId":"other","ServerId":"wrong-server"},
+            {"UserId":"viewer","ServerId":"correct-server"}
+        ]"#,
+        )]);
+        let mut client = Jellyfin::new(
+            http_client(),
+            Credentials {
+                server: address,
+                device_id: "fixture-device".into(),
+                access_token: "fixture-access".into(),
+                user_id: "viewer".into(),
+                server_id: None,
+            },
+        );
+        assert!(client.watching().await.unwrap().is_none());
+        assert_eq!(
+            client.refreshed_credential().unwrap().server_id.as_deref(),
+            Some("correct-server")
+        );
+        assert_eq!(worker.join().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn rediscovery_rejects_https_downgrade_and_ambiguous_identity() {
+        let credential = Credentials {
+            server: Url::parse("https://old.example").unwrap(),
+            device_id: "fixture-device".into(),
+            access_token: "fixture-access".into(),
+            user_id: "viewer".into(),
+            server_id: Some("same-server".into()),
+        };
+        let mut client = Jellyfin::new(http_client(), credential);
+        let candidate = |address: &str| discovery::Server {
+            name: "Fixture".into(),
+            address: Url::parse(address).unwrap(),
+            id: "same-server".into(),
+        };
+        assert!(
+            client
+                .recover_from_candidates("same-server", vec![candidate("http://192.168.1.3:8096")])
+                .await
+                .is_err()
+        );
+        assert!(
+            client
+                .recover_from_candidates(
+                    "same-server",
+                    vec![
+                        candidate("https://192.168.1.3"),
+                        candidate("https://192.168.1.4")
+                    ]
+                )
+                .await
+                .is_err()
+        );
+        assert!(client.refreshed_credential().is_none());
+    }
+
+    #[tokio::test]
     async fn rejects_new_and_saved_remote_http_before_sending_credentials() {
         let address = "http://public.example.test:8096";
         assert!(matches!(
@@ -585,6 +847,7 @@ mod tests {
             device_id: "fixture-device".into(),
             access_token: "fixture-token".into(),
             user_id: "viewer".into(),
+            server_id: None,
         };
         let mut jellyfin = Jellyfin::new(http_client(), credentials.clone());
         assert!(jellyfin.socket_request().is_none());
@@ -816,6 +1079,7 @@ mod tests {
             device_id: "fixture-client".into(),
             access_token: "fixture-token".into(),
             user_id: "viewer".into(),
+            server_id: None,
         };
         let mut client = Jellyfin::new(http_client(), credential);
         assert_eq!(

@@ -1574,17 +1574,36 @@ impl Engine {
                 self.plex = Some(client);
                 (Source::Plex, result)
             }
-            LocalPoll::Jellyfin(client, result) => {
+            LocalPoll::Jellyfin(mut client, result) => {
                 self.state
                     .playback_devices
                     .insert(Source::Jellyfin, client.devices().to_vec());
+                if let Some(credential) = client.refreshed_credential()
+                    && let Some(store) = &self.store
+                {
+                    self.jellyfin_events = None;
+                    if store.save_secret(storage::JELLYFIN, credential).is_ok() {
+                        client.credential_saved();
+                    } else {
+                        store.record("Jellyfin", "Could not save a refreshed connection");
+                    }
+                }
                 self.jellyfin = Some(client);
                 (Source::Jellyfin, result)
             }
-            LocalPoll::Emby(client, result) => {
+            LocalPoll::Emby(mut client, result) => {
                 self.state
                     .playback_devices
                     .insert(Source::Emby, client.devices().to_vec());
+                if let Some(credential) = client.refreshed_credential()
+                    && let Some(store) = &self.store
+                {
+                    if store.save_secret(storage::EMBY, credential).is_ok() {
+                        client.credential_saved();
+                    } else {
+                        store.record("Emby", "Could not save a refreshed connection");
+                    }
+                }
                 self.emby = Some(client);
                 (Source::Emby, result)
             }

@@ -287,10 +287,11 @@ impl Account {
         http: Client,
         auth: &ServerAuth,
         server: &Url,
-    ) -> Result<Credentials, Failure> {
+        prefer_other: bool,
+    ) -> Result<Vec<Credentials>, Failure> {
         let account = Self::with_device(http, auth.device.clone());
         account
-            .refresh_server_from_endpoint(&auth.resource_id, server)
+            .refresh_server_from_endpoint(&auth.resource_id, server, prefer_other)
             .await
     }
 
@@ -298,7 +299,8 @@ impl Account {
         &self,
         resource: &str,
         server: &Url,
-    ) -> Result<Credentials, Failure> {
+        prefer_other: bool,
+    ) -> Result<Vec<Credentials>, Failure> {
         let token = self.refresh_token().await?;
         let servers = self.server_resources(&token).await?;
         let selected = servers
@@ -307,17 +309,16 @@ impl Account {
             .ok_or(Failure::Input(
                 "The selected Plex server is no longer available. Sign in again.",
             ))?;
-        // Renew the exact server's token. Don't silently pick another account or
-        // a different server; a changed direct secure address for the same ID is okay.
-        selected
-            .candidates
-            .iter()
-            .find(|candidate| &candidate.server == server)
-            .cloned()
-            .or_else(|| selected.candidates.into_iter().next())
-            .ok_or(Failure::Input(
+        // Only direct HTTPS addresses returned for the saved resource ID
+        // may receive its new token. For a network failure, try alternatives first.
+        let mut candidates = selected.candidates;
+        candidates.sort_by_key(|candidate| (&candidate.server == server) == prefer_other);
+        if candidates.is_empty() {
+            return Err(Failure::Input(
                 "No direct secure connection to the selected Plex server.",
-            ))
+            ));
+        }
+        Ok(candidates)
     }
 
     async fn get<T: serde::de::DeserializeOwned>(
@@ -474,7 +475,7 @@ mod tests {
     async fn jwt_pin_and_refresh_return_credentials_for_the_exact_selected_server() {
         let resources = r#"[
             {"name":"Other","clientIdentifier":"other","provides":"server","accessToken":"other-token","connections":[{"uri":"https://other.test:32400","local":true}]},
-            {"name":"Selected","clientIdentifier":"selected","provides":"server","accessToken":"selected-token","connections":[{"uri":"https://selected.test:32400","local":true},{"uri":"http://insecure.test:32400","local":true}]}
+            {"name":"Selected","clientIdentifier":"selected","provides":"server","accessToken":"selected-token","connections":[{"uri":"https://selected.test:32400","local":true},{"uri":"https://updated.test:32400","local":true},{"uri":"http://insecure.test:32400","local":true}]}
         ]"#;
         let (base, worker) = serve(&[
             (
@@ -500,15 +501,16 @@ mod tests {
             .iter()
             .find(|server| server.choice.id == "selected")
             .unwrap();
-        assert_eq!(selected.candidates.len(), 1);
+        assert_eq!(selected.candidates.len(), 2);
         let auth = selected.candidates[0].jwt.as_ref().unwrap();
         assert_eq!(auth.resource_id, "selected");
         let credential = account
-            .refresh_server_from_endpoint("selected", &selected.candidates[0].server)
+            .refresh_server_from_endpoint("selected", &selected.candidates[0].server, true)
             .await
-            .unwrap();
+            .unwrap()
+            .remove(0);
         assert_eq!(credential.token, "selected-token");
-        assert_eq!(credential.server.host_str(), Some("selected.test"));
+        assert_eq!(credential.server.host_str(), Some("updated.test"));
         assert_eq!(credential.jwt.as_ref().unwrap().device.kid, auth.device.kid);
         let requests = worker.join().unwrap();
         assert!(requests[0].starts_with("POST /proxy/api/v2/pins HTTP"));

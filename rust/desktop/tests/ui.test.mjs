@@ -568,3 +568,39 @@ test("Nuvio can search again without overlapping requests or overwriting manual 
   assert.equal(nodes["nuvio-start"].disabled, false);
   assert.equal(tv.value, "10.42.0.33");
 });
+
+test("automatic server discovery leaves manual address unchanged and is single-flight", async () => {
+  const code = script.match(/const mediaDiscovery = new Map\(\);[\s\S]*?\nfor \(const source of \["Jellyfin"/)[0].replace(/\nfor \(const source of \["Jellyfin"$/, "");
+  const elements = new Map();
+  const status = { textContent: "" };
+  const picker = { hidden: true };
+  const select = { replaceChildren(...children) { this.children = children; } };
+  const search = { disabled: false };
+  elements.set("[data-discovery-status]", status);
+  elements.set("[data-discovery-picker]", picker);
+  elements.set("[data-discovery-select]", select);
+  elements.set("[data-discovery-search]", search);
+  const form = { elements: { server: { value: "https://manual.example" } }, querySelector: (selector) => elements.get(selector) };
+  let resolve, calls = 0;
+  const context = createContext({
+    form,
+    invoke(name, args) {
+      assert.equal(name, "discover_media_servers");
+      assert.equal(args.source, "Jellyfin");
+      calls++;
+      return new Promise(done => { resolve = done; });
+    },
+    Option: class { constructor(label, value) { Object.assign(this, {label, value}); } },
+  });
+  runInContext(code, context);
+  const initial = runInContext("discoverMedia('Jellyfin', form)", context);
+  await runInContext("discoverMedia('Jellyfin', form)", context);
+  assert.equal(calls, 1);
+  assert.equal(search.disabled, true);
+  resolve([{name: "Living room", address: "http://192.168.0.10:8096/"}]);
+  await initial;
+  assert.equal(form.elements.server.value, "https://manual.example");
+  assert.equal(select.children[1].value, "http://192.168.0.10:8096/");
+  assert.equal(picker.hidden, false);
+  assert.equal(search.disabled, false);
+});

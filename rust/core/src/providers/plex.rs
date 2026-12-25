@@ -138,15 +138,16 @@ impl Plex {
             .as_ref()
             .is_some_and(|auth| auth.refresh_at <= now())
         {
-            let _ = self.refresh_token().await;
+            let _ = self.refresh_token(false).await;
         }
         let response = match self.fetch(&["status", "sessions"], &[]).await {
             Err(error)
                 if self.credential.jwt.is_some()
-                    && (matches!(error, Failure::Unauthorized(_))
+                    && (matches!(error, Failure::Unauthorized(_) | Failure::Network(_))
                         || matches!(&error, Failure::Http { status, .. } if status.as_u16() == 498)) =>
             {
-                self.refresh_token().await?;
+                self.refresh_token(matches!(error, Failure::Network(_)))
+                    .await?;
                 self.fetch(&["status", "sessions"], &[]).await?
             }
             result => result?,
@@ -249,7 +250,7 @@ impl Plex {
         }
     }
 
-    async fn refresh_token(&mut self) -> Result<(), Failure> {
+    async fn refresh_token(&mut self, prefer_other: bool) -> Result<(), Failure> {
         if self
             .refresh_retry
             .is_some_and(|deadline| deadline > std::time::Instant::now())
@@ -263,15 +264,36 @@ impl Plex {
             .jwt
             .as_ref()
             .ok_or(Failure::Unauthorized(NAME))?;
-        match account::Account::refresh_server(self.http.clone(), auth, &self.credential.server)
-            .await
-        {
-            Ok(credential) => {
-                self.credential = credential;
-                self.credential_dirty = true;
-                self.refresh_retry = None;
-                Ok(())
+        let result = account::Account::refresh_server(
+            self.http.clone(),
+            auth,
+            &self.credential.server,
+            prefer_other,
+        )
+        .await;
+        let outcome = match result {
+            Ok(candidates) => {
+                let mut error = Failure::Network(NAME);
+                for credential in candidates.into_iter().take(4) {
+                    // Probe with the resource-scoped token from the official account
+                    // response, but do not replace the saved connection until it works.
+                    let candidate = Self::new(self.http.clone(), credential);
+                    match candidate.fetch(&["status", "sessions"], &[]).await {
+                        Ok(_) => {
+                            self.credential = candidate.credential;
+                            self.credential_dirty = true;
+                            self.refresh_retry = None;
+                            return Ok(());
+                        }
+                        Err(failure) => error = failure,
+                    }
+                }
+                Err(error)
             }
+            Err(error) => Err(error),
+        };
+        match outcome {
+            Ok(()) => Ok(()),
             Err(error) => {
                 let delay = match &error {
                     Failure::Http { retry_after, .. } => {
