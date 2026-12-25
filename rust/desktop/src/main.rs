@@ -70,6 +70,13 @@ fn cancel_open(window: &tauri::WebviewWindow) {
 }
 
 #[tauri::command]
+async fn discover_media_servers(
+    source: reelsignal_core::Source,
+) -> Vec<reelsignal_core::providers::discovery::Server> {
+    reelsignal_core::providers::discovery::discover(source).await
+}
+
+#[tauri::command]
 fn native_glass_available() -> bool {
     #[cfg(target_os = "macos")]
     {
@@ -572,6 +579,7 @@ fn main() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .invoke_handler(tauri::generate_handler![
             snapshot,
+            discover_media_servers,
             app_version,
             perform,
             active_link,

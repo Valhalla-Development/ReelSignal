@@ -182,6 +182,9 @@
               <button class="connection">Connect</button>
             </div>
             <form id="jellyfin-form" hidden>
+              <label data-discovery-picker hidden>Discovered servers <select data-discovery-select></select></label>
+              <small data-discovery-status role="status"></small>
+              <button data-discovery-search type="button">Search Again</button>
               <label>Server URL <input name="server" placeholder="https://jellyfin.example.com" required></label>
               <label>Sign-in method <select id="jellyfin-method" name="method"><option value="quick">Quick Connect</option><option value="password">Username and password</option></select></label>
               <div id="jellyfin-password" class="stack" hidden>
@@ -228,6 +231,9 @@
               <button class="connection">Connect</button>
             </div>
             <form id="emby-form" hidden>
+              <label data-discovery-picker hidden>Discovered servers <select data-discovery-select></select></label>
+              <small data-discovery-status role="status"></small>
+              <button data-discovery-search type="button">Search Again</button>
               <label>Server URL <input name="server" placeholder="https://emby.example.com" required></label>
               <label>Username <input name="username" autocomplete="username" required></label>
               <label>Password <input name="password" type="password" autocomplete="current-password"></label>
@@ -243,6 +249,9 @@
             </div>
             <form id="kodi-form" hidden>
               <small>Use an existing Kodi web interface that you control. ReelSignal only reads playback.</small>
+              <label data-discovery-picker hidden>Discovered servers <select data-discovery-select></select></label>
+              <small data-discovery-status role="status"></small>
+              <button data-discovery-search type="button">Search Again</button>
               <label>Server URL <input name="server" placeholder="http://192.168.1.20:8080" required></label>
               <label>Username <input name="username" autocomplete="username"></label>
               <label>Password <input name="password" type="password" autocomplete="current-password"></label>

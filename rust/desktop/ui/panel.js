@@ -581,6 +581,39 @@ async function act(work, provider) {
   return succeeded;
 }
 
+// Discovery runs separately from sign-in and never overwrites an entered server URL.
+const mediaDiscovery = new Map();
+async function discoverMedia(source, form) {
+  if (mediaDiscovery.get(source)) return;
+  mediaDiscovery.set(source, true);
+  const status = form.querySelector("[data-discovery-status]");
+  const picker = form.querySelector("[data-discovery-picker]");
+  const select = form.querySelector("[data-discovery-select]");
+  const search = form.querySelector("[data-discovery-search]");
+  search.disabled = true;
+  picker.hidden = true;
+  status.textContent = t("Looking for servers on your local network…");
+  try {
+    const servers = await invoke("discover_media_servers", { source });
+    select.replaceChildren(new Option(t("Choose a server"), ""), ...servers.map(server =>
+      new Option(server.name + " (" + server.address + ")", server.address)));
+    picker.hidden = !servers.length;
+    status.textContent = servers.length ? "" : t("No servers found. Enter the server URL manually.");
+  } catch {
+    status.textContent = t("No servers found. Enter the server URL manually.");
+  } finally {
+    mediaDiscovery.delete(source);
+    search.disabled = false;
+  }
+}
+for (const source of ["Jellyfin", "Emby", "Kodi"]) {
+  const form = $(source.toLowerCase() + "-form");
+  form.querySelector?.("[data-discovery-select]")?.addEventListener?.("change", (event) => {
+    if (event.currentTarget.value) form.elements.server.value = event.currentTarget.value;
+  });
+  form.querySelector?.("[data-discovery-search]")?.addEventListener?.("click", () => void discoverMedia(source, form));
+}
+
 for (const [source, row] of rows) {
   row.querySelector(".connection").addEventListener("click", () => {
     if (snapshot.services[source].connected) {
@@ -617,7 +650,10 @@ for (const [source, row] of rows) {
     }
     form.hidden = !form.hidden;
     if (form.hidden) form.querySelector("[type=password]").value = "";
-    else form.elements.server.focus();
+    else {
+      form.elements.server.focus();
+      void discoverMedia(source, form);
+    }
     preferences();
   });
 }

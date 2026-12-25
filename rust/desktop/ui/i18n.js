@@ -5,6 +5,11 @@
 const ReelI18n = (() => {
   const languages = ["es", "fr", "vi"];
   const entries = {
+    "Discovered servers": ["Servidores detectados", "Serveurs détectés", "Máy chủ được tìm thấy"],
+    "Choose a server": ["Elige un servidor", "Choisissez un serveur", "Chọn máy chủ"],
+    "Looking for servers on your local network…": ["Buscando servidores en la red local…", "Recherche de serveurs sur le réseau local…", "Đang tìm máy chủ trong mạng cục bộ…"],
+    "No servers found. Enter the server URL manually.": ["No se encontraron servidores. Introduce la URL manualmente.", "Aucun serveur trouvé. Entrez l’URL manuellement.", "Không tìm thấy máy chủ. Nhập URL máy chủ thủ công."],
+
     "TMDB API key": ["Clave API de TMDB", "Clé API TMDB", "Khóa API TMDB"],
     "OMDb API key": ["Clave API de OMDb", "Clé API OMDb", "Khóa API OMDb"],
     "Download Verified Package": ["Descargar paquete verificado", "Télécharger le paquet vérifié", "Tải gói đã xác minh"],

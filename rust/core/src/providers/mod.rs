@@ -1,3 +1,4 @@
+pub mod discovery;
 pub mod jellyfin;
 pub mod kodi;
 pub mod plex;
