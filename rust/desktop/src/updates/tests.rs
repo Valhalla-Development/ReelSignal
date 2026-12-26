@@ -239,7 +239,11 @@ async fn verifies_staged_release_assets_when_supplied() {
             .unwrap();
         let url = Url::parse(asset["url"].as_str().unwrap()).unwrap();
         assert!(package.accepts(&update.version, arch, &url));
-        let bytes = std::fs::read(dir.join(package.filename(&update.version, arch))).unwrap();
+        assert_eq!(update.download_url, url);
+        // Older signed Mac manifests use architecture-specific archives.
+        // Read the exact file selected and validated by the production updater.
+        let filename = url.path_segments().unwrap().next_back().unwrap();
+        let bytes = std::fs::read(dir.join(filename)).unwrap();
         let endpoint = fixture_server(bytes.clone());
         update.download_url = Url::parse(&format!("http://{endpoint}/package")).unwrap();
         assert_eq!(update.download(|_, _| {}, || {}).await.unwrap(), bytes);
@@ -296,7 +300,13 @@ async fn installs_verified_macos_archive_over_a_disposable_bundle() {
         .unwrap();
     assert!(update.install(b"tampered").is_err());
     assert_eq!(version_at(), "0.1.12");
-    let bytes = fs::read(dir.join(Package::Mac.filename(version, "aarch64"))).unwrap();
+    let filename = update
+        .download_url
+        .path_segments()
+        .unwrap()
+        .next_back()
+        .unwrap();
+    let bytes = fs::read(dir.join(filename)).unwrap();
     let endpoint = fixture_server(bytes);
     update.download_url = Url::parse(&format!("http://{endpoint}/package")).unwrap();
     let verified = update.download(|_, _| {}, || {}).await.unwrap();
