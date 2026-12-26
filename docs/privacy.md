@@ -27,4 +27,10 @@ Metadata lookups and playback detection can continue when sharing is disabled or
 
 Turn off **Share on Discord** to stop publishing activity or use a timed snooze. The separate controls in **Advanced → Discord Presence** hide episode names, movie ratings and playback times. Hiding an episode name still shows its season and episode numbers; it does not hide the title or artwork. Public title links point to IMDb or Trakt, not private media server addresses.
 
-Only connect accounts and devices you are authorized to use. To remove a saved connection, sign out in **Connections**; revoke access with the provider if you also want to invalidate its existing authorization. Remove local application data only if you intend to reset settings and credentials. Never share your local credential file or Nuvio link in a bug report.
+Only connect accounts and devices you are authorized to use. Never share your local credential file or Nuvio link in a bug report.
+
+## Before uninstalling
+
+To remove saved connections, use **Disconnect** for each provider and Nuvio under **Settings → Connections**. Revoke access with the provider if you also want to invalidate its existing authorization. To remove personal metadata keys, clear the saved fields under **Artwork and Ratings** and select **Save Metadata Keys**.
+
+On Windows, the uninstaller's **Delete app data** option only clears the application's bundle directories. Credentials can remain in Windows Credential Manager. Preferences in `%APPDATA%\reelsignal-rust` and diagnostic logs in `%LOCALAPPDATA%\reelsignal-rust` also survive uninstall.
