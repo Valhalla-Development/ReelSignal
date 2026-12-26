@@ -19,7 +19,7 @@ pub const KODI: &str = "Kodi server";
 pub const METADATA: &str = "Media metadata";
 const MAX_BYTES: u64 = 512 * 1024;
 
-#[derive(Debug, Error)]
+#[derive(Clone, Copy, Debug, Error)]
 pub enum Error {
     #[error("Could not access ReelSignal’s settings.")]
     Settings,
@@ -342,6 +342,11 @@ impl Store {
         file.persist(self.path.join("settings.json"))
             .map_err(|_| Error::Settings)?;
         Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn startup_credentials(&self) -> local_secrets::Snapshot {
+        local_secrets::Snapshot::open(&self.path)
     }
 
     #[cfg(target_os = "macos")]

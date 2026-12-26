@@ -770,6 +770,10 @@ impl Engine {
     fn load_accounts(&mut self) {
         let Some(store) = &self.store else { return };
         let trakt_account = self.trakt_account();
+        // macOS keeps all entries in one protected file. Other platforms
+        // read independent credential manager entries directly.
+        #[cfg(target_os = "macos")]
+        let mut store = store.startup_credentials();
         let plex = store.secret::<plex::Credentials>(storage::PLEX);
         let jellyfin = store.secret::<jellyfin::Credentials>(storage::JELLYFIN);
         let emby = store.secret::<jellyfin::Credentials>(storage::EMBY);
@@ -2195,6 +2199,30 @@ impl Engine {
             }
         }
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[test]
+fn startup_loads_other_accounts_when_one_entry_is_malformed() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let store = Store::for_test(dir.path());
+    store.save_secret(storage::PLEX, &"malformed").unwrap();
+    let kodi =
+        kodi::Credentials::new("http://127.0.0.1:8080", String::new(), String::new()).unwrap();
+    store.save_secret(storage::KODI, &kodi).unwrap();
+    engine.load_settings(Ok(store));
+    engine.load_accounts();
+    assert_eq!(
+        engine.state.services[&Source::Plex].status,
+        Status::Unavailable
+    );
+    assert!(engine.state.services[&Source::Kodi].connected);
+    assert!(!engine.state.services[&Source::Trakt].connected);
+    assert_eq!(
+        engine.state.startup_issue,
+        Some(storage::Error::SecretFormat.to_string())
+    );
 }
 
 #[cfg(test)]

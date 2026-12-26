@@ -123,12 +123,30 @@ fn write(directory: &File, entries: &Entries) -> Result<(), Error> {
     result
 }
 
+// Hold the directory lock only for one complete read. Decode each account
+// independently so one malformed entry cannot prevent other connections.
+pub(crate) struct Snapshot(Result<Entries, Error>);
+
+impl Snapshot {
+    pub(super) fn open(path: &Path) -> Self {
+        Self(directory(path).and_then(|dir| read(&dir)))
+    }
+
+    pub(crate) fn secret<T: DeserializeOwned>(
+        &mut self,
+        account: &str,
+    ) -> Result<Option<T>, Error> {
+        self.0
+            .as_mut()
+            .map_err(|error| *error)?
+            .remove(account)
+            .map(|value| serde_json::from_value(value).map_err(|_| Error::SecretFormat))
+            .transpose()
+    }
+}
+
 pub(super) fn load<T: DeserializeOwned>(path: &Path, account: &str) -> Result<Option<T>, Error> {
-    let dir = directory(path)?;
-    read(&dir)?
-        .remove(account)
-        .map(|value| serde_json::from_value(value).map_err(|_| Error::SecretFormat))
-        .transpose()
+    Snapshot::open(path).secret(account)
 }
 
 pub(super) fn save<T: Serialize>(path: &Path, account: &str, value: &T) -> Result<(), Error> {
@@ -154,6 +172,19 @@ pub(super) fn delete(path: &Path, account: &str) -> Result<(), Error> {
 mod tests {
     use super::*;
     use std::os::unix::fs::symlink;
+
+    #[test]
+    fn startup_snapshot_is_consistent_and_does_not_lock_subsequent_writes() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path();
+        save(path, "first", &1).unwrap();
+        save(path, "second", &2).unwrap();
+        let mut snapshot = Snapshot::open(path);
+        assert_eq!(snapshot.secret::<u32>("first").unwrap(), Some(1));
+        save(path, "second", &3).unwrap();
+        assert_eq!(snapshot.secret::<u32>("second").unwrap(), Some(2));
+        assert_eq!(load::<u32>(path, "second").unwrap(), Some(3));
+    }
 
     #[test]
     fn credentials_are_persistent_owner_only_and_independently_removed() {
