@@ -526,11 +526,8 @@ impl Engine {
 
     pub async fn run(mut self) {
         if !self.state.demo {
-            match Store::standard() {
-                Ok(store) => self.store = Some(store),
-                Err(error) => self.state.startup_issue = Some(error.to_string()),
-            }
-            self.load();
+            self.load_settings(Store::standard());
+            self.load_accounts();
             self.emit();
         }
         self.run_commands().await;
@@ -717,16 +714,29 @@ impl Engine {
             .ok_or_else(|| storage::Error::Settings.to_string())
     }
 
-    fn load(&mut self) {
-        let Some(store) = &self.store else { return };
-        match store.settings() {
+    fn load_settings(&mut self, store: Result<Store, storage::Error>) {
+        let settings = store.and_then(|store| {
+            let settings = store.settings();
+            self.store = Some(store);
+            settings
+        });
+        match settings {
             Ok(settings) => {
                 self.state.snooze_needs_resume =
                     matches!(settings.snooze, Some(Snooze::UntilNextTitle));
                 self.state.settings = settings;
             }
-            Err(error) => self.state.startup_issue = Some(error.to_string()),
+            Err(error) => {
+                // A missing file is a first launch. A read error may hide a
+                // saved snooze, device selection or opt-out from sharing.
+                self.state.settings.sharing = false;
+                self.state.startup_issue = Some(error.to_string());
+            }
         }
+    }
+
+    fn load_accounts(&mut self) {
+        let Some(store) = &self.store else { return };
         let trakt_account = self.trakt_account();
         let plex = store.secret::<plex::Credentials>(storage::PLEX);
         let jellyfin = store.secret::<jellyfin::Credentials>(storage::JELLYFIN);
@@ -1055,16 +1065,38 @@ impl Engine {
                 self.preferences(|settings| settings.appearance = appearance)?;
             }
             Action::ShowPaused { enabled } => {
-                self.preferences(|settings| settings.show_paused = enabled)?;
+                let persisted = self.preferences(|settings| settings.show_paused = enabled);
+                if !enabled {
+                    self.state.settings.show_paused = false;
+                }
                 self.refresh_presence().await;
+                persisted?;
             }
             Action::Share { enabled } => {
+                // Apply an opt-out immediately, even if saving it fails. Keep
+                // playback detection and any pending credential renewals alive.
+                if !enabled {
+                    self.state.settings.sharing = false;
+                    self.state.discord_preview = None;
+                    let _ = self.discord.clear().await;
+                }
                 self.preferences(|prefs| prefs.sharing = enabled)?;
-                self.restart().await;
+                if enabled {
+                    self.refresh_presence().await;
+                }
             }
             Action::DiscordVisibility { visibility } => {
-                self.preferences(|settings| settings.presence_visibility = visibility)?;
+                let persisted =
+                    self.preferences(|settings| settings.presence_visibility = visibility);
+                if persisted.is_err() {
+                    // Only apply changes that hide additional details.
+                    let current = &mut self.state.settings.presence_visibility;
+                    current.hide_episode_name |= visibility.hide_episode_name;
+                    current.hide_rating |= visibility.hide_rating;
+                    current.hide_progress |= visibility.hide_progress;
+                }
                 self.refresh_presence().await;
+                persisted?;
             }
             Action::DismissSetup => {
                 self.preferences(|settings| settings.setup_dismissed = true)?;
@@ -1990,6 +2022,85 @@ impl Engine {
                 self.report(source, Status::Unavailable, Some(error.to_string()));
             }
         }
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn unreadable_preferences_never_restore_default_sharing() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let dir = tempfile::tempdir().unwrap();
+    engine.load_settings(Ok(Store::for_test(dir.path())));
+    assert!(engine.state.settings.sharing);
+    assert!(engine.state.startup_issue.is_none());
+
+    engine
+        .store()
+        .unwrap()
+        .save_settings(&engine.state.settings)
+        .unwrap();
+    std::fs::write(dir.path().join("config/settings.json"), "{").unwrap();
+    engine.load_settings(Ok(Store::for_test(dir.path())));
+    assert!(!engine.state.settings.sharing);
+    assert!(engine.state.startup_issue.is_some());
+
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    engine.load_settings(Err(storage::Error::Settings));
+    assert!(!engine.state.settings.sharing);
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn privacy_changes_only_restrict_sharing_when_saving_fails() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    // Invalid fixture IDs prevent real Discord IPC. There is no settings store.
+    engine.state.settings.movie_id.clear();
+    engine.state.settings.series_id.clear();
+    engine.state.settings.presence_visibility.hide_progress = true;
+    let mut item = demo_snapshot().playback.unwrap();
+    engine.store_report(item.source, Ok(Some(item.clone())));
+    assert!(
+        engine
+            .apply(Action::DiscordVisibility {
+                visibility: PresenceVisibility {
+                    hide_episode_name: true,
+                    ..Default::default()
+                },
+            })
+            .await
+            .is_err()
+    );
+    let preview = &engine.state.discord_preview.as_ref().unwrap().activity;
+    assert_eq!(preview["state"], "S4 E7");
+    assert!(preview.get("timestamps").is_none());
+
+    item.paused_at = Some(20);
+    engine.store_report(item.source, Ok(Some(item.clone())));
+    assert!(
+        engine
+            .apply(Action::ShowPaused { enabled: false })
+            .await
+            .is_err()
+    );
+    assert!(engine.state.discord_preview.is_none());
+    assert!(
+        engine
+            .apply(Action::ShowPaused { enabled: true })
+            .await
+            .is_err()
+    );
+    assert!(!engine.state.settings.show_paused);
+
+    item.paused_at = None;
+    engine.store_report(item.source, Ok(Some(item)));
+    engine.refresh_presence().await;
+    assert!(engine.state.discord_preview.is_some());
+    for enabled in [false, true] {
+        assert!(engine.apply(Action::Share { enabled }).await.is_err());
+        engine.refresh_presence().await;
+        assert!(!engine.state.settings.sharing);
+        assert!(engine.state.discord_preview.is_none());
+        assert!(engine.state.playback.is_some());
     }
 }
 
