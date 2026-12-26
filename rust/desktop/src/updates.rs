@@ -178,18 +178,20 @@ async fn check_package(
     package: Package,
     arch: &str,
 ) -> Result<Option<Update>, &'static str> {
-    let update = updater.check().await.map_err(|error| match error {
+    let mut update = updater.check().await.map_err(|error| match error {
         Error::TargetNotFound(_) | Error::TargetsNotFound(_) => {
             "A newer release has no package for this installation."
         }
         Error::ReleaseNotFound => "The signed update feed is unavailable.",
         _ => "Could not check for updates. Try again later.",
     })?;
-    if update
-        .as_ref()
-        .is_some_and(|update| !package.accepts(&update.version, arch, &update.download_url))
-    {
-        return Err("The update feed lists an unexpected package for this installation.");
+    if let Some(update) = &mut update {
+        if !package.accepts(&update.version, arch, &update.download_url) {
+            return Err("The update feed lists an unexpected package for this installation.");
+        }
+        // The plugin does not carry the manifest timeout over to the package.
+        // Give large installers more time, but allow retries after a stalled transfer.
+        update.timeout = Some(Duration::from_secs(10 * 60));
     }
     Ok(update)
 }

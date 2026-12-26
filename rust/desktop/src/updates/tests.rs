@@ -127,6 +127,7 @@ async fn picks_each_package_and_architecture_with_a_version_bound_signature() {
             .unwrap()
             .unwrap();
         assert_eq!(update.version, version);
+        assert_eq!(update.timeout, Some(Duration::from_secs(600)));
         assert_eq!(
             update
                 .download_url
