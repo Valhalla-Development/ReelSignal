@@ -38,8 +38,16 @@ impl WorkArea {
         monitor: WorkArea,
         icon: Option<PhysicalPosition<f64>>,
         size: PhysicalSize<u32>,
-    ) -> PhysicalPosition<i32> {
+    ) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
         let margin = 4;
+        // At high DPI the requested settings height can exceed the display.
+        // Keep the webview inside the work area so its contents can scroll.
+        let size = PhysicalSize::new(
+            size.width
+                .min((self.right - self.left - 2 * margin).max(1) as u32),
+            size.height
+                .min((self.bottom - self.top - 2 * margin).max(1) as u32),
+        );
         let width = size.width as i32;
         let height = size.height as i32;
         let left = self.left + margin;
@@ -67,7 +75,10 @@ impl WorkArea {
             2 => (right, center_y),
             _ => (center_x, bottom),
         };
-        PhysicalPosition::new(x.clamp(left, right), y.clamp(top, bottom))
+        (
+            PhysicalPosition::new(x.clamp(left, right), y.clamp(top, bottom)),
+            size,
+        )
     }
 }
 
@@ -155,13 +166,34 @@ pub fn place(window: &WebviewWindow, click: Option<PhysicalPosition<f64>>, heigh
     };
     let (work, bounds) = areas(&monitor);
     let size = LogicalSize::new(360, height).to_physical(monitor.scale_factor());
-    let _ = window.set_position(work.popup(bounds, icon, size));
+    let (position, size) = work.popup(bounds, icon, size);
+    let _ = window.set_position(position);
     let _ = window.set_size(size);
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn scaled_settings_fit_short_displays_above_the_taskbar() {
+        let screen = WorkArea {
+            left: -1366,
+            top: 0,
+            right: 0,
+            bottom: 768,
+        };
+        let work = WorkArea {
+            bottom: 708,
+            ..screen
+        };
+        let size = LogicalSize::new(360, 560).to_physical(1.5);
+        let icon = Some(PhysicalPosition::new(-20.0, 738.0));
+        let (position, size) = work.popup(screen, icon, size);
+        assert!(position.y + size.height as i32 <= work.bottom - 4);
+        assert_eq!(position, PhysicalPosition::new(-544, 4));
+        assert_eq!(size, PhysicalSize::new(540, 700));
+    }
 
     #[test]
     fn browser_return_uses_notification_icon_for_normal_tray() {
@@ -184,7 +216,7 @@ mod tests {
         let size = LogicalSize::new(360, 240).to_physical(1.5);
         assert_eq!(
             work.popup(screen, Some(icon), size),
-            PhysicalPosition::new(1252, 666)
+            (PhysicalPosition::new(1252, 666), size)
         );
     }
 
@@ -198,13 +230,14 @@ mod tests {
         };
         let work = WorkArea { top: 40, ..screen };
         assert!(work.contains(PhysicalPosition::new(-125.0, 80.0)));
+        let size = PhysicalSize::new(360, 244);
         assert_eq!(
-            work.popup(screen, None, PhysicalSize::new(360, 244)),
-            PhysicalPosition::new(-364, 44)
+            work.popup(screen, None, size),
+            (PhysicalPosition::new(-364, 44), size)
         );
         assert_eq!(
-            screen.popup(screen, None, PhysicalSize::new(360, 244)),
-            PhysicalPosition::new(-364, 712)
+            screen.popup(screen, None, size),
+            (PhysicalPosition::new(-364, 712), size)
         );
     }
 }
