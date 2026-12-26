@@ -23,6 +23,20 @@ const WAIT: Duration = Duration::from_secs(3600);
 const DISCORD_INTERVAL: Duration = Duration::from_secs(10);
 const NUVIO_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(90);
 
+struct TrackingExpiry {
+    deadline: Instant,
+    wall_seconds: i64,
+}
+
+impl TrackingExpiry {
+    fn active(&self, instant: Instant, seconds: i64) -> bool {
+        // Some monotonic clocks pause during suspend. Wall time catches a
+        // missed heartbeat on wake, while Instant preserves subsecond timing
+        // and prevents a backward clock change from extending the session.
+        self.deadline > instant && self.wall_seconds > seconds
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
 pub enum Status {
     #[default]
@@ -461,7 +475,7 @@ pub struct Engine {
     event_send: mpsc::Sender<Source>,
     event_receive: mpsc::Receiver<Source>,
     tracking_enabled: HashSet<Source>,
-    tracking_expiry: HashMap<Source, Instant>,
+    tracking_expiry: HashMap<Source, TrackingExpiry>,
     nuvio_heartbeat_mode: Option<bool>,
     next_trakt: Instant,
     next_discord: Option<Instant>,
@@ -584,7 +598,7 @@ impl Engine {
                     snooze_deadline,
                     self.tracking_expiry
                         .values()
-                        .copied()
+                        .map(|expiry| expiry.deadline)
                         .min()
                         .unwrap_or_else(|| Instant::now() + WAIT),
                 ]
@@ -702,8 +716,6 @@ impl Engine {
                 }
                 () = sleep_until(deadline), if !self.state.demo => {
                     if outage.is_some_and(|deadline| deadline <= Instant::now()) {
-                        self.expire_outages(Instant::now());
-                        self.expire_tracking(Instant::now());
                         self.refresh_presence().await;
                     }
                     if next_quick <= Instant::now() { self.check_quick().await; }
@@ -728,7 +740,7 @@ impl Engine {
             && self
                 .tracking_expiry
                 .get(&Source::Nuvio)
-                .is_some_and(|deadline| *deadline > Instant::now());
+                .is_some_and(|expiry| expiry.active(Instant::now(), now()));
         self.output.send_replace(snapshot);
     }
 
@@ -1776,6 +1788,8 @@ impl Engine {
         seconds: i64,
         received_at: Instant,
     ) {
+        // A new paused heartbeat can arrive before the first timer after wake.
+        self.expire_tracking(received_at, seconds);
         self.state.services.get_mut(&source).unwrap().connected = true;
         self.report(source, Status::Connected, None);
         // Only an explicit heartbeat signal can safely shorten the deadline.
@@ -1793,12 +1807,15 @@ impl Engine {
             );
         }
         let deadline = |legacy: Duration| {
-            received_at
-                + if heartbeat {
-                    legacy.min(NUVIO_HEARTBEAT_TIMEOUT)
-                } else {
-                    legacy
-                }
+            let lifetime = if heartbeat {
+                legacy.min(NUVIO_HEARTBEAT_TIMEOUT)
+            } else {
+                legacy
+            };
+            TrackingExpiry {
+                deadline: received_at + lifetime,
+                wall_seconds: seconds.saturating_add(lifetime.as_millis().div_ceil(1000) as i64),
+            }
         };
         if let Some(item) = event.playback(source, seconds) {
             self.reports.insert(source, item);
@@ -1827,10 +1844,10 @@ impl Engine {
         }
     }
 
-    fn expire_tracking(&mut self, instant: Instant) {
+    fn expire_tracking(&mut self, instant: Instant, seconds: i64) {
         let store = &self.store;
         self.tracking_expiry.retain(|source, expires| {
-            if *expires > instant {
+            if expires.active(instant, seconds) {
                 return true;
             }
             self.reports.remove(source);
@@ -1843,9 +1860,9 @@ impl Engine {
 
     async fn refresh_presence(&mut self) {
         self.expire_outages(Instant::now());
-        self.expire_tracking(Instant::now());
-        let selected = self.state.settings.source;
         let current = now();
+        self.expire_tracking(Instant::now(), current);
+        let selected = self.state.settings.source;
         let mut item = preferred_playback(
             |source| {
                 self.reports
@@ -2967,7 +2984,7 @@ fn tracking_report_expires_queued_start() {
     engine.set_tracking_receiver(Source::Nuvio, true);
     engine.apply_tracking(Source::Nuvio, start(), 100, received_at);
     assert_eq!(engine.reports[&Source::Nuvio].source, Source::Nuvio);
-    engine.expire_tracking(received_at + Duration::from_secs(2));
+    engine.expire_tracking(received_at + Duration::from_secs(2), 102);
     assert!(!engine.reports.contains_key(&Source::Nuvio));
 }
 
@@ -3042,9 +3059,9 @@ fn nuvio_starts_resumes_pauses_stops_and_expires_missing_stop() {
     engine.apply_tracking(Source::Nuvio, event(id, "stop", 7000), 106, instant);
     assert!(!engine.reports.contains_key(&Source::Nuvio));
     engine.apply_tracking(Source::Nuvio, event(id, "start", 11900), 110, instant);
-    engine.expire_tracking(instant + Duration::from_millis(99));
+    engine.expire_tracking(instant + Duration::from_millis(99), 110);
     assert!(engine.reports.contains_key(&Source::Nuvio));
-    engine.expire_tracking(instant + Duration::from_millis(100));
+    engine.expire_tracking(instant + Duration::from_millis(100), 110);
     assert!(!engine.reports.contains_key(&Source::Nuvio));
     engine.apply_tracking(Source::Nuvio, event(id, "start", 4000), 111, instant);
     engine.set_tracking_receiver(Source::Nuvio, false);
@@ -3075,28 +3092,28 @@ fn nuvio_heartbeat_expiry_and_paused_recovery_follow_client_signal() {
     engine.apply_tracking(source, event("pause", 1000, false), 100, time(0));
     assert!(!engine.reports.contains_key(&source));
     engine.apply_tracking(source, event("start", 1000, false), 100, time(0));
-    engine.expire_tracking(time(100));
+    engine.expire_tracking(time(100), 200);
     assert!(engine.reports.contains_key(&source));
     engine.apply_tracking(source, event("pause", 101000, false), 200, time(100));
-    engine.expire_tracking(time(200));
+    engine.expire_tracking(time(200), 300);
     assert!(engine.reports.contains_key(&source));
-    engine.expire_tracking(time(1000));
+    engine.expire_tracking(time(1000), 1100);
     assert!(!engine.reports.contains_key(&source));
 
     // Recover while paused without waiting for a resume event.
     engine.apply_tracking(source, event("pause", 101000, true), 1100, time(1000));
     assert_eq!(engine.reports[&source].paused_at, Some(101));
     engine.apply_tracking(source, event("pause", 101000, true), 1130, time(1030));
-    engine.expire_tracking(time(1119));
+    engine.expire_tracking(time(1119), 1219);
     assert!(engine.reports.contains_key(&source));
-    engine.expire_tracking(time(1120));
+    engine.expire_tracking(time(1120), 1220);
     assert!(!engine.reports.contains_key(&source));
     // Playing heartbeats also extend the deadline, and a stop removes immediately.
     engine.apply_tracking(source, event("start", 101000, true), 1220, time(1120));
     engine.apply_tracking(source, event("start", 131000, true), 1250, time(1150));
-    engine.expire_tracking(time(1239));
+    engine.expire_tracking(time(1239), 1339);
     assert!(engine.reports.contains_key(&source));
-    engine.expire_tracking(time(1240));
+    engine.expire_tracking(time(1240), 1340);
     assert!(!engine.reports.contains_key(&source));
     engine.apply_tracking(source, event("start", 131000, true), 1340, time(1240));
     engine.apply_tracking(source, event("stop", 132000, true), 1341, time(1241));
@@ -3104,8 +3121,66 @@ fn nuvio_heartbeat_expiry_and_paused_recovery_follow_client_signal() {
     // A subsequent unmarked event uses the legacy deadline again.
     engine.apply_tracking(source, event("start", 1000, true), 1400, time(1300));
     engine.apply_tracking(source, event("start", 2000, false), 1401, time(1301));
-    engine.expire_tracking(time(1392));
+    engine.expire_tracking(time(1392), 1492);
     assert!(engine.reports.contains_key(&source));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn suspended_receiver_expires_stale_activity_before_the_next_heartbeat() {
+    let (mut engine, handle) = Engine::new(false, "en-US".into(), String::new());
+    engine.update_quiescent = true;
+    let source = Source::Nuvio;
+    engine.set_tracking_receiver(source, true);
+    let event = |id, action, heartbeat| {
+        let mut event = crate::nuvio::Event::parse(
+            "movie",
+            id,
+            &format!("action={action}&currentTime=1000&duration=3600000.json"),
+        )
+        .unwrap();
+        event.heartbeat = heartbeat;
+        event
+    };
+    // Simulate a machine whose monotonic clock did not advance during sleep.
+    let received = Instant::now();
+    let before_sleep = now() - 120;
+    for action in ["start", "pause"] {
+        engine.apply_tracking(
+            source,
+            event("tt1234567", action, true),
+            before_sleep,
+            received,
+        );
+        engine.emit();
+        assert!(!handle.snapshot().nuvio_playback_active);
+        engine.refresh_presence().await;
+        assert!(engine.state.playback.is_none());
+    }
+
+    engine.apply_tracking(
+        source,
+        event("tt1234567", "start", true),
+        before_sleep,
+        received,
+    );
+    engine.apply_tracking(source, event("tt7654321", "pause", true), now(), received);
+    engine.refresh_presence().await;
+    let paused = engine.state.playback.as_ref().unwrap();
+    assert_eq!(paused.imdb.as_deref(), Some("tt7654321"));
+    assert_eq!(paused.paused_at, Some(1));
+
+    engine.apply_tracking(
+        source,
+        event("tt1234567", "start", false),
+        before_sleep,
+        received,
+    );
+    engine.refresh_presence().await;
+    assert_eq!(
+        engine.state.playback.unwrap().imdb.as_deref(),
+        Some("tt1234567")
+    );
 }
 
 #[cfg(test)]
