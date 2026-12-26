@@ -120,6 +120,12 @@ impl Plex {
         self.watching_filtered(None).await
     }
 
+    /// Verify only this candidate. During setup the caller owns the fallback
+    /// list and must save the same address and token it actually tested.
+    pub async fn verify_connection(&self) -> Result<(), Failure> {
+        self.fetch(&["status", "sessions"], &[]).await.map(|_| ())
+    }
+
     pub fn devices(&self) -> &[PlaybackDevice] {
         &self.devices
     }
@@ -278,8 +284,8 @@ impl Plex {
                     // Probe with the resource-scoped token from the official account
                     // response, but do not replace the saved connection until it works.
                     let candidate = Self::new(self.http.clone(), credential);
-                    match candidate.fetch(&["status", "sessions"], &[]).await {
-                        Ok(_) => {
+                    match candidate.verify_connection().await {
+                        Ok(()) => {
                             self.credential = candidate.credential;
                             self.credential_dirty = true;
                             self.refresh_retry = None;
@@ -477,6 +483,37 @@ mod tests {
     use crate::providers::{fixture::serve, http_client};
 
     #[tokio::test]
+    async fn connection_check_tests_only_the_supplied_server_and_token() {
+        let (base, server) = serve(&[
+            (
+                "200 OK",
+                r#"{"MediaContainer":{"Metadata":[
+                    {"type":"movie","ratingKey":"22","title":"Movie","duration":100000,
+                     "viewOffset":5000,"Player":{"state":"playing"},"User":{"title":"viewer"}}
+                ]}}"#,
+            ),
+            ("401 Unauthorized", "{}"),
+            ("200 OK", "{}"),
+        ]);
+        let credentials = Credentials::new(base.as_str(), "fixture-token", "viewer").unwrap();
+        let client = Plex::new(http_client(), credentials);
+        client.verify_connection().await.unwrap();
+        assert!(matches!(
+            client.verify_connection().await,
+            Err(Failure::Unauthorized(NAME))
+        ));
+        assert!(matches!(
+            client.verify_connection().await,
+            Err(Failure::Response(NAME))
+        ));
+        let requests = server.join().unwrap();
+        assert!(requests.iter().all(|request| {
+            request.starts_with("GET /proxy/status/sessions HTTP")
+                && request.contains("x-plex-token: fixture-token")
+        }));
+    }
+
+    #[tokio::test]
     async fn filters_sessions_and_looks_up_parent_guids_without_query_tokens() {
         let (base, server) = serve(&[
             (
@@ -524,6 +561,10 @@ mod tests {
             jwt: None,
         };
         let mut client = Plex::new(http_client(), credential);
+        assert!(matches!(
+            client.verify_connection().await,
+            Err(Failure::Input(SECURE_SERVER_REQUIRED))
+        ));
         assert!(matches!(
             client.watching().await,
             Err(Failure::Input(SECURE_SERVER_REQUIRED))
