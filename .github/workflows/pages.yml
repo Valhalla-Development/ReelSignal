@@ -1,6 +1,10 @@
 name: Deploy website
 
 on:
+  pull_request:
+    paths:
+      - 'website/**'
+      - '.github/workflows/pages.yml'
   push:
     branches: [main]
     paths:
@@ -12,12 +16,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: github-pages
+  # A pull request check must never cancel a deployment from main.
+  group: ${{ github.event_name == 'pull_request' && format('pages-pr-{0}', github.event.pull_request.number) || 'github-pages' }}
   cancel-in-progress: true
 
 jobs:
   build:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v6
@@ -28,6 +33,7 @@ jobs:
           node-version: "24"
       - run: node --test website/download.test.cjs website/trakt/callback/callback.test.cjs
       - uses: actions/configure-pages@v5
+        if: github.event_name != 'pull_request'
       - name: Stage static site
         run: |
           mkdir -p public
@@ -36,10 +42,12 @@ jobs:
           mkdir -p public/trakt/callback
           cp website/trakt/callback/index.html website/trakt/callback/callback.js public/trakt/callback/
       - uses: actions/upload-pages-artifact@v4
+        if: github.event_name != 'pull_request'
         with:
           path: public
 
   deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-24.04
     permissions:
