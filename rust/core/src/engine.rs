@@ -832,8 +832,8 @@ impl Engine {
                     .ok_or("Select a server returned by Plex.")?;
                 let mut connected = false;
                 for credential in options.into_iter().take(4) {
-                    let mut client = plex::Plex::new(self.http.clone(), credential.clone());
-                    if client.watching().await.is_ok() {
+                    let client = plex::Plex::new(self.http.clone(), credential.clone());
+                    if client.verify_connection().await.is_ok() {
                         self.save_plex(credential, client).await?;
                         connected = true;
                         break;
@@ -853,8 +853,8 @@ impl Engine {
             } => {
                 let credential =
                     plex::Credentials::new(&server, &token, &username).map_err(display)?;
-                let mut client = plex::Plex::new(self.http.clone(), credential.clone());
-                client.watching().await.map_err(display)?;
+                let client = plex::Plex::new(self.http.clone(), credential.clone());
+                client.verify_connection().await.map_err(display)?;
                 self.save_plex(credential, client).await?;
             }
             Action::Kodi {
@@ -888,8 +888,12 @@ impl Engine {
                     jellyfin::Jellyfin::new_emby(self.http.clone(), credential.clone());
                 client.watching().await.map_err(display)?;
                 self.store()?
-                    .save_secret(storage::EMBY, &credential)
+                    .save_secret(
+                        storage::EMBY,
+                        client.refreshed_credential().unwrap_or(&credential),
+                    )
                     .map_err(display)?;
+                client.credential_saved();
                 self.emby = Some(client);
                 self.connection(Source::Emby, true);
                 self.restart().await;
@@ -976,29 +980,7 @@ impl Engine {
                     }
                 };
                 self.store()?.delete_secret(&account).map_err(display)?;
-                match source {
-                    Source::Plex => self.plex = None,
-                    Source::Jellyfin => self.jellyfin = None,
-                    Source::Emby => self.emby = None,
-                    Source::Kodi => self.kodi = None,
-                    Source::Trakt => {
-                        self.pending_trakt = None;
-                        self.trakt = None;
-                        self.trakt_failures = 0;
-                        self.cancel_trakt_sign_in();
-                    }
-                    Source::Nuvio => unreachable!(),
-                }
-                self.connection(source, false);
-                self.reports.remove(&source);
-                self.outage_deadlines.remove(&source);
-                self.state.playback_devices.remove(&source);
-                if self.state.settings.device_filters.contains_key(&source) {
-                    self.preferences(|settings| {
-                        settings.device_filters.remove(&source);
-                    })?;
-                }
-                self.restart().await;
+                self.finish_disconnect(source).await?;
             }
             Action::PlaybackDevice { source, device } => {
                 if !matches!(source, Source::Plex | Source::Jellyfin | Source::Emby) {
@@ -1191,6 +1173,40 @@ impl Engine {
         Ok(())
     }
 
+    async fn finish_disconnect(&mut self, source: Source) -> Result<(), String> {
+        match source {
+            Source::Plex => {
+                self.plex = None;
+                self.cancel_plex_pin();
+            }
+            Source::Jellyfin => {
+                self.jellyfin = None;
+                self.quick = None;
+                self.state.quick_code = None;
+                self.state.jellyfin_issue = None;
+            }
+            Source::Emby => self.emby = None,
+            Source::Kodi => self.kodi = None,
+            Source::Trakt => {
+                self.pending_trakt = None;
+                self.trakt = None;
+                self.trakt_failures = 0;
+                self.cancel_trakt_sign_in();
+            }
+            Source::Nuvio => unreachable!(),
+        }
+        self.connection(source, false);
+        // The credential has already been deleted. Cancel old provider tasks
+        // before any fallible cleanup so they cannot restore that connection.
+        self.restart().await;
+        if self.state.settings.device_filters.contains_key(&source) {
+            self.preferences(|settings| {
+                settings.device_filters.remove(&source);
+            })?;
+        }
+        Ok(())
+    }
+
     async fn restart(&mut self) {
         // An old provider result must never reappear after a disconnect,
         // credential/profile/device change, or new source selection.
@@ -1202,13 +1218,15 @@ impl Engine {
         let _ = self.discord.clear().await;
         self.discord = Discord::default();
         self.requeue_local();
-        self.next_trakt = Instant::now();
         self.next_discord = Some(Instant::now());
         self.discord_id.clear();
         self.state.discord_issue = None;
         self.state.discord_retry_at = None;
+        self.state.discord_preview = None;
+        self.pending_metadata = None;
         self.state.playback = None;
         self.state.metadata = Metadata::default();
+        self.state.message = "Nothing playing".into();
     }
 
     fn record(&self, category: &str, text: &str) {
@@ -1234,6 +1252,16 @@ impl Engine {
     }
 
     fn connection(&mut self, source: Source, available: bool) {
+        // Playback, discovered devices and retry deadlines belong to one
+        // account. Replacing it must leave other providers' backoff intact.
+        self.reports.remove(&source);
+        self.outage_deadlines.remove(&source);
+        self.state.playback_devices.remove(&source);
+        if let Some(schedule) = self.local_schedule.get_mut(&source) {
+            *schedule = LocalSchedule::new(Instant::now());
+        } else if source == Source::Trakt {
+            self.next_trakt = Instant::now();
+        }
         self.state.services.get_mut(&source).unwrap().connected = available;
         self.report(
             source,
@@ -1372,8 +1400,6 @@ impl Engine {
         self.pending_trakt = None;
         self.trakt = Some(token);
         self.trakt_failures = 0;
-        self.reports.remove(&Source::Trakt);
-        self.outage_deadlines.remove(&Source::Trakt);
         self.connection(Source::Trakt, true);
         self.state.trakt_issue = None;
         self.restart().await;
@@ -1448,8 +1474,6 @@ impl Engine {
                 self.trakt = None;
                 self.connection(Source::Trakt, false);
                 self.state.trakt_issue = Some(Failure::ExpiredTrakt.to_string());
-                self.reports.remove(&Source::Trakt);
-                self.outage_deadlines.remove(&Source::Trakt);
                 self.trakt_failures = 0;
                 if let Some(store) = &self.store {
                     let _ = store.delete_secret(&self.trakt_account());
@@ -1665,7 +1689,6 @@ impl Engine {
         } else {
             self.tracking_enabled.remove(&source);
             self.connection(source, false);
-            self.reports.remove(&source);
             self.tracking_expiry.remove(&source);
         }
     }
@@ -2102,6 +2125,91 @@ async fn privacy_changes_only_restrict_sharing_when_saving_fails() {
         assert!(engine.state.discord_preview.is_none());
         assert!(engine.state.playback.is_some());
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[tokio::test]
+async fn plex_selection_saves_only_the_working_candidate_in_the_fixture_store() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let dir = tempfile::tempdir().unwrap();
+    engine.store = Some(Store::for_test(dir.path()));
+    let (first, rejected) = crate::providers::fixture::serve(&[("401 Unauthorized", "{}")]);
+    let (second, accepted) =
+        crate::providers::fixture::serve(&[("200 OK", r#"{"MediaContainer":{}}"#)]);
+    engine.plex_candidates.push(plex::account::Server {
+        choice: plex::account::ServerChoice {
+            id: "selected".into(),
+            name: "Fixture".into(),
+        },
+        candidates: vec![
+            plex::Credentials::new(first.as_str(), "first", "viewer").unwrap(),
+            plex::Credentials::new(second.as_str(), "second", "viewer").unwrap(),
+        ],
+    });
+    engine
+        .apply(Action::PlexSelect {
+            server: "selected".into(),
+        })
+        .await
+        .unwrap();
+    let saved: plex::Credentials = engine
+        .store()
+        .unwrap()
+        .secret(storage::PLEX)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.server, second);
+    assert!(engine.plex_candidates.is_empty());
+    assert!(rejected.join().unwrap()[0].contains("x-plex-token: first"));
+    assert!(accepted.join().unwrap()[0].contains("x-plex-token: second"));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn disconnect_retires_old_tasks_even_when_filter_cleanup_fails() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let source = Source::Plex;
+    let mut item = demo_snapshot().playback.unwrap();
+    item.source = source;
+    engine.connection(source, true);
+    engine.store_report(source, Ok(Some(item.clone())));
+    engine.store_report(source, Err(Failure::Network("Plex")));
+    engine
+        .state
+        .settings
+        .device_filters
+        .insert(source, "old".into());
+    engine.state.playback_devices.insert(source, vec![]);
+    engine.state.playback = Some(item);
+    engine.state.discord_preview = Some(DiscordPreview {
+        application: "fixture".into(),
+        activity: serde_json::Value::Null,
+    });
+    engine.state.plex_signing_in = true;
+    let task = engine.pending_local.spawn(std::future::pending());
+    engine.local_tasks.insert(task.id(), source);
+    let backoff = Instant::now() + WAIT;
+    engine.next_trakt = backoff;
+    for provider in [source, Source::Kodi] {
+        engine
+            .local_schedule
+            .get_mut(&provider)
+            .unwrap()
+            .retry_until = Some(backoff);
+    }
+    // No store is available for the secondary settings write.
+    assert!(engine.finish_disconnect(source).await.is_err());
+    assert!(!engine.state.services[&source].connected);
+    assert!(!engine.state.plex_signing_in);
+    assert!(engine.pending_local.is_empty() && engine.local_tasks.is_empty());
+    assert!(engine.reports.is_empty() && engine.outage_deadlines.is_empty());
+    assert!(engine.state.playback_devices.is_empty());
+    assert!(engine.state.playback.is_none() && engine.state.discord_preview.is_none());
+    assert_eq!(engine.next_trakt, backoff);
+    assert_eq!(engine.local_schedule[&Source::Kodi].next, backoff);
+    assert!(engine.local_schedule[&source].retry_until.is_none());
+    tokio::task::yield_now().await;
+    assert!(task.is_finished());
 }
 
 #[cfg(test)]
