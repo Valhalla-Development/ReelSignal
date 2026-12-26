@@ -18,6 +18,22 @@ test('exactly nine installers, including a universal Mac package',()=>{
   for(const asset of ASSETS) assert.equal(chooseAsset(asset.os,asset.arch,asset.format),asset);
   assert.equal(chooseAsset('mac','aarch64','dmg'),chooseAsset('mac','x86_64','dmg'));
 });
+test('download URLs must match the selected version, package and origin exactly',()=>{
+  const asset=ASSETS[0], tag='v1.0.1', name='ReelSignal-'+tag+asset.suffix;
+  const origin='http://127.0.0.1:4321';
+  const expected='https://github.com/Valhalla-Development/ReelSignal/releases/download/'+tag+'/'+name;
+  const resolve=(url,preview=false)=>assetURL({tag_name:tag,local_preview:preview,
+    assets:[{name,browser_download_url:url}]},asset,origin);
+  assert.equal(resolve(expected),expected);
+  for(const wrong of [
+    expected.replace('/v1.0.1/','/v1.0.0/'), expected.replace(asset.suffix,ASSETS[1].suffix),
+    expected.replace('github.com','user@github.com'), expected+'?other', expected+'#other',
+  ]) assert.equal(resolve(wrong),null);
+  const local=origin+'/preview-downloads/'+name;
+  assert.equal(resolve(local),null);
+  assert.equal(resolve(local,true),local);
+  assert.equal(resolve(local+'?other',true),null);
+});
 test('only published releases with all nine matching assets are recommended',()=>{
   const make=(tag,prerelease=false)=>({tag_name:tag,prerelease,assets:ASSETS.map(a=>({name:'ReelSignal-'+tag+a.suffix,browser_download_url:'https://github.com/Valhalla-Development/ReelSignal/releases/download/'+tag+'/ReelSignal-'+tag+a.suffix}))});
   const old={tag_name:'v0.1',assets:[]};

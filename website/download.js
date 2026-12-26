@@ -34,15 +34,15 @@ function chooseAsset(os, arch, format) {
 }
 
 function assetURL(release, asset, previewOrigin = null) {
-  if (!release || !asset) return null;
-  const match = release.assets?.find(a=>a.name.startsWith('ReelSignal-v') && a.name.endsWith(asset.suffix)
-    && a.name === 'ReelSignal-'+release.tag_name+asset.suffix);
+  if (!asset || !Array.isArray(release?.assets) || !/^v[\w.-]+$/.test(release.tag_name)) return null;
+  const name = 'ReelSignal-'+release.tag_name+asset.suffix;
+  const match = release.assets.find(a=>a?.name===name);
   if (!match) return null;
   try {
     const url = new URL(match.browser_download_url);
-    if (url.origin==='https://github.com' && url.pathname.startsWith('/Valhalla-Development/ReelSignal/releases/download/')) return url.href;
+    if (url.href===REPO+'/releases/download/'+release.tag_name+'/'+name) return url.href;
     if (previewOrigin && release.local_preview === true && new URL(previewOrigin).hostname==='127.0.0.1'
-        && url.origin===previewOrigin && url.pathname==='/preview-downloads/'+encodeURIComponent(match.name)) return url.href;
+        && url.href===previewOrigin+'/preview-downloads/'+encodeURIComponent(name)) return url.href;
     return null;
   } catch { return null; }
 }
