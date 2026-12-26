@@ -459,7 +459,7 @@ pub struct Engine {
     quick: Option<Quick>,
     discord: Discord,
     update_quiescent: bool,
-    snoozed_title: Option<Playback>,
+    snoozed_titles: HashMap<Source, Playback>,
     reports: HashMap<Source, Playback>,
     outage_deadlines: HashMap<Source, Instant>,
     trakt_failures: u32,
@@ -521,7 +521,7 @@ impl Engine {
                 quick: None,
                 discord: Discord::default(),
                 update_quiescent: false,
-                snoozed_title: None,
+                snoozed_titles: HashMap::new(),
                 reports: HashMap::new(),
                 outage_deadlines: HashMap::new(),
                 trakt_failures: 0,
@@ -1060,7 +1060,12 @@ impl Engine {
                 let persisted = self.preferences(|settings| settings.snooze = Some(state));
                 self.state.settings.snooze = Some(state);
                 self.state.snooze_needs_resume = false;
-                self.snoozed_title = self.state.playback.clone();
+                self.snoozed_titles.clear();
+                if matches!(state, Snooze::UntilNextTitle)
+                    && let Some(item) = &self.state.playback
+                {
+                    self.snoozed_titles.insert(item.source, item.clone());
+                }
                 let _ = self.discord.clear().await;
                 self.state.discord_preview = None;
                 persisted?;
@@ -1888,22 +1893,12 @@ impl Engine {
             if let Some(previous) = &self.state.playback {
                 item.enrich_identity(previous);
             }
-            if let Some(snoozed) = &mut self.snoozed_title {
-                // The same provider item can gain or lose external IDs after
-                // a lookup or playback gap. Neither change should resume sharing.
-                if snoozed.same_provider_item(item) || item.enrich_identity(snoozed) {
-                    snoozed.clone_from(item);
-                }
-            }
         }
         if snooze_ended(
             self.state.settings.snooze,
             self.state.snooze_needs_resume,
-            self.snoozed_title
-                .as_ref()
-                .map(Playback::title_identity)
-                .as_deref(),
-            item.as_ref().map(Playback::title_identity).as_deref(),
+            &mut self.snoozed_titles,
+            item.as_ref(),
             current,
         ) {
             // Keep privacy active if writing the updated preference fails.
@@ -1998,7 +1993,7 @@ impl Engine {
     fn end_snooze(&mut self) -> Result<(), String> {
         self.preferences(|settings| settings.snooze = None)?;
         self.state.snooze_needs_resume = false;
-        self.snoozed_title = None;
+        self.snoozed_titles.clear();
         Ok(())
     }
 
@@ -2736,15 +2731,36 @@ async fn cancelling_trakt_device_sign_in_aborts_its_pending_task() {
 fn snooze_ended(
     snooze: Option<Snooze>,
     needs_resume: bool,
-    previous: Option<&str>,
-    playing: Option<&str>,
+    previous: &mut HashMap<Source, Playback>,
+    playing: Option<&Playback>,
     now: i64,
 ) -> bool {
     match snooze {
-        Some(Snooze::Timed { until }) => now >= until,
-        Some(Snooze::UntilNextTitle) => !needs_resume && playing.is_some() && playing != previous,
-        None => false,
+        Some(Snooze::Timed { until }) => return now >= until,
+        Some(Snooze::UntilNextTitle) if !needs_resume => {}
+        _ => return false,
     }
+    let Some(item) = playing else { return false };
+    // Remember one identity per provider for this snooze only. A fallback
+    // can report the same episode while another server loses its external IDs.
+    let mut next = item.clone();
+    if let Some(prior) = previous.get(&item.source)
+        && prior.same_provider_item(item)
+    {
+        if next.valid_imdb().is_none() {
+            next.imdb.clone_from(&prior.imdb);
+        }
+        if next.valid_tmdb().is_none() {
+            next.tmdb = prior.tmdb;
+        }
+    } else if !previous
+        .values()
+        .any(|prior| next.enrich_identity(prior) || prior.title_identity() == next.title_identity())
+    {
+        return true;
+    }
+    previous.insert(next.source, next);
+    false
 }
 
 #[cfg(test)]
@@ -2768,8 +2784,13 @@ async fn snooze_survives_provider_id_changes_and_gaps_until_a_different_episode(
     for (source, imdb, tmdb) in [
         (Source::Plex, Some("tt1234567"), None),
         (Source::Plex, None, None),
+        // A server can lose its Guid before Trakt reports the same episode.
+        (Source::Trakt, Some("tt1234567"), None),
+        (Source::Plex, None, None),
         (Source::Plex, Some("tt1234567"), Some(101)),
         (Source::Jellyfin, None, Some(101)),
+        (Source::Jellyfin, None, None),
+        (Source::Plex, Some("tt1234567"), None),
     ] {
         engine.store_report(item.source, Ok(None));
         engine.refresh_presence().await;
@@ -2797,14 +2818,18 @@ async fn snooze_survives_provider_id_changes_and_gaps_until_a_different_episode(
 #[test]
 fn snooze_expires_at_the_deadline_or_the_next_distinct_title() {
     let timed = Some(Snooze::Timed { until: 101 });
-    assert!(!snooze_ended(timed, false, None, None, 100));
-    assert!(snooze_ended(timed, false, None, None, 101));
+    let mut previous = HashMap::new();
+    assert!(!snooze_ended(timed, false, &mut previous, None, 100));
+    assert!(snooze_ended(timed, false, &mut previous, None, 101));
     let title = Some(Snooze::UntilNextTitle);
-    assert!(!snooze_ended(title, false, Some("A"), None, 100));
-    assert!(!snooze_ended(title, false, Some("A"), Some("A"), 100));
-    assert!(snooze_ended(title, false, Some("A"), Some("B"), 100));
-    assert!(snooze_ended(title, false, None, Some("A"), 100));
-    assert!(!snooze_ended(title, true, None, Some("B"), 100));
+    let mut item = demo_snapshot().playback.unwrap();
+    assert!(snooze_ended(title, false, &mut previous, Some(&item), 100));
+    assert!(!snooze_ended(title, true, &mut previous, Some(&item), 100));
+    previous.insert(item.source, item.clone());
+    assert!(!snooze_ended(title, false, &mut previous, None, 100));
+    assert!(!snooze_ended(title, false, &mut previous, Some(&item), 100));
+    item.title = "Another show".into();
+    assert!(snooze_ended(title, false, &mut previous, Some(&item), 100));
 }
 
 fn validated_id(value: &str, default: &str) -> Result<String, String> {
