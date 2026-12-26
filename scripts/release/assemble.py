@@ -126,6 +126,18 @@ def verify_windows_payload(installer, architecture):
                 raise ValueError("The NSIS payload architecture or Windows GUI subsystem is incorrect.")
 
 
+def verify_appimage(image, architecture):
+    # The AppImage runtime is a little-endian ELF64 executable. Check its
+    # type 2 marker and e_machine before signing it for a particular CPU.
+    with image.open("rb") as source:
+        header = source.read(64)
+    if len(header) != 64 or header[:7] != b"\x7fELF\x02\x01\x01" or header[8:11] != b"AI\x02":
+        raise ValueError("Expected a type 2 ELF64 AppImage.")
+    (machine,) = struct.unpack_from("<H", header, 18)
+    if machine != {"aarch64": 0xB7, "x86_64": 0x3E}[architecture]:
+        raise ValueError("AppImage architecture does not match its manifest key.")
+
+
 def stage(args):
     current = version()
     output = args.output
@@ -148,6 +160,8 @@ def stage(args):
             shutil.copy2(source, signed)
         if kind == "nsis":
             verify_windows_payload(signed, architecture)
+        if kind == "appimage":
+            verify_appimage(signed, architecture)
         if kind == "rpm":
             metadata = subprocess.check_output(["rpm", "-qp", "--qf", "%{VERSION} %{ARCH}", signed], text=True)
             if metadata != f"{current.replace('-', '~', 1)} {architecture}":

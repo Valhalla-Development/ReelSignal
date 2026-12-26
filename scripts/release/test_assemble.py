@@ -5,11 +5,36 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 import assemble
 
 
 class ReleaseAssemblyTests(unittest.TestCase):
+    def test_appimage_machine_must_match_the_target_before_signing(self):
+        for arch, machine in (("x86_64", 0x3E), ("aarch64", 0xB7)):
+            with self.subTest(arch=arch), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                platform = f"linux-{arch}"
+                folder = root / "appimage"
+                folder.mkdir()
+                source = folder / f"ReelSignal_{assemble.version()}_fixture.AppImage"
+                header = bytearray(64)
+                header[:7] = b"\x7fELF\x02\x01\x01"
+                header[8:11] = b"AI\x02"
+                header[18:20] = machine.to_bytes(2, "little")
+                source.write_bytes(header)
+                assemble.verify_appimage(source, arch)
+                wrong = header.copy()
+                wrong[18:20] = (0xB7 if arch == "x86_64" else 0x3E).to_bytes(2, "little")
+                for index, payload in enumerate((wrong, header[:20], bytes(64), header.replace(b"AI", b"__"))):
+                    source.write_bytes(payload)
+                    args = SimpleNamespace(platform=platform, bundle=root, output=root / str(index))
+                    with patch.dict(assemble.TARGETS, {platform: ("appimage.AppImage",)}), patch.object(assemble, "cli") as signer:
+                        with self.assertRaisesRegex(ValueError, "AppImage"):
+                            assemble.stage(args)
+                        signer.assert_not_called()
+
     def make_packages(self, root):
         version = assemble.version()
         names = assemble.expected_update_names(version)
