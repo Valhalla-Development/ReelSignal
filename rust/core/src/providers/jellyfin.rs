@@ -437,6 +437,11 @@ impl Jellyfin {
             return;
         };
         while !changes.is_closed() {
+            // Validate the stored URL before even a public probe. URL userinfo
+            // could otherwise be sent as HTTP authentication by the client.
+            let Some(request) = self.socket_request() else {
+                return;
+            };
             if let Some(id) = credential.server_id.as_deref()
                 && discovery::public_id(&self.http, &self.server, self.source)
                     .await
@@ -446,9 +451,6 @@ impl Jellyfin {
                 tokio::time::sleep(Duration::from_secs(30)).await;
                 continue;
             }
-            let Some(request) = self.socket_request() else {
-                return;
-            };
             let config = WebSocketConfig::default()
                 .max_message_size(Some(2 * 1024 * 1024))
                 .max_frame_size(Some(512 * 1024));
@@ -904,6 +906,35 @@ mod tests {
             listener.accept().unwrap_err().kind(),
             std::io::ErrorKind::WouldBlock
         );
+    }
+
+    #[tokio::test]
+    async fn saved_invalid_jellyfin_addresses_cannot_trigger_a_socket_identity_probe() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let server = Url::parse(&format!(
+            "http://fixture@{}",
+            listener.local_addr().unwrap()
+        ))
+        .unwrap();
+        let client = Jellyfin::new(
+            http_client(),
+            Credentials {
+                server,
+                device_id: "fixture-device".into(),
+                access_token: "fixture-token".into(),
+                user_id: "viewer".into(),
+                server_id: Some("fixture-server".into()),
+            },
+        );
+        let (sender, _receiver) = tokio::sync::mpsc::channel(1);
+        let result =
+            tokio::time::timeout(Duration::from_secs(1), client.playback_hints(sender)).await;
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
+        assert!(result.is_ok());
     }
 
     #[tokio::test]
