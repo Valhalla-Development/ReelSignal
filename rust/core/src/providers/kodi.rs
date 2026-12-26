@@ -144,7 +144,7 @@ pub struct Kodi {
 impl Kodi {
     pub fn new(http: Client, credential: Credentials) -> Self {
         Self {
-            http,
+            http: super::media_client(http, &credential.server),
             credential,
             shows: Arc::default(),
         }

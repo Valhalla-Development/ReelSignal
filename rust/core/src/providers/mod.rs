@@ -65,13 +65,87 @@ pub(crate) fn remember_device(
     }
 }
 
-pub fn http_client() -> Client {
+fn client_builder() -> reqwest::ClientBuilder {
     Client::builder()
         .user_agent(concat!("ReelSignal/", env!("CARGO_PKG_VERSION")))
-        .timeout(Duration::from_secs(5))
         .redirect(reqwest::redirect::Policy::none())
+}
+
+pub fn http_client() -> Client {
+    client_builder()
+        .timeout(Duration::from_secs(5))
         .build()
         .expect("Rustls HTTP client configuration")
+}
+
+fn media_builder(server: &Url) -> reqwest::ClientBuilder {
+    // Cleartext credentials are allowed only on a direct local connection.
+    // A system or environment proxy could otherwise receive them off-LAN.
+    if server.scheme() == "http" {
+        client_builder().no_proxy()
+    } else {
+        client_builder()
+    }
+}
+
+fn media_client(http: Client, server: &Url) -> Client {
+    if server.scheme() == "https" {
+        return http;
+    }
+    media_builder(server)
+        .timeout(Duration::from_secs(5))
+        .build()
+        .expect("Local media HTTP client configuration")
+}
+
+#[tokio::test]
+async fn local_media_logins_and_polls_bypass_http_proxies() {
+    let proxy = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    proxy.set_nonblocking(true).unwrap();
+    let http = Client::builder()
+        .proxy(reqwest::Proxy::http(format!("http://{}", proxy.local_addr().unwrap())).unwrap())
+        .timeout(Duration::from_secs(1))
+        .build()
+        .unwrap();
+    let login = r#"{"AccessToken":"fixture","User":{"Id":"user"}}"#;
+    let (url, worker) = fixture::serve(&[
+        ("200 OK", r#"{"MediaContainer":{}}"#),
+        ("200 OK", login),
+        ("200 OK", "[]"),
+        ("200 OK", login),
+        ("200 OK", "[]"),
+        ("200 OK", r#"{"id":1,"result":[]}"#),
+    ]);
+    let plex = plex::Credentials::new(url.as_str(), "fixture", "user").unwrap();
+    plex::Plex::new(http.clone(), plex)
+        .verify_connection()
+        .await
+        .unwrap();
+    for emby in [false, true] {
+        let login = if emby {
+            jellyfin::Jellyfin::sign_in_emby
+        } else {
+            jellyfin::Jellyfin::sign_in
+        };
+        let open = if emby {
+            jellyfin::Jellyfin::new_emby
+        } else {
+            jellyfin::Jellyfin::new
+        };
+        let credentials = login(http.clone(), url.as_str())
+            .unwrap()
+            .authenticate_password("user", "fixture")
+            .await
+            .unwrap();
+        open(http.clone(), credentials).watching().await.unwrap();
+    }
+    let kodi = kodi::Credentials::new(url.as_str(), "user".into(), "fixture".into()).unwrap();
+    kodi::Kodi::new(http, kodi).watching().await.unwrap();
+    assert_eq!(worker.join().unwrap().len(), 6);
+    assert_eq!(
+        proxy.accept().unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock
+    );
 }
 
 fn server_url(value: &str) -> Option<Url> {

@@ -142,7 +142,7 @@ impl Jellyfin {
             server = append(&server, &["emby"]);
         }
         Ok(Self {
-            http,
+            http: super::media_client(http, &server),
             source,
             server,
             device_id: Uuid::new_v4().to_string(),
@@ -164,7 +164,7 @@ impl Jellyfin {
 
     fn new_for(http: Client, credential: Credentials, source: Source) -> Self {
         Self {
-            http,
+            http: super::media_client(http, &credential.server),
             source,
             server: credential.server.clone(),
             device_id: credential.device_id.clone(),

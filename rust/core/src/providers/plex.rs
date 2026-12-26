@@ -107,7 +107,7 @@ pub struct Plex {
 impl Plex {
     pub fn new(http: Client, credential: Credentials) -> Self {
         Self {
-            http,
+            http: super::media_client(http, &credential.server),
             credential,
             ids: HashMap::new(),
             devices: Vec::new(),
@@ -210,10 +210,8 @@ impl Plex {
         if !credentialed_server(&self.credential.server) {
             return;
         }
-        let Ok(client) = Client::builder()
-            .user_agent(concat!("ReelSignal/", env!("CARGO_PKG_VERSION")))
+        let Ok(client) = super::media_builder(&self.credential.server)
             .connect_timeout(std::time::Duration::from_secs(5))
-            .redirect(reqwest::redirect::Policy::none())
             .build()
         else {
             return;
