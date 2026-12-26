@@ -1036,7 +1036,9 @@ impl Engine {
             }
             Action::Source { source } => {
                 self.preferences(|prefs| prefs.source = source)?;
-                self.restart().await;
+                // Reports and pending polls belong to their provider, not the
+                // presentation choice. Re-evaluate priority and expiry in place.
+                self.refresh_presence().await;
             }
             Action::Snooze { duration } => {
                 let state = match duration {
@@ -1128,7 +1130,7 @@ impl Engine {
                     prefs.movie_id = movie;
                     prefs.series_id = series;
                 })?;
-                self.restart().await;
+                self.refresh_presence().await;
             }
             Action::Metadata { omdb, tmdb } => {
                 let mut keys = self.credentials.clone();
@@ -1153,7 +1155,7 @@ impl Engine {
                     self.state.keys.1 || !self.bundled_tmdb.trim().is_empty();
                 self.pending_metadata = None;
                 self.cache.clear();
-                self.restart().await;
+                self.refresh_presence().await;
             }
             Action::ExportDiagnostics { include_media } => {
                 use std::fmt::Write;
@@ -1254,7 +1256,7 @@ impl Engine {
 
     async fn restart(&mut self) {
         // An old provider result must never reappear after a disconnect,
-        // credential/profile/device change, or new source selection.
+        // credential/profile change, or device filter change.
         self.pending_local = JoinSet::new();
         self.local_tasks.clear();
         self.plex_events = None;
@@ -2715,6 +2717,50 @@ async fn pending_trakt_poll_does_not_delay_tracking_or_restart() {
     worker.await.unwrap();
     tokio::task::yield_now().await;
     assert!(abort.is_finished());
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn changing_presence_settings_keeps_provider_streams_and_selects_live_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    engine.store = Some(Store::for_test(dir.path()));
+    engine.update_quiescent = true;
+    engine.state.settings.sharing = false;
+    let mut item = demo_snapshot().playback.unwrap();
+    for source in [Source::Plex, Source::Kodi] {
+        item.source = source;
+        engine.store_report(source, Ok(Some(item.clone())));
+    }
+    let stream = tokio::spawn(std::future::pending());
+    let stream_id = stream.id();
+    engine.plex_events = Some(ProviderEventTask(stream));
+    let task = engine.pending_local.spawn(std::future::pending());
+    engine.local_tasks.insert(task.id(), Source::Plex);
+    let deadline = Instant::now() + Duration::from_secs(8);
+    engine.local_schedule.get_mut(&Source::Plex).unwrap().next = deadline;
+    for (source, expected) in [
+        (Some(Source::Kodi), Some(Source::Kodi)),
+        (Some(Source::Jellyfin), None),
+        (None, Some(Source::Plex)),
+    ] {
+        engine.apply(Action::Source { source }).await.unwrap();
+        assert_eq!(
+            engine.state.playback.as_ref().map(|item| item.source),
+            expected
+        );
+    }
+    engine
+        .apply(Action::DiscordIds {
+            movie: "1234".into(),
+            series: "5678".into(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(engine.state.playback.unwrap().source, Source::Plex);
+    assert_eq!(engine.plex_events.as_ref().unwrap().0.id(), stream_id);
+    assert!(engine.local_tasks.contains_key(&task.id()));
+    assert_eq!(engine.local_schedule[&Source::Plex].next, deadline);
 }
 
 #[cfg(test)]
