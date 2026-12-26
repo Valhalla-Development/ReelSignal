@@ -2,7 +2,7 @@ use super::{Failure, append, decode, status_error};
 use crate::{Content, Playback, Source, now};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use chrono::DateTime;
-use reqwest::{Client, StatusCode};
+use reqwest::{Client, Method, RequestBuilder, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -239,10 +239,20 @@ impl Trakt {
         }
     }
 
+    fn request(&self, method: Method, url: Url) -> RequestBuilder {
+        self.http
+            .request(method, url)
+            .header("Content-Type", "application/json")
+            .header("trakt-api-version", "2")
+            .header("trakt-api-key", &self.client_id)
+    }
+
     pub async fn device_code(&self) -> Result<DeviceGrant, Failure> {
         let response = self
-            .http
-            .post(append(&self.auth, &["oauth", "device", "code"]))
+            .request(
+                Method::POST,
+                append(&self.auth, &["oauth", "device", "code"]),
+            )
             .json(&json!({"client_id": self.client_id}))
             .send()
             .await
@@ -266,8 +276,10 @@ impl Trakt {
                 return Err(expired());
             }
             let response = self
-                .http
-                .post(append(&self.auth, &["oauth", "device", "token"]))
+                .request(
+                    Method::POST,
+                    append(&self.auth, &["oauth", "device", "token"]),
+                )
                 .timeout(remaining.min(Duration::from_secs(5)))
                 .json(&json!({"code": grant.device_code, "client_id": self.client_id}))
                 .send()
@@ -296,17 +308,19 @@ impl Trakt {
                         "Trakt sign-in was denied. Start again in Settings.",
                     ));
                 }
-                429 => {
+                429 | 500..=599 => {
                     let retry = match status_error(&response, NAME) {
                         Failure::Http { retry_after, .. } => retry_after.unwrap_or_default(),
                         _ => Duration::ZERO,
                     };
+                    if response.status() == StatusCode::TOO_MANY_REQUESTS {
+                        grant.interval = grant.interval.saturating_add(Duration::from_secs(5));
+                    }
                     grant.interval = grant
                         .interval
-                        .saturating_add(Duration::from_secs(5))
-                        .max(retry);
+                        .max(retry)
+                        .max(overload_delay(response.status()));
                 }
-                500..=599 => {}
                 _ => return Err(status_error(&response, NAME)),
             }
         }
@@ -328,8 +342,7 @@ impl Trakt {
     async fn token(&self, mut parameters: Value) -> Result<Token, Failure> {
         parameters["client_id"] = json!(self.client_id);
         let response = self
-            .http
-            .post(append(&self.auth, &["oauth", "token"]))
+            .request(Method::POST, append(&self.auth, &["oauth", "token"]))
             .timeout(Duration::from_secs(15))
             .json(&parameters)
             .send()
@@ -337,11 +350,15 @@ impl Trakt {
             .map_err(|_| Failure::Network(NAME))?;
         if !response.status().is_success() {
             let fallback = status_error(&response, NAME);
-            if response.status() == StatusCode::UNAUTHORIZED
-                || decode::<Value>(response, NAME)
-                    .await
-                    .ok()
-                    .is_some_and(|body| body["error"] == "invalid_grant")
+            // Only a rejected OAuth grant invalidates the saved refresh token.
+            // An API client rejection or a proxy error can also produce a 401.
+            if matches!(
+                response.status(),
+                StatusCode::BAD_REQUEST | StatusCode::UNAUTHORIZED
+            ) && decode::<Value>(response, NAME)
+                .await
+                .ok()
+                .is_some_and(|body| body["error"] == "invalid_grant")
             {
                 return Err(Failure::ExpiredTrakt);
             }
@@ -365,7 +382,8 @@ impl Trakt {
                     status,
                     retry_after: None,
                     ..
-                }) if status.is_server_error() || status == StatusCode::REQUEST_TIMEOUT => {}
+                }) if status == StatusCode::REQUEST_TIMEOUT
+                    || (status.is_server_error() && overload_delay(status).is_zero()) => {}
                 result => return result,
             }
             tokio::time::sleep(Duration::from_millis(delay)).await;
@@ -375,13 +393,10 @@ impl Trakt {
 
     async fn watch_once(&self, token: &Token) -> Result<Option<Playback>, Failure> {
         let response = self
-            .http
-            .get(append(&self.api, &["users", "me", "watching"]))
+            .request(Method::GET, append(&self.api, &["users", "me", "watching"]))
             .query(&[("extended", "full")])
             .timeout(Duration::from_secs(10))
             .bearer_auth(&token.access_token)
-            .header("trakt-api-version", "2")
-            .header("trakt-api-key", &self.client_id)
             .send()
             .await
             .map_err(|_| Failure::Network(NAME))?;
@@ -394,6 +409,16 @@ impl Trakt {
             }
             _ => Err(status_error(&response, NAME)),
         }
+    }
+}
+
+// Trakt asks clients to wait 30 seconds for overloaded servers. Playback
+// polling already has that minimum backoff in the engine.
+fn overload_delay(status: StatusCode) -> Duration {
+    if matches!(status.as_u16(), 502..=504) {
+        Duration::from_secs(30)
+    } else {
+        Duration::ZERO
     }
 }
 
@@ -597,10 +622,86 @@ mod tests {
         assert!(requests[2].1.duration_since(requests[1].1) >= Duration::from_millis(950));
     }
 
+    fn saved_token() -> Token {
+        Token {
+            access_token: "fixture-token".into(),
+            refresh_token: "fixture-refresh".into(),
+            created_at: 0.0,
+            expires_in: 0.0,
+        }
+    }
+
+    #[tokio::test]
+    async fn refresh_distinguishes_rejected_grants_from_other_failures() {
+        let (base, server) = serve(&[
+            ("401 Unauthorized", r#"{"error":"invalid_client"}"#),
+            ("503 Service Unavailable", r#"{"error":"invalid_grant"}"#),
+            ("400 Bad Request", r#"{"error":"invalid_grant"}"#),
+            ("429 Too Many Requests\r\nRetry-After: 120", "{}"),
+        ]);
+        let mut trakt = Trakt::new(http_client(), "fixture-client".into());
+        trakt.auth = base;
+        let token = saved_token();
+        assert!(matches!(
+            trakt.refresh(&token).await,
+            Err(Failure::Unauthorized(NAME))
+        ));
+        assert!(matches!(
+            trakt.refresh(&token).await,
+            Err(Failure::Http {
+                status: StatusCode::SERVICE_UNAVAILABLE,
+                ..
+            })
+        ));
+        assert!(matches!(
+            trakt.refresh(&token).await,
+            Err(Failure::ExpiredTrakt)
+        ));
+        assert!(matches!(trakt.refresh(&token).await, Err(Failure::Http {
+            status: StatusCode::TOO_MANY_REQUESTS, retry_after: Some(delay), ..
+        }) if delay == Duration::from_secs(120)));
+        assert!(server.join().unwrap().iter().all(|request| {
+            request.starts_with("POST /proxy/oauth/token ")
+                && request.contains("trakt-api-key: fixture-client")
+                && request.contains("trakt-api-version: 2")
+        }));
+    }
+
+    #[tokio::test]
+    async fn watching_defers_overload_retries_to_the_scheduler() {
+        let (base, server) = serve(&[
+            ("503 Service Unavailable", "{}"),
+            ("401 Unauthorized", "{}"),
+            ("204 No Content", ""),
+        ]);
+        let mut trakt = Trakt::new(http_client(), "fixture-client".into());
+        trakt.api = base;
+        let token = saved_token();
+        assert!(matches!(
+            trakt.watching(&token).await,
+            Err(Failure::Http {
+                status: StatusCode::SERVICE_UNAVAILABLE,
+                ..
+            })
+        ));
+        assert!(matches!(
+            trakt.watching(&token).await,
+            Err(Failure::ExpiredTrakt)
+        ));
+        assert!(trakt.watching(&token).await.unwrap().is_none());
+        assert!(
+            server
+                .join()
+                .unwrap()
+                .iter()
+                .all(|request| request.contains("content-type: application/json"))
+        );
+    }
+
     #[tokio::test]
     async fn watching_retries_transient_errors_and_uses_episode_runtime() {
         let (base, server) = serve(&[
-            ("503 Service Unavailable", "{}"),
+            ("408 Request Timeout", "{}"),
             (
                 "200 OK",
                 r#"{"started_at":"2099-01-01T00:00:00Z","expires_at":"2099-01-01T00:30:00.001Z",
@@ -610,12 +711,7 @@ mod tests {
         ]);
         let mut trakt = Trakt::new(http_client(), "fixture-client".into());
         trakt.api = base;
-        let token = Token {
-            access_token: "fixture-token".into(),
-            refresh_token: "fixture-refresh".into(),
-            created_at: 0.0,
-            expires_in: 0.0,
-        };
+        let token = saved_token();
         let playing = trakt.watching(&token).await.unwrap().unwrap();
         let requests = server.join().unwrap();
         assert!(requests[1].contains("authorization: Bearer fixture-token"));
