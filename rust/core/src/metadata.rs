@@ -99,24 +99,15 @@ impl Lookup {
     }
 
     pub async fn get(&self, playback: &Playback) -> Details {
-        let (imdb, tmdb) = tokio::join!(self.imdb(playback), self.tmdb(playback));
-        let transient = imdb.is_err()
-            || match &tmdb {
-                Err(Failure::Input(_))
-                | Err(Failure::Http {
-                    status: StatusCode::NOT_FOUND,
-                    ..
-                })
-                | Ok(_) => false,
-                Err(_) => true,
-            };
-        let mut metadata = match tmdb {
-            Ok(metadata) => metadata,
-            Err(error) => Metadata {
-                artwork_issue: Some(artwork_error(&error)),
-                ..Default::default()
-            },
-        };
+        let mut metadata = Metadata::default();
+        let (imdb, tmdb) = tokio::join!(self.imdb(playback), self.tmdb(playback, &mut metadata));
+        let transient = imdb.is_err() || tmdb.as_ref().is_err_and(retry_tmdb);
+        if let Err(error) = tmdb
+            && metadata.poster.is_none()
+            && metadata.still.is_none()
+        {
+            metadata.artwork_issue = Some(artwork_error(&error));
+        }
         let rating_log = if matches!(playback.content, Content::Movie) {
             let message = match imdb {
                 Ok(Some(value)) => {
@@ -177,11 +168,11 @@ impl Lookup {
             .filter(|r| (1.0..=10.0).contains(r)))
     }
 
-    async fn tmdb(&self, playback: &Playback) -> Result<Metadata, Failure> {
+    async fn tmdb(&self, playback: &Playback, metadata: &mut Metadata) -> Result<(), Failure> {
         if self.credentials.tmdb_key.is_empty() {
-            return Ok(Metadata::default());
+            return Ok(());
         }
-        let mut metadata = match playback.content {
+        match playback.content {
             Content::Movie => {
                 let movie: Movie = if let Some(id) = playback.valid_tmdb() {
                     self.tmdb_request(&["movie", &id.to_string()], false)
@@ -202,12 +193,9 @@ impl Lookup {
                         movie.vote_count.unwrap_or_default() > 0 && *value > 0.0 && *value <= 10.0
                     })
                     .map(|value| Rating { value, tmdb: true });
-                Metadata {
-                    title: movie.title,
-                    poster: image(movie.poster_path.as_deref()),
-                    rating,
-                    ..Default::default()
-                }
+                metadata.title = movie.title;
+                metadata.poster = image(movie.poster_path.as_deref());
+                metadata.rating = rating;
             }
             Content::Episode { season, number, .. } => {
                 let id = if let Some(id) = playback.valid_tmdb() {
@@ -228,36 +216,43 @@ impl Lookup {
                     self.tmdb_request::<Show>(&show_path, false),
                     self.tmdb_request::<Season>(&season_path, false)
                 );
-                let season = season?;
-                let episode = season
-                    .episodes
+                // Keep either successful reply. A transient failure on the other
+                // endpoint still needs the shorter retry interval.
+                if let Ok(show) = &show {
+                    metadata.title.clone_from(&show.name);
+                    metadata.year = show
+                        .first_air_date
+                        .as_deref()
+                        .and_then(|date| date.split_once('-'))
+                        .and_then(|(year, _)| year.parse().ok());
+                    metadata.poster = image(show.poster_path.as_deref());
+                }
+                if let Ok(season) = &season {
+                    if let Some(poster) = image(season.poster_path.as_deref()) {
+                        metadata.poster = Some(poster);
+                    }
+                    if let Some(episode) = season
+                        .episodes
+                        .iter()
+                        .find(|episode| episode.episode_number == number)
+                    {
+                        metadata.still = image(episode.still_path.as_deref());
+                        metadata.episode_title.clone_from(&episode.name);
+                    }
+                }
+                if let Some(error) = [show.err(), season.err()]
                     .into_iter()
-                    .find(|episode| episode.episode_number == number);
-                let show = show.ok();
-                let year = show
-                    .as_ref()
-                    .and_then(|show| show.first_air_date.as_deref())
-                    .and_then(|date| date.split_once('-'))
-                    .and_then(|(year, _)| year.parse().ok());
-                Metadata {
-                    year,
-                    poster: image(season.poster_path.as_deref())
-                        .or_else(|| image(show.as_ref()?.poster_path.as_deref())),
-                    title: show.and_then(|show| show.name),
-                    still: image(
-                        episode
-                            .as_ref()
-                            .and_then(|episode| episode.still_path.as_deref()),
-                    ),
-                    episode_title: episode.and_then(|episode| episode.name),
-                    ..Default::default()
+                    .flatten()
+                    .max_by_key(retry_tmdb)
+                {
+                    return Err(error);
                 }
             }
         };
         if metadata.poster.is_none() && metadata.still.is_none() {
             metadata.artwork_issue = Some(NO_ART.into());
         }
-        Ok(metadata)
+        Ok(())
     }
 
     async fn tmdb_request<T: DeserializeOwned>(
@@ -366,6 +361,17 @@ impl Lookup {
 
 const NO_ART: &str = "TMDB has no artwork for this title.";
 const MISSING_ID: &str = "The playback service did not provide an ID TMDB can use.";
+
+fn retry_tmdb(error: &Failure) -> bool {
+    !matches!(
+        error,
+        Failure::Input(_)
+            | Failure::Http {
+                status: StatusCode::NOT_FOUND,
+                ..
+            }
+    )
+}
 
 fn artwork_error(error: &Failure) -> String {
     match error {
@@ -512,10 +518,76 @@ mod tests {
         assert!(missing.rating_log.unwrap().starts_with("No IMDb ID"));
         item.tmdb = Some(0);
         item.imdb = Some("tt1234567".into());
-        let movie = lookup.tmdb(&item).await.unwrap();
+        let mut movie = Metadata::default();
+        lookup.tmdb(&item, &mut movie).await.unwrap();
         assert_eq!(movie.title.as_deref(), Some("Fixture"));
         let requests = worker.join().unwrap();
         assert!(requests[0].starts_with("GET /proxy/find/tt1234567?"));
+    }
+
+    #[tokio::test]
+    async fn partial_tmdb_episode_replies_keep_available_artwork_and_retry_soon() {
+        let item = Playback {
+            source: Source::Plex,
+            title: "Fixture".into(),
+            year: None,
+            imdb: None,
+            tmdb: Some(42),
+            content: Content::Episode {
+                season: 3,
+                number: 7,
+                title: None,
+            },
+            link: Url::parse("https://example.test/title").unwrap(),
+            start: 0,
+            end: 200,
+            paused_at: None,
+            item_id: None,
+        };
+        // Each body satisfies just one of the two concurrent request schemas.
+        // Returning it twice keeps the fixture independent of arrival order.
+        for (body, title, episode, file) in [
+            (
+                r#"{"id":42,"name":"Show","poster_path":"/show.jpg"}"#,
+                Some("Show"),
+                None,
+                "show.jpg",
+            ),
+            (
+                r#"{"poster_path":"/season.jpg","episodes":[{"episode_number":7,"name":"Episode"}]}"#,
+                None,
+                Some("Episode"),
+                "season.jpg",
+            ),
+        ] {
+            let (endpoint, task) = serve(&[("200 OK", body); 2]);
+            let mut lookup = Lookup::new(
+                http_client(),
+                Credentials::default(),
+                "en".into(),
+                "fixture",
+            );
+            lookup.tmdb = endpoint;
+            let details = lookup.get(&item).await;
+            assert_eq!(details.metadata.title.as_deref(), title);
+            assert_eq!(details.metadata.episode_title.as_deref(), episode);
+            assert!(details.metadata.poster.unwrap().ends_with(file));
+            assert!(details.metadata.artwork_issue.is_none());
+            assert_eq!(details.ttl, Duration::from_secs(60));
+            assert_eq!(task.join().unwrap().len(), 2);
+        }
+        let (endpoint, task) = serve(&[("404 Not Found", "{}"), ("503 Service Unavailable", "{}")]);
+        let mut lookup = Lookup::new(
+            http_client(),
+            Credentials::default(),
+            "en".into(),
+            "fixture",
+        );
+        lookup.tmdb = endpoint;
+        let details = lookup.get(&item).await;
+        assert!(details.metadata.artwork_issue.unwrap().contains("503"));
+        assert_eq!(details.ttl, Duration::from_secs(60));
+        assert_eq!(task.join().unwrap().len(), 2);
     }
 
     #[tokio::test]
