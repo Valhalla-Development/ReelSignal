@@ -188,6 +188,14 @@ pub struct Store {
 }
 
 impl Store {
+    #[cfg(test)]
+    pub(crate) fn for_test(path: &std::path::Path) -> Self {
+        Self {
+            path: path.join("config"),
+            logs: path.join("logs"),
+        }
+    }
+
     pub fn standard() -> Result<Self, Error> {
         let dirs = BaseDirs::new().ok_or(Error::Settings)?;
         let (path, logs) = if cfg!(target_os = "macos") {
@@ -209,7 +217,16 @@ impl Store {
 
     pub fn settings(&self) -> Result<Settings, Error> {
         match File::open(self.path.join("settings.json")) {
-            Ok(file) => serde_json::from_reader(file.take(MAX_BYTES)).map_err(|_| Error::Settings),
+            Ok(file) => {
+                let mut bytes = Vec::new();
+                file.take(MAX_BYTES + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|_| Error::Settings)?;
+                if bytes.len() as u64 > MAX_BYTES {
+                    return Err(Error::Settings);
+                }
+                serde_json::from_slice(&bytes).map_err(|_| Error::Settings)
+            }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
             Err(_) => Err(Error::Settings),
         }
@@ -219,6 +236,16 @@ impl Store {
         fs::create_dir_all(&self.path).map_err(|_| Error::Settings)?;
         let mut file = tempfile::NamedTempFile::new_in(&self.path).map_err(|_| Error::Settings)?;
         serde_json::to_writer_pretty(&mut file, settings).map_err(|_| Error::Settings)?;
+        // Never replace working preferences with a file that cannot be loaded on restart.
+        if file
+            .as_file()
+            .metadata()
+            .map_err(|_| Error::Settings)?
+            .len()
+            > MAX_BYTES
+        {
+            return Err(Error::Settings);
+        }
         file.as_file().sync_all().map_err(|_| Error::Settings)?;
         file.persist(self.path.join("settings.json"))
             .map_err(|_| Error::Settings)?;
@@ -354,6 +381,7 @@ fn log_event(message: &str) -> &str {
         | "Discord rejected the Rich Presence request."
         | "Could not save a refreshed connection"
         | "Service unreachable"
+        | "Using TMDB rating"
         | "Rating unavailable"
         | "Details omitted" => message,
         text if text.starts_with("Using IMDb rating") => "Using IMDb rating",
@@ -404,12 +432,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn oversized_settings_neither_replace_preferences_nor_load_a_truncated_prefix() {
+        let temporary = tempfile::tempdir().unwrap();
+        let store = Store::for_test(temporary.path());
+        let mut settings = Settings {
+            sharing: false,
+            ..Default::default()
+        };
+        store.save_settings(&settings).unwrap();
+        settings
+            .device_filters
+            .insert(Source::Plex, "x".repeat(MAX_BYTES as usize));
+        assert!(store.save_settings(&settings).is_err());
+        assert!(!store.settings().unwrap().sharing);
+
+        let mut document = b"{}".to_vec();
+        document.resize(MAX_BYTES as usize, b' ');
+        document.push(b'!');
+        fs::write(store.path.join("settings.json"), document).unwrap();
+        assert!(store.settings().is_err());
+    }
+
+    #[test]
     fn current_and_rotated_diagnostics_redact_private_fixture_data() {
         let temporary = tempfile::tempdir().unwrap();
-        let store = Store {
-            path: temporary.path().join("config"),
-            logs: temporary.path().join("logs"),
-        };
+        let store = Store::for_test(temporary.path());
         fs::create_dir_all(&store.logs).unwrap();
         let legacy = concat!(
             "2026-01-02T03:04:05Z [Playback] Private fixture title\n",
@@ -436,20 +483,21 @@ mod tests {
         // Newly written disk events are allowlisted before opening the raw log.
         fs::write(store.log_path(false), "").unwrap();
         store.record("Nuvio", "Private fixture URL http://192.168.1.8/secret");
+        store.record("Ratings", "Private fixture. Using TMDB rating.");
+        let report = store.read_log(false).unwrap();
+        assert!(!report.contains("Private"));
+        assert!(report.ends_with("[Ratings] Using TMDB rating\n"));
         assert!(
             fs::read_to_string(store.log_path(false))
                 .unwrap()
-                .ends_with("[Nuvio] Details omitted\n")
+                .contains("[Nuvio] Details omitted\n")
         );
     }
 
     #[test]
     fn settings_roundtrip_and_logs_rotate() {
         let temporary = tempfile::tempdir().unwrap();
-        let store = Store {
-            path: temporary.path().join("config"),
-            logs: temporary.path().join("logs"),
-        };
+        let store = Store::for_test(temporary.path());
         assert!(store.settings().unwrap().sharing);
         store
             .save_settings(&Settings {
