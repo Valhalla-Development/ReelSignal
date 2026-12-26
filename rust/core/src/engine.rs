@@ -1951,7 +1951,11 @@ impl Engine {
                     .find_map(|source| self.state.services[source].issue.clone()),
             };
             self.state.message = issue.unwrap_or_else(|| {
-                if self
+                if selected
+                    .is_some_and(|source| self.state.services[&source].status == Status::SignedOut)
+                {
+                    "Signed out".into()
+                } else if self
                     .state
                     .services
                     .values()
@@ -2675,6 +2679,21 @@ async fn pending_trakt_poll_does_not_delay_tracking_or_restart() {
     worker.await.unwrap();
     tokio::task::yield_now().await;
     assert!(abort.is_finished());
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn a_connected_alternative_does_not_hide_a_signed_out_manual_source() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    engine.update_quiescent = true;
+    engine.state.settings.sharing = false;
+    engine.connection(Source::Plex, true);
+    engine.state.settings.source = Some(Source::Trakt);
+    engine.refresh_presence().await;
+    assert_eq!(engine.state.message, "Signed out");
+    engine.state.settings.source = None;
+    engine.refresh_presence().await;
+    assert_eq!(engine.state.message, "Nothing playing");
 }
 
 #[cfg(test)]

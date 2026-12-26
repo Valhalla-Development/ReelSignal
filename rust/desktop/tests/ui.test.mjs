@@ -314,7 +314,7 @@ test("movie subtitle displays the rating the same way for OMDb and TMDB", () => 
     renderPoster() {},
   });
   runInContext(script.match(/function displayPlaybackTitle\(item, metadata\) \{[\s\S]*?\n\}/)[0], fixture);
-  runInContext(script.match(/function playback\(\) \{[\s\S]*?\n\}/)[0], fixture);
+  runInContext(script.match(/function playbackConnected\([\s\S]*?function playback\(\) \{[\s\S]*?\n\}/)[0], fixture);
   for (const tmdb of [false, true]) {
     fixture.snapshot.metadata.rating.tmdb = tmdb;
     runInContext("playback()", fixture);
@@ -332,6 +332,7 @@ test("Credits displays the bundled TMDB logo and API notice", async () => {
 
 test("active source wins on macOS for Nuvio alone or alongside other providers", () => {
   const badge = {};
+  const connect = {};
   const nuvio = { connected: true, status: "Connected" };
   const fixture = createContext({
     snapshot: {
@@ -340,12 +341,12 @@ test("active source wins on macOS for Nuvio alone or alongside other providers",
     },
     macos: true,
     nuvio: { phase: "disconnected" },
-    $: (id) => id === "source-status" ? badge : { setAttribute() {} },
+    $: (id) => id === "source-status" ? badge : id === "connect-source" ? connect : { setAttribute() {} },
     status: (target, state, label) => Object.assign(target, { state, label }),
     text() {}, notice() {}, renderDiscord() {}, renderPoster() {}, clock() {},
   });
   runInContext(script.match(/function displayPlaybackTitle\(item, metadata\) \{[\s\S]*?\n\}/)[0], fixture);
-  runInContext(script.match(/function playback\(\) \{[\s\S]*?\n\}/)[0], fixture);
+  runInContext(script.match(/function playbackConnected\([\s\S]*?function playback\(\) \{[\s\S]*?\n\}/)[0], fixture);
   for (const services of [{ Nuvio: nuvio }, { Nuvio: nuvio, Trakt: nuvio, Plex: nuvio }]) {
     fixture.snapshot.services = services;
     runInContext("playback()", fixture);
@@ -369,8 +370,12 @@ test("active source wins on macOS for Nuvio alone or alongside other providers",
   fixture.snapshot.settings.source = "Trakt";
   runInContext("playback()", fixture);
   assert.deepEqual(badge, { state: "SignedOut", label: "Trakt" });
-  fixture.snapshot.settings.source = "Nuvio";
+  assert.equal(connect.hidden, false);
+  fixture.snapshot.settings.source = null;
   fixture.snapshot.services.Plex = nuvio;
+  runInContext("playback()", fixture);
+  assert.equal(connect.hidden, true);
+  fixture.snapshot.settings.source = "Nuvio";
   runInContext("playback()", fixture);
   assert.deepEqual(badge, { state: "Checking", label: "Nuvio" });
 });

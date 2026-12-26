@@ -294,13 +294,18 @@ function displayPlaybackTitle(item, metadata) {
   return item.title;
 }
 
+function playbackConnected(services, selected) {
+  return selected ? Boolean(services[selected]?.connected)
+    : Object.values(services).some((service) => service.connected);
+}
+
 function playback() {
   const { playback: item, metadata, message, services, settings, demo } = snapshot;
   $("playing").hidden = !item;
   $("clear-playback").disabled = !item || Boolean(demo);
   $("idle").hidden = Boolean(item);
   const waiting = ["waiting_for_install", "waiting_for_playback", "paired_idle"].includes(nuvio.phase);
-  const hasConnectedService = Object.values(services).some((service) => service.connected);
+  const hasConnectedService = playbackConnected(services, settings.source);
   const isSelectedNuvio = settings.source === "Nuvio";
   const hasOtherConnection = Object.entries(services).some(([name, service]) => name !== "Nuvio" && service.connected);
   const pendingNuvio = !item && (isSelectedNuvio || (!settings.source && !hasOtherConnection)) &&
@@ -396,7 +401,7 @@ function preferences() {
   renderVisibility();
   $("discord-test").disabled = demo || discordTesting;
   renderPresencePreview();
-  const playerConnected = Object.values(services).some((service) => service.connected);
+  const playerConnected = playbackConnected(services, settings.source);
   $("first-run-setup").hidden = demo || settings.setup_dismissed !== false;
   $("setup-finish").hidden = demo || settings.setup_dismissed !== false;
   text("setup-discord-state", snapshot.discord === "Connected"
