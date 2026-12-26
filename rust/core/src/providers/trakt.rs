@@ -220,6 +220,16 @@ pub struct Trakt {
 }
 
 impl Trakt {
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn fixture(auth: Url, api: Url) -> Self {
+        Self {
+            http: Client::builder().no_proxy().build().unwrap(),
+            client_id: "fixture".into(),
+            auth,
+            api,
+        }
+    }
+
     pub fn new(http: Client, client_id: String) -> Self {
         Self {
             http,

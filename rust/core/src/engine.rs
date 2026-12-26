@@ -365,9 +365,9 @@ impl Drop for PendingMetadata {
 
 type ProviderResult = Result<Option<Playback>, Failure>;
 
-struct TraktPoll {
-    renewed: Option<trakt::Token>,
-    result: ProviderResult,
+enum TraktPoll {
+    Renewed(trakt::Trakt, trakt::Token),
+    Report(ProviderResult),
 }
 
 struct PendingTraktPoll(JoinHandle<TraktPoll>);
@@ -1492,34 +1492,17 @@ impl Engine {
         trakt::account(trakt::client_id(&self.state.settings.trakt_client))
     }
 
-    async fn trakt_watching(client: trakt::Trakt, mut token: trakt::Token) -> TraktPoll {
-        let mut renewed = None;
-        let expires = token.expires_soon();
-        if expires {
-            match client.refresh(&token).await {
-                Ok(value) => {
-                    token = value.clone();
-                    renewed = Some(value);
-                }
-                Err(error) => {
-                    return TraktPoll {
-                        renewed,
-                        result: Err(error),
-                    };
-                }
+    async fn trakt_watching(client: trakt::Trakt, token: trakt::Token) -> TraktPoll {
+        if !token.expires_soon() {
+            match client.watching(&token).await {
+                Err(Failure::ExpiredTrakt) => {}
+                result => return TraktPoll::Report(result),
             }
         }
-        let result = match client.watching(&token).await {
-            Err(Failure::ExpiredTrakt) if !expires => match client.refresh(&token).await {
-                Ok(value) => {
-                    renewed = Some(value.clone());
-                    client.watching(&value).await
-                }
-                Err(error) => Err(error),
-            },
-            result => result,
-        };
-        TraktPoll { renewed, result }
+        match client.refresh(&token).await {
+            Ok(token) => TraktPoll::Renewed(client, token),
+            Err(error) => TraktPoll::Report(Err(error)),
+        }
     }
 
     fn start_trakt(&mut self) {
@@ -1540,19 +1523,33 @@ impl Engine {
     }
 
     fn accept_trakt(&mut self, poll: TraktPoll) {
-        if let Some(token) = poll.renewed {
-            self.trakt = Some(token.clone());
-            let saved = self.store().and_then(|store| {
-                store
-                    .save_secret(&self.trakt_account(), &token)
-                    .map_err(display)
-            });
-            if let Err(error) = saved {
-                self.state.startup_issue = Some(error);
-                self.record("Trakt", "Could not save a refreshed connection");
+        let result = match poll {
+            TraktPoll::Report(result) => result,
+            TraktPoll::Renewed(client, token) => {
+                // The refresh token is single-use. Persist its replacement before
+                // starting another request that can stall or be cancelled on quit.
+                self.trakt = Some(token.clone());
+                let saved = self.store().and_then(|store| {
+                    store
+                        .save_secret(&self.trakt_account(), &token)
+                        .map_err(display)
+                });
+                if let Err(error) = saved {
+                    self.state.startup_issue = Some(error);
+                    self.record("Trakt", "Could not save a refreshed connection");
+                }
+                self.pending_trakt = Some(PendingTraktPoll(tokio::spawn(async move {
+                    let result = match client.watching(&token).await {
+                        // An API rejection does not invalidate the new refresh token.
+                        Err(Failure::ExpiredTrakt) => Err(Failure::Unauthorized("Trakt")),
+                        result => result,
+                    };
+                    TraktPoll::Report(result)
+                })));
+                return;
             }
-        }
-        let delay = match poll.result {
+        };
+        let delay = match result {
             Err(Failure::ExpiredTrakt) => {
                 self.trakt = None;
                 self.connection(Source::Trakt, false);
@@ -2656,6 +2653,81 @@ async fn trakt_recovers_after_outage_without_switching_the_manual_source() {
 
 #[cfg(all(test, target_os = "macos"))]
 #[tokio::test]
+async fn trakt_persists_rotated_credentials_before_a_slow_watching_request() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let dir = tempfile::tempdir().unwrap();
+    engine.store = Some(Store::for_test(dir.path()));
+    engine.state.settings.trakt_client = "fixture".into();
+    let account = engine.trakt_account();
+    let expired = serde_json::from_value(serde_json::json!({
+        "access_token":"previous","refresh_token":"old","created_at":1,"expires_in":60
+    }))
+    .unwrap();
+    let replacement = serde_json::json!({
+        "access_token":"next","refresh_token":"replacement","created_at":now(),"expires_in":3600
+    });
+    let (auth, served) = crate::providers::fixture::serve(&[("200 OK", &replacement.to_string())]);
+    let stalled = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = Url::parse(&format!("http://{}", stalled.local_addr().unwrap())).unwrap();
+    let client = trakt::Trakt::fixture(auth, api);
+    let result = tokio::time::timeout(
+        Duration::from_secs(2),
+        Engine::trakt_watching(client, expired),
+    )
+    .await
+    .expect("renewal must not wait for playback");
+    engine.accept_trakt(result);
+    assert_eq!(served.join().unwrap().len(), 1);
+    let _watch = tokio::time::timeout(Duration::from_secs(2), stalled.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    engine.apply(Action::Quit).await.unwrap();
+    drop(engine);
+    let saved = Store::for_test(dir.path())
+        .secret::<serde_json::Value>(&account)
+        .unwrap()
+        .unwrap();
+    assert!(saved["refresh_token"] == replacement["refresh_token"]);
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[tokio::test]
+async fn trakt_keeps_the_new_refresh_token_if_watching_is_unauthorized() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let dir = tempfile::tempdir().unwrap();
+    engine.store = Some(Store::for_test(dir.path()));
+    engine.state.settings.trakt_client = "fixture".into();
+    engine.connection(Source::Trakt, true);
+    let token = serde_json::from_value(serde_json::json!({
+        "access_token":"next","refresh_token":"replacement","created_at":now(),"expires_in":3600
+    }))
+    .unwrap();
+    let (url, server) = crate::providers::fixture::serve(&[("401 Unauthorized", "{}")]);
+    engine.accept_trakt(TraktPoll::Renewed(
+        trakt::Trakt::fixture(url.clone(), url),
+        token,
+    ));
+    let mut pending = engine.pending_trakt.take().unwrap();
+    engine.accept_trakt((&mut pending.0).await.unwrap());
+    assert_eq!(server.join().unwrap().len(), 1);
+    assert_eq!(
+        engine.state.services[&Source::Trakt].status,
+        Status::Unavailable
+    );
+    assert!(engine.trakt.is_some());
+    assert!(
+        engine
+            .store()
+            .unwrap()
+            .secret::<trakt::Token>(&engine.trakt_account())
+            .unwrap()
+            .is_some()
+    );
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[tokio::test]
 async fn failed_trakt_sign_in_does_not_install_or_replace_saved_credentials() {
     for existing in [false, true] {
         let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
@@ -3243,10 +3315,7 @@ async fn clear_playback_ignores_older_polls_and_queued_receiver_events() {
         .spawn(async move { LocalPoll::Kodi(Ok(Some(local))) });
     engine.local_tasks.insert(task.id(), Source::Kodi);
     engine.pending_trakt = Some(PendingTraktPoll(tokio::spawn(async move {
-        TraktPoll {
-            result: Ok(Some(item)),
-            renewed: None,
-        }
+        TraktPoll::Report(Ok(Some(item)))
     })));
     engine.next_trakt = Instant::now() + WAIT;
     engine.apply(Action::ClearPlayback).await.unwrap();
