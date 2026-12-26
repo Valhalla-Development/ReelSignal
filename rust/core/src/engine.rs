@@ -461,6 +461,8 @@ pub struct Engine {
     update_quiescent: bool,
     snoozed_titles: HashMap<Source, Playback>,
     reports: HashMap<Source, Playback>,
+    cleared_polls: HashSet<Source>,
+    tracking_cleared_at: Option<Instant>,
     outage_deadlines: HashMap<Source, Instant>,
     trakt_failures: u32,
     pending_trakt: Option<PendingTraktPoll>,
@@ -523,6 +525,8 @@ impl Engine {
                 update_quiescent: false,
                 snoozed_titles: HashMap::new(),
                 reports: HashMap::new(),
+                cleared_polls: HashSet::new(),
+                tracking_cleared_at: None,
                 outage_deadlines: HashMap::new(),
                 trakt_failures: 0,
                 pending_trakt: None,
@@ -1075,8 +1079,13 @@ impl Engine {
                 self.refresh_presence().await;
             }
             Action::ClearPlayback => {
-                // Drop cached reports only. Keep connections, schedules and
-                // privacy preferences intact so fresh events can recover.
+                // Let outstanding polls finish credential renewal and backoff,
+                // but only show playback observed after this action.
+                self.cleared_polls = self.local_tasks.values().copied().collect();
+                if self.pending_trakt.is_some() {
+                    self.cleared_polls.insert(Source::Trakt);
+                }
+                self.tracking_cleared_at = Some(Instant::now());
                 self.reports.clear();
                 self.tracking_expiry.clear();
                 self.outage_deadlines.clear();
@@ -1519,6 +1528,7 @@ impl Engine {
             return;
         }
         if let Some(token) = self.trakt.clone() {
+            self.cleared_polls.remove(&Source::Trakt);
             let client = trakt::Trakt::new(
                 self.http.clone(),
                 trakt::client_id(&self.state.settings.trakt_client).into(),
@@ -1677,6 +1687,7 @@ impl Engine {
                 _ => None,
             };
             if let Some(task) = task {
+                self.cleared_polls.remove(&source);
                 schedule.last_started = now;
                 self.local_tasks.insert(task.id(), source);
             }
@@ -1793,6 +1804,9 @@ impl Engine {
         seconds: i64,
         received_at: Instant,
     ) {
+        if self.tracking_cleared_at.is_some_and(|at| received_at < at) {
+            return;
+        }
         // A new paused heartbeat can arrive before the first timer after wake.
         self.expire_tracking(received_at, seconds);
         self.state.services.get_mut(&source).unwrap().connected = true;
@@ -2169,11 +2183,12 @@ impl Engine {
     }
 
     fn store_report(&mut self, source: Source, result: Result<Option<Playback>, Failure>) {
+        let cleared = self.cleared_polls.remove(&source);
         match result {
             Ok(item) => {
                 self.outage_deadlines.remove(&source);
                 self.report(source, Status::Connected, None);
-                if let Some(item) = item {
+                if let Some(item) = item.filter(|_| !cleared) {
                     self.reports.insert(source, item);
                 } else {
                     self.reports.remove(&source);
@@ -3206,6 +3221,71 @@ async fn suspended_receiver_expires_stale_activity_before_the_next_heartbeat() {
         engine.state.playback.unwrap().imdb.as_deref(),
         Some("tt1234567")
     );
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn clear_playback_ignores_older_polls_and_queued_receiver_events() {
+    let (mut engine, handle) = Engine::new(false, "en-US".into(), String::new());
+    engine.update_quiescent = true;
+    engine.set_tracking_receiver(Source::Nuvio, true);
+    engine.connection(Source::Kodi, true);
+    engine.connection(Source::Trakt, true);
+    let item = demo_snapshot().playback.unwrap();
+    engine.store_report(Source::Trakt, Ok(Some(item.clone())));
+    engine.refresh_presence().await;
+    engine.report(Source::Trakt, Status::Checking, None);
+    let received = Instant::now() - Duration::from_secs(1);
+    let mut local = item.clone();
+    local.source = Source::Kodi;
+    let task = engine
+        .pending_local
+        .spawn(async move { LocalPoll::Kodi(Ok(Some(local))) });
+    engine.local_tasks.insert(task.id(), Source::Kodi);
+    engine.pending_trakt = Some(PendingTraktPoll(tokio::spawn(async move {
+        TraktPoll {
+            result: Ok(Some(item)),
+            renewed: None,
+        }
+    })));
+    engine.next_trakt = Instant::now() + WAIT;
+    engine.apply(Action::ClearPlayback).await.unwrap();
+    let worker = tokio::spawn(engine.run_commands());
+    tokio::time::timeout(Duration::from_secs(1), async {
+        loop {
+            let snapshot = handle.snapshot();
+            if [Source::Kodi, Source::Trakt]
+                .iter()
+                .all(|source| snapshot.services[source].status == Status::Connected)
+            {
+                assert!(snapshot.playback.is_none());
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .unwrap();
+    let start = || {
+        crate::nuvio::Event::parse(
+            "movie",
+            "tt1234567",
+            "action=start&currentTime=1000&duration=60000.json",
+        )
+        .unwrap()
+    };
+    handle
+        .tracking_event(Source::Nuvio, start(), received, now())
+        .await
+        .unwrap();
+    assert!(handle.snapshot().playback.is_none());
+    handle
+        .tracking_event(Source::Nuvio, start(), Instant::now(), now())
+        .await
+        .unwrap();
+    assert_eq!(handle.snapshot().playback.unwrap().source, Source::Nuvio);
+    drop(handle);
+    worker.await.unwrap();
 }
 
 #[cfg(test)]
