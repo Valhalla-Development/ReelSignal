@@ -1000,7 +1000,11 @@ $("setup-test-discord").addEventListener("click", () => {
   $("discord-preview").open = true;
   $("discord-test").focus();
 });
-$("view-log").addEventListener("click", () => { navigate("log"); void loadLog(); });
+$("view-log").addEventListener("click", () => {
+  $("diagnostics-include-media").checked = false;
+  navigate("log");
+  void loadLog();
+});
 $("log-file").addEventListener("change", loadLog);
 $("reload-log").addEventListener("click", loadLog);
 $("open-log-directory").addEventListener("click", async () => {
@@ -1012,11 +1016,12 @@ $("open-log-directory").addEventListener("click", async () => {
 });
 $("copy-diagnostics").addEventListener("click", async () => {
   try {
-    const report = await send("export_diagnostics", { include_media: $("diagnostics-include-media").checked });
+    const includeMedia = $("diagnostics-include-media").checked;
+    const report = await send("export_diagnostics", { include_media: includeMedia });
     if (!report) return;
     try {
       await navigator.clipboard.writeText(report);
-      feedback("diagnostics-result", $("diagnostics-include-media").checked ? "Diagnostics with viewing history copied." : "Redacted diagnostics copied.", "success");
+      feedback("diagnostics-result", includeMedia ? "Diagnostics with viewing history copied." : "Redacted diagnostics copied.", "success");
     } catch {
       const log = $("log-text");
       log.textContent = report;
@@ -1025,7 +1030,7 @@ $("copy-diagnostics").addEventListener("click", async () => {
       const selection = window.getSelection();
       selection.removeAllRanges();
       selection.addRange(range);
-      feedback("diagnostics-result", $("diagnostics-include-media").checked ? "Diagnostics with viewing history selected. Use your system Copy command." : "Redacted diagnostics selected. Use your system Copy command.");
+      feedback("diagnostics-result", includeMedia ? "Diagnostics with viewing history selected. Use your system Copy command." : "Redacted diagnostics selected. Use your system Copy command.");
     }
   } catch (error) {
     feedback("diagnostics-result", String(error), "error");

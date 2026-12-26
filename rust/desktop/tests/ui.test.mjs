@@ -23,6 +23,14 @@ test("literal panel script selectors resolve to markup", () => {
 });
 
 
+test("diagnostics keep viewing history opt-in and reset when reopened", () => {
+  const checkbox = html.match(/<input id="diagnostics-include-media"[^>]*>/)[0];
+  assert.match(checkbox, /type="checkbox"/);
+  assert.doesNotMatch(checkbox, /\bchecked\b/);
+  assert.match(script, /"diagnostics-include-media"\)\.checked = false/);
+  assert.match(script, /send\("export_diagnostics", \{ include_media: includeMedia \}\)/);
+});
+
 test("metadata settings use two password fields and one save button", () => {
   const form = html.match(/<form id="metadata-form">([\s\S]*?)<\/form>/)[1];
   assert.deepEqual([...form.matchAll(/<input name="([^"]+)" type="password"/g)].map((match) => match[1]), ["omdb", "tmdb"]);

@@ -2862,6 +2862,43 @@ fn tracking_report_expires_queued_start() {
 }
 
 #[cfg(test)]
+#[tokio::test]
+async fn diagnostics_keep_rejected_episode_details_local_until_explicit_export() {
+    let (mut engine, handle) = Engine::new(false, "en-US".into(), String::new());
+    let dir = tempfile::tempdir().unwrap();
+    engine.load_settings(Ok(Store::for_test(dir.path())));
+    engine.set_tracking_receiver(Source::Nuvio, true);
+    engine.record_tracking_rejection(Some("tt1234567".into()));
+    engine.record_tracking_rejection(None);
+    let generic = engine
+        .apply(Action::ExportDiagnostics {
+            include_media: false,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    let local = engine
+        .apply(Action::ReadLog { previous: false })
+        .await
+        .unwrap()
+        .unwrap();
+    let detailed = engine
+        .apply(Action::ExportDiagnostics {
+            include_media: true,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(generic.contains("missing season or episode number (HTTP 404)"));
+    assert!(generic.contains("invalid player event (HTTP 404)"));
+    assert!(!generic.contains("tt1234567"));
+    assert!(local.contains("IMDb tt1234567"));
+    assert!(detailed.contains("IMDb tt1234567"));
+    assert!(engine.reports.is_empty());
+    drop(handle);
+}
+
+#[cfg(test)]
 #[test]
 fn nuvio_starts_resumes_pauses_stops_and_expires_missing_stop() {
     let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
