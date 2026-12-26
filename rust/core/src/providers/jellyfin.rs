@@ -358,15 +358,15 @@ impl Jellyfin {
                 };
                 // Never downgrade HTTPS, or change a custom remote connection to
                 // a LAN endpoint without an exact public server identity match.
-                (address.scheme() == self.server.scheme()
-                    && address != self.server
-                    && credentialed_server(&address))
-                .then_some(address)
+                (address.scheme() == self.server.scheme() && credentialed_server(&address))
+                    .then_some(address)
             })
             .collect::<Vec<_>>();
         candidates.sort_by(|a, b| a.as_str().cmp(b.as_str()));
         candidates.dedup();
-        if candidates.len() != 1 {
+        // Discovery may find the original address again after a transient
+        // failure. It still counts when deciding if a replacement is unique.
+        if candidates.len() != 1 || candidates[0] == self.server {
             return Err(Failure::Network(self.source.name()));
         }
         let address = candidates.pop().unwrap();
@@ -829,6 +829,81 @@ mod tests {
                 .is_err()
         );
         assert!(client.refreshed_credential().is_none());
+    }
+
+    #[tokio::test]
+    async fn emby_keeps_saved_address_when_a_verified_replacement_rejects_the_token() {
+        let (replacement, worker) = serve(&[
+            (
+                "200 OK",
+                r#"{"Id":"same-server","ProductName":"Emby Server"}"#,
+            ),
+            ("401 Unauthorized", "{}"),
+        ]);
+        let original = Url::parse("http://127.0.0.1:12345/proxy/emby").unwrap();
+        let credential = Credentials {
+            server: original.clone(),
+            device_id: "fixture-device".into(),
+            access_token: "fixture-access".into(),
+            user_id: "viewer".into(),
+            server_id: Some("same-server".into()),
+        };
+        let mut client = Jellyfin::new_emby(http_client(), credential);
+        let candidate = discovery::Server {
+            name: "Fixture".into(),
+            address: replacement,
+            id: "same-server".into(),
+        };
+        assert!(matches!(
+            client
+                .recover_from_candidates("same-server", vec![candidate])
+                .await,
+            Err(Failure::Unauthorized("Emby"))
+        ));
+        assert_eq!(client.server, original);
+        assert!(client.refreshed_credential().is_none());
+        let requests = worker.join().unwrap();
+        assert!(requests[0].starts_with("GET /proxy/emby/System/Info/Public"));
+        assert!(!requests[0].contains("fixture-access"));
+        assert!(requests[1].starts_with("GET /proxy/emby/Sessions"));
+        assert!(requests[1].contains("x-emby-token: fixture-access"));
+    }
+
+    #[tokio::test]
+    async fn rediscovery_counts_the_original_address_when_checking_for_ambiguity() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let replacement =
+            Url::parse(&format!("http://{}", listener.local_addr().unwrap())).unwrap();
+        let original = Url::parse("http://127.0.0.1:12345/proxy").unwrap();
+        let credential = Credentials {
+            server: original.clone(),
+            device_id: "fixture-device".into(),
+            access_token: "fixture-access".into(),
+            user_id: "viewer".into(),
+            server_id: Some("same-server".into()),
+        };
+        let mut client = Jellyfin::new(http_client(), credential);
+        let candidates = [original.clone(), replacement]
+            .into_iter()
+            .map(|address| discovery::Server {
+                name: "Fixture".into(),
+                address,
+                id: "same-server".into(),
+            })
+            .collect();
+        assert!(matches!(
+            client
+                .recover_from_candidates("same-server", candidates)
+                .await,
+            Err(Failure::Network(_))
+        ));
+        assert_eq!(client.server, original);
+        assert!(client.refreshed_credential().is_none());
+        assert_eq!(
+            listener.accept().unwrap_err().kind(),
+            std::io::ErrorKind::WouldBlock
+        );
     }
 
     #[tokio::test]
