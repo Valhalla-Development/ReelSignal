@@ -44,6 +44,22 @@ class ReleaseAssemblyTests(unittest.TestCase):
                 sha, name = line.split("  ", 1)
                 self.assertEqual(sha, hashlib.sha256((dest / name).read_bytes()).hexdigest())
 
+    def test_duplicate_or_misplaced_dmg_cannot_replace_the_universal_installer(self):
+        for duplicate in (True, False):
+            with self.subTest(duplicate=duplicate), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = root / "packages"
+                self.make_packages(source)
+                mac = next((source / "darwin-universal").glob("*.dmg"))
+                other = source / "windows-x86_64-nsis" / mac.name
+                if duplicate:
+                    other.write_bytes(b"wrong package")
+                else:
+                    mac.rename(other)
+                with self.assertRaisesRegex(ValueError, "universal DMG"):
+                    assemble.merge(SimpleNamespace(input=source, output=root / "dist"))
+                self.assertFalse((root / "dist" / mac.name).exists())
+
     def test_wrong_architecture_archive_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

@@ -207,6 +207,7 @@ def merge(args):
     expected = expected_update_names(current)
     args.output.mkdir(parents=True, exist_ok=False)
     platforms = {}
+    universal_dmg = None
     for document in sorted(args.input.glob("*/latest.json")):
         manifest = json.loads(document.read_text(encoding="utf-8"))
         if manifest["version"] != current:
@@ -230,11 +231,16 @@ def merge(args):
                 shutil.copy2(document.parent / f"{name}.sig", args.output / f"{name}.sig")
             platforms[target] = asset
         for dmg in document.parent.glob("*.dmg"):
-            shutil.copy2(dmg, args.output / dmg.name)
+            if (universal_dmg is not None
+                    or dmg.name != f"ReelSignal-v{current}-darwin-universal.dmg"
+                    or not {"darwin-aarch64", "darwin-x86_64"} <= manifest["platforms"].keys()):
+                raise ValueError("Expected one universal DMG from the macOS artifact.")
+            universal_dmg = dmg
     if platforms.keys() != expected.keys():
         raise ValueError(f"Unexpected updater targets: missing {expected.keys() - platforms.keys()}, extra {platforms.keys() - expected.keys()}")
-    if {dmg.name for dmg in args.output.glob("*.dmg")} != {f"ReelSignal-v{current}-darwin-universal.dmg"}:
+    if universal_dmg is None:
         raise ValueError("Expected exactly one universal macOS DMG.")
+    shutil.copy2(universal_dmg, args.output / universal_dmg.name)
     write_manifest(args.output, current, platforms)
     hashes = []
     for artifact in sorted(args.output.iterdir()):
