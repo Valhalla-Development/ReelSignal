@@ -467,6 +467,10 @@ mod tests {
         let flow = SignIn::new("");
         let url = flow.url();
         assert_eq!(url.host_str(), Some("auth.trakt.tv"));
+        assert!(
+            url.query_pairs()
+                .any(|(key, value)| key == "redirect_uri" && value == "reelsignal://trakt")
+        );
         assert_eq!(
             url.query_pairs()
                 .find(|(key, _)| key == "code_challenge_method")
