@@ -163,8 +163,12 @@ test("a new native presentation resets navigation before reporting the Home size
   assert.equal(tabs[2].getAttribute("aria-selected"), "true");
 
   element("playing").hidden = false;
+  element("settings").inert = false;
+  element("discord-preview-card").hidden = false;
   runInContext("window.reelSignalPrepareOpen(1)", context);
   assert.equal(element("playing").hidden, true);
+  assert.equal(element("settings").inert, true);
+  assert.equal(element("discord-preview-card").hidden, true);
   assert.equal(element("idle-text").textContent, "Checking playback…");
   assert.equal(tabs[0].getAttribute("aria-selected"), "true");
   assert.ok(sections.every((section) => !section.open));
@@ -772,4 +776,28 @@ test("provider controls agree with the snapshot even while Nuvio status is pendi
   assert.equal(button.label, "Disconnect");
   finish({ phase: "disconnected" });
   await reading;
+});
+
+test("a delayed receiver status cannot restore a private link after disconnect or reopen", async () => {
+  for (const reopened of [false, true]) {
+    let finish;
+    const context = createContext({
+      snapshot: {}, nuvio: { phase: "disconnected", link: null }, lastOpenRequest: 1,
+      invoke(command) {
+        if (command === "snapshot") return { settings_ready: true, settings: {} };
+        if (command === "nuvio_status") return new Promise(resolve => { finish = resolve; });
+        return {};
+      },
+      preferences() {}, applyUiLanguage() {}, playback() {}, renderNuvio() {}, text() {}, $: () => ({}),
+      notice(id, error) { assert.fail(error); }, page: "settings",
+    });
+    runInContext(script.match(/async function readPanelState\([\s\S]*?\n\}/)[0], context);
+    const reading = runInContext("readPanelState()", context);
+    await new Promise(resolve => setImmediate(resolve));
+    if (reopened) context.lastOpenRequest++;
+    else context.nuvio = { phase: "disconnected", link: null };
+    finish({ phase: "waiting_for_install", link: "http://fixture.invalid/manifest.json" });
+    await reading;
+    assert.equal(context.nuvio.link, null);
+  }
 });

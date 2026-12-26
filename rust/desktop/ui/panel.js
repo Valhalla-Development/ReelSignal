@@ -544,13 +544,13 @@ function refresh() {
 }
 
 async function readPanelState() {
+  const opening = lastOpenRequest;
   try {
     // Update the controls and their click handlers' state in the same turn.
     // Receiver status may wait on discovery or a pairing operation.
-    const opening = lastOpenRequest;
     const next = await invoke("snapshot");
     if (!next.settings_ready || opening !== lastOpenRequest) return;
-    const first = !snapshot;
+    const first = !snapshot || $("settings").inert;
     snapshot = next;
     if (first && page === "settings") loadApplicationIds();
     $("settings").inert = false;
@@ -558,13 +558,18 @@ async function readPanelState() {
     playback();
     preferences();
     if (!snapshot.demo) {
-      const previous = nuvio.phase;
-      nuvio = await invoke("nuvio_status");
-      if (["waiting_for_install", "waiting_for_playback"].includes(previous) && ["connected", "paired_idle"].includes(nuvio.phase)) nuvioDetailsOpen = false;
+      const previous = nuvio;
+      const receiver = await invoke("nuvio_status");
+      // A completed pairing change replaces this object. An older status
+      // request must never put a revoked private link back in the panel.
+      if (opening !== lastOpenRequest || previous !== nuvio) return;
+      nuvio = receiver;
+      if (["waiting_for_install", "waiting_for_playback"].includes(previous.phase) && ["connected", "paired_idle"].includes(nuvio.phase)) nuvioDetailsOpen = false;
       renderNuvio();
-      if (!snapshot.playback && previous !== nuvio.phase) playback();
+      if (!snapshot.playback && previous.phase !== nuvio.phase) playback();
     }
     const update = await invoke("status");
+    if (opening !== lastOpenRequest) return;
     $("update-check").disabled = update.checking || update.installing || snapshot.demo;
     $("update-install").hidden = !update.available;
     $("update-install").disabled = update.checking || update.installing || snapshot.demo;
@@ -573,6 +578,7 @@ async function readPanelState() {
       update.manual ? "Download Verified Package" : "Install and Relaunch");
     text("update-message", update.message);
   } catch (error) {
+    if (opening !== lastOpenRequest) return;
     notice(page === "home" ? "home-error" : "settings-error", String(error));
   }
 }
@@ -918,9 +924,12 @@ async function changeReceiver(button, work) {
   } catch (error) {
     notice("nuvio-error", String(error));
   } finally {
+    if (refreshInFlight) await refreshInFlight;
+    await refresh();
     nuvioBusy = false;
     button.disabled = false;
-    await refresh();
+    renderNuvio();
+    syncNuvioStart();
   }
 }
 
@@ -1191,7 +1200,9 @@ window.reelSignalPrepareOpen = (request) => {
   for (const section of $("settings").querySelectorAll("details[open]")) section.open = false;
   if (page !== "home") navigate("home");
   selectTab("general");
-  // Do not show the last session's title while the new snapshot is pending.
+  // Wait for current privacy settings and playback on every presentation.
+  $("settings").inert = true;
+  $("discord-preview-card").hidden = true;
   $("playing").hidden = true;
   $("idle").hidden = false;
   $("connect-source").hidden = true;
