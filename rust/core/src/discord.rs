@@ -139,6 +139,11 @@ async fn open() -> Result<Ipc, Error> {
 }
 
 #[cfg(unix)]
+fn peer_is_user(connection: &Ipc, uid: u32) -> bool {
+    connection.peer_cred().is_ok_and(|peer| peer.uid() == uid)
+}
+
+#[cfg(unix)]
 async fn open_unix(
     runtime: Option<std::path::PathBuf>,
     temporary: impl IntoIterator<Item = std::path::PathBuf>,
@@ -159,6 +164,10 @@ async fn open_unix(
         // Vesktop exposes its Flatpak socket inside the host runtime directory.
         directories.extend(runtime.map(|dir| dir.join(".flatpak/dev.vencord.Vesktop/xdg-run")));
     }
+    // Shared temporary directories can contain sockets belonging to other
+    // users. Check the connected peer before sending any Discord frames.
+    // SAFETY: geteuid has no arguments or caller preconditions.
+    let uid = unsafe { libc::geteuid() };
     let mut visited = HashSet::new();
     for directory in directories
         .into_iter()
@@ -167,6 +176,7 @@ async fn open_unix(
         for index in 0..10 {
             if let Ok(connection) =
                 Ipc::connect(directory.join(format!("discord-ipc-{index}"))).await
+                && peer_is_user(&connection, uid)
             {
                 return Ok(connection);
             }
@@ -334,6 +344,18 @@ async fn read_frame(stream: &mut (impl AsyncRead + Unpin)) -> Result<(u32, Vec<u
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn discord_socket_must_belong_to_the_current_user() {
+        let runtime = tempfile::tempdir().unwrap();
+        let _listener =
+            tokio::net::UnixListener::bind(runtime.path().join("discord-ipc-3")).unwrap();
+        let stream = open_unix(None, [runtime.path().to_owned()]).await.unwrap();
+        let peer = stream.peer_cred().unwrap();
+        assert!(peer_is_user(&stream, peer.uid()));
+        assert!(!peer_is_user(&stream, peer.uid().wrapping_add(1)));
+    }
 
     #[cfg(target_os = "linux")]
     fn bind_socket(runtime: &std::path::Path, relative: &str) -> tokio::net::UnixListener {
