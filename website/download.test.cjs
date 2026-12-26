@@ -4,6 +4,12 @@ const {ASSETS,detectPlatform,chooseAsset,assetURL,selectRelease}=require('./down
 test('Safari does not misidentify Apple Silicon as Intel',()=>{
   assert.deepEqual(detectPlatform('Mozilla Macintosh; Intel Mac OS X','MacIntel'),{os:'mac',arch:''});
 });
+test('desktop-mode iPad Safari does not offer a one-click Mac installer',()=>{
+  const mac='Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15) AppleWebKit/605.1.15 Version/17.4 Safari/605.1.15';
+  assert.deepEqual(detectPlatform(mac,'MacIntel',{},5),{os:'',arch:''});
+  assert.deepEqual(detectPlatform(mac,'MacIntel',{},0),{os:'mac',arch:''});
+  assert.deepEqual(detectPlatform('Windows NT 10.0','Win32',{},10),{os:'windows',arch:''});
+});
 test('browser architecture hints map both Windows targets',()=>{
   assert.deepEqual(detectPlatform('Windows NT 10.0','Win32',{architecture:'arm',bitness:'64'}),{os:'windows',arch:'aarch64'});
   assert.deepEqual(detectPlatform('Windows NT 10.0','Win32',{architecture:'x86',bitness:'64'}),{os:'windows',arch:'x86_64'});

@@ -12,11 +12,13 @@ const ASSETS = [
 ];
 const LABELS = {mac:'macOS',windows:'Windows',linux:'Linux'};
 
-function detectPlatform(ua='', platform='', hints={}) {
+function detectPlatform(ua='', platform='', hints={}, maxTouchPoints=0) {
   const combined = [ua,platform,hints.platform].join(' ');
   if (/Android|iPhone|iPad|iPod|ChromeOS|CrOS/i.test(combined) || hints.mobile) return {os:'',arch:''};
   const os = /Windows|Win32/i.test(combined) ? 'windows' : /Macintosh|MacIntel|macOS|MacPPC/i.test(combined) ? 'mac' : /Linux/i.test(combined) ? 'linux' : '';
-  if (!os) return {os:'',arch:''};
+  // iPad Safari can advertise both a Macintosh user agent and MacIntel.
+  // Leave the platform choice open when a multi-touch device looks like a Mac.
+  if (!os || (os==='mac' && maxTouchPoints>1)) return {os:'',arch:''};
   const architecture = hints.architecture || '';
   const bitness = hints.bitness || '';
   const arch = (/arm|aarch64/i.test(architecture) && bitness==='64') ? 'aarch64'
@@ -62,7 +64,7 @@ if (typeof module !== 'undefined') module.exports={ASSETS,detectPlatform,chooseA
 
 if (typeof document !== 'undefined') {
   const $=id=>document.getElementById(id);
-  let detected=detectPlatform(navigator.userAgent,navigator.platform,navigator.userAgentData||{});
+  let detected=detectPlatform(navigator.userAgent,navigator.platform,navigator.userAgentData||{},navigator.maxTouchPoints);
   let currentRelease=null;
   let releaseState='loading';
   const previewOrigin=location.hostname==='127.0.0.1'?location.origin:null;
@@ -158,7 +160,7 @@ if (typeof document !== 'undefined') {
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!menu.hidden){setOpen(false);trigger.focus()}});
   render();
   if(navigator.userAgentData?.getHighEntropyValues) navigator.userAgentData.getHighEntropyValues(['architecture','bitness','platform'])
-    .then(hints=>{detected=detectPlatform(navigator.userAgent,navigator.platform,{...hints,mobile:navigator.userAgentData.mobile});render()}).catch(()=>{});
+    .then(hints=>{detected=detectPlatform(navigator.userAgent,navigator.platform,{...hints,mobile:navigator.userAgentData.mobile},navigator.maxTouchPoints);render()}).catch(()=>{});
   async function loadRelease() {
     if(previewOrigin) {
       try {
