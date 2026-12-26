@@ -18,12 +18,23 @@ pub struct Credentials {
     pub server: Url,
     token: String,
     username: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    client_id: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     jwt: Option<account::ServerAuth>,
 }
 
 impl Credentials {
     pub fn new(server: &str, token: &str, username: &str) -> Result<Self, Failure> {
+        Self::with_client_id(server, token, username, uuid::Uuid::new_v4().to_string())
+    }
+
+    fn with_client_id(
+        server: &str,
+        token: &str,
+        username: &str,
+        client_id: String,
+    ) -> Result<Self, Failure> {
         let server =
             server_url(server).ok_or(Failure::Input("Enter an HTTP or HTTPS Plex server URL."))?;
         if !credentialed_server(&server) {
@@ -37,8 +48,20 @@ impl Credentials {
             server,
             token: token.into(),
             username: username.into(),
+            client_id,
             jwt: None,
         })
+    }
+
+    fn headers(&self, request: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        let client_id = self
+            .jwt
+            .as_ref()
+            .map_or(self.client_id.as_str(), |auth| auth.client_id());
+        request
+            .header("X-Plex-Token", &self.token)
+            .header("X-Plex-Product", "ReelSignal")
+            .header("X-Plex-Client-Identifier", client_id)
     }
 }
 
@@ -105,14 +128,20 @@ pub struct Plex {
 }
 
 impl Plex {
-    pub fn new(http: Client, credential: Credentials) -> Self {
+    pub fn new(http: Client, mut credential: Credentials) -> Self {
+        // Older manual and legacy logins predate per-client IDs. Persist one
+        // through the same path as token renewal, keeping JWT device IDs intact.
+        let credential_dirty = credential.jwt.is_none() && credential.client_id.is_empty();
+        if credential_dirty {
+            credential.client_id = uuid::Uuid::new_v4().to_string();
+        }
         Self {
             http: super::media_client(http, &credential.server),
             credential,
             ids: HashMap::new(),
             devices: Vec::new(),
             refresh_retry: None,
-            credential_dirty: false,
+            credential_dirty,
         }
     }
 
@@ -223,8 +252,8 @@ impl Plex {
                     &[":", "eventsource", "notifications"],
                 ))
                 .query(&[("filters", "playing")])
-                .header("X-Plex-Token", &self.credential.token)
                 .header("Accept", "text/event-stream");
+            let request = self.credential.headers(request);
             if let Ok(Ok(mut response)) =
                 tokio::time::timeout(std::time::Duration::from_secs(5), request.send()).await
                 && response.status() == StatusCode::OK
@@ -422,14 +451,14 @@ impl Plex {
         if !credentialed_server(&self.credential.server) {
             return Err(Failure::Input(SECURE_SERVER_REQUIRED));
         }
-        let response = self
+        let request = self
             .http
             .get(append(&self.credential.server, path))
             .query(query)
-            .header("Accept", "application/json")
-            .header("X-Plex-Token", &self.credential.token)
-            .header("X-Plex-Product", "ReelSignal")
-            .header("X-Plex-Client-Identifier", "org.valhalladev.ReelSignal")
+            .header("Accept", "application/json");
+        let response = self
+            .credential
+            .headers(request)
             .send()
             .await
             .map_err(|_| Failure::Network(NAME))?;
@@ -479,6 +508,34 @@ fn is_playback_hint(bytes: &[u8]) -> bool {
 mod tests {
     use super::*;
     use crate::providers::{fixture::serve, http_client};
+
+    #[tokio::test]
+    async fn saved_manual_connections_get_one_persistent_client_identifier() {
+        let (base, worker) = serve(&[("200 OK", r#"{"MediaContainer":{}}"#); 2]);
+        let saved = serde_json::json!({"server":base, "token":"fixture", "username":"viewer"});
+        let client = Plex::new(http_client(), serde_json::from_value(saved).unwrap());
+        client.verify_connection().await.unwrap();
+        let upgraded = client.refreshed_credential().unwrap();
+        let id = &upgraded.client_id;
+        assert!(uuid::Uuid::parse_str(id).is_ok());
+        assert_ne!(
+            Credentials::new(base.as_str(), "fixture", "viewer")
+                .unwrap()
+                .client_id,
+            *id
+        );
+        let saved = serde_json::to_value(upgraded).unwrap();
+        let reopened = Plex::new(http_client(), serde_json::from_value(saved).unwrap());
+        assert!(reopened.refreshed_credential().is_none());
+        reopened.verify_connection().await.unwrap();
+        assert!(
+            worker
+                .join()
+                .unwrap()
+                .iter()
+                .all(|request| { request.contains(&format!("x-plex-client-identifier: {id}")) })
+        );
+    }
 
     #[tokio::test]
     async fn connection_check_tests_only_the_supplied_server_and_token() {
@@ -556,6 +613,7 @@ mod tests {
             server: Url::parse(address).unwrap(),
             token: "fixture-token".into(),
             username: "viewer".into(),
+            client_id: String::new(),
             jwt: None,
         };
         let mut client = Plex::new(http_client(), credential);
@@ -648,6 +706,7 @@ mod tests {
         let address = listener.local_addr().unwrap();
         let credential =
             Credentials::new(&format!("http://{address}"), "fixture-token", "viewer").unwrap();
+        let client_id = credential.client_id.clone();
         let client = Plex::new(http_client(), credential);
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
         let task = tokio::spawn(async move { client.playback_hints(tx).await });
@@ -661,6 +720,7 @@ mod tests {
             let request = String::from_utf8(request).unwrap().to_lowercase();
             assert!(request.starts_with("get /:/eventsource/notifications?filters=playing http"));
             assert!(request.contains("x-plex-token: fixture-token"));
+            assert!(request.contains(&format!("x-plex-client-identifier: {client_id}")));
             stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\nevent: library\ndata: {}\n\nevent: play").await.unwrap();
             stream.write_all(b"ing\r\ndata: {}\r\n\r\n").await.unwrap();
         });

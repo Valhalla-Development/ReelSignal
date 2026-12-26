@@ -122,6 +122,12 @@ pub(super) struct ServerAuth {
     pub(super) refresh_at: i64,
 }
 
+impl ServerAuth {
+    pub(super) fn client_id(&self) -> &str {
+        &self.device.client_id
+    }
+}
+
 #[derive(Deserialize)]
 struct Nonce {
     nonce: String,
@@ -237,7 +243,13 @@ impl Account {
             self.get(self.headers(user).header("X-Plex-Token", token)),
             self.get(self.headers(resources).header("X-Plex-Token", token))
         )?;
-        let mut servers = server_choices(resources, &user.username);
+        // JWT credentials already carry the client ID with their device key.
+        let legacy_id = if self.device.is_none() {
+            self.client_id.as_str()
+        } else {
+            ""
+        };
+        let mut servers = server_choices(resources, &user.username, legacy_id);
         if let Some(device) = &self.device {
             for server in &mut servers {
                 for candidate in &mut server.candidates {
@@ -336,7 +348,7 @@ impl Account {
     }
 }
 
-fn server_choices(resources: Vec<Resource>, user: &str) -> Vec<Server> {
+fn server_choices(resources: Vec<Resource>, user: &str, legacy_id: &str) -> Vec<Server> {
     let mut servers = Vec::new();
     for resource in resources {
         if !resource
@@ -372,7 +384,9 @@ fn server_choices(resources: Vec<Resource>, user: &str) -> Vec<Server> {
             {
                 continue;
             }
-            if let Ok(credentials) = Credentials::new(uri.as_str(), &token, user) {
+            if let Ok(credentials) =
+                Credentials::with_client_id(uri.as_str(), &token, user, legacy_id.to_owned())
+            {
                 candidates.push(credentials);
             }
         }
@@ -393,7 +407,7 @@ fn server_choices(resources: Vec<Resource>, user: &str) -> Vec<Server> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::providers::{fixture::serve, http_client};
+    use crate::providers::{fixture::serve, http_client, plex::Plex};
 
     #[tokio::test]
     async fn authorizes_a_pin_and_keeps_tokens_out_of_the_server_picker() {
@@ -426,6 +440,14 @@ mod tests {
         let servers = account.servers(&pin).await.unwrap().unwrap();
         assert_eq!(servers.len(), 1);
         assert_eq!(servers[0].candidates.len(), 1);
+        let (endpoint, media) = serve(&[("200 OK", r#"{"MediaContainer":{}}"#)]);
+        let mut saved = servers[0].candidates[0].clone();
+        saved.server = endpoint;
+        Plex::new(http_client(), saved)
+            .verify_connection()
+            .await
+            .unwrap();
+        assert!(media.join().unwrap()[0].contains("x-plex-client-identifier: fixture-client"));
         assert_eq!(
             servers[0].candidates[0].server.host_str(),
             Some("secure.test")
@@ -512,6 +534,27 @@ mod tests {
         assert_eq!(credential.token, "selected-token");
         assert_eq!(credential.server.host_str(), Some("updated.test"));
         assert_eq!(credential.jwt.as_ref().unwrap().device.kid, auth.device.kid);
+        // Older credentials already have the original identifier inside the device key.
+        let saved = serde_json::to_value(&credential).unwrap();
+        assert!(saved.get("client_id").is_none());
+        let (endpoint, media) = serve(&[("200 OK", r#"{"MediaContainer":{}}"#); 2]);
+        for mut candidate in [
+            selected.candidates[0].clone(),
+            serde_json::from_value(saved).unwrap(),
+        ] {
+            candidate.server = endpoint.clone();
+            Plex::new(http_client(), candidate)
+                .verify_connection()
+                .await
+                .unwrap();
+        }
+        assert!(
+            media
+                .join()
+                .unwrap()
+                .iter()
+                .all(|request| { request.contains("x-plex-client-identifier: fixture-device") })
+        );
         let requests = worker.join().unwrap();
         assert!(requests[0].starts_with("POST /proxy/api/v2/pins HTTP"));
         assert!(requests[1].starts_with("GET /proxy/api/v2/pins/8?deviceJWT="));
