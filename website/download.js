@@ -50,8 +50,14 @@ function assetURL(release, asset, previewOrigin = null) {
 }
 
 function selectRelease(releases) {
-  const compatible = releases.filter(r=>!r.draft && ASSETS.every(asset=>assetURL(r,asset)));
-  return compatible.find(r=>!r.prerelease) || compatible[0] || null;
+  let preview=null;
+  for(const release of releases) {
+    if(!release || release.draft || (preview && release.prerelease)) continue;
+    if(!ASSETS.every(asset=>assetURL(release,asset))) continue;
+    if(!release.prerelease) return release;
+    preview=release;
+  }
+  return preview;
 }
 
 
@@ -110,7 +116,19 @@ if (typeof document !== 'undefined') {
     const detectedLabel=assetLabels[detected.os];
     $('download-label').textContent=detectedLabel?'Download for '+detectedLabel:'Download ReelSignal';
     $('hero-platform').textContent='macOS · Windows · Linux';
-    $('release-badge').textContent=currentRelease?currentRelease.tag_name:releaseState==='loading'?'Loading':'Coming soon';
+    $('release-fallback').hidden=Boolean(currentRelease);
+    $('detection-note').hidden=all.hidden=!currentRelease;
+    if(!currentRelease) {
+      const loading=releaseState==='loading';
+      $('release-badge').textContent=loading?'Loading':'Unavailable';
+      $('release-note').textContent=loading?'Checking the latest release…'
+        :releaseState==='error'?'Unable to check for downloads. Choose an installer on GitHub.'
+        :'No complete installer release was found. Check available versions on GitHub.';
+      quick.href=loading?'#download':REPO+'/releases';
+      if(!loading) $('download-label').textContent='Browse releases';
+      return;
+    }
+    $('release-badge').textContent=currentRelease.tag_name;
     $('detection-note').textContent=detected.os==='mac'?'Works on both Intel and Apple Silicon Macs.'
       : detectedLabel?(detected.arch?'Recommended for your computer.':'Detected '+detectedLabel+'. Choose your processor.')
       :'Choose your platform.';
@@ -129,11 +147,7 @@ if (typeof document !== 'undefined') {
       if(rows.length)other.append(makeGroup(assetLabels[os],rows));
     }
     if(!rec.length)all.open=true;
-    $('release-note').textContent=currentRelease
-      ? (currentRelease.local_preview&&!assetURL(currentRelease,ASSETS[0],previewOrigin)&&detected.os==='mac'?'Universal Mac installer will be available shortly.':'')
-      : releaseState==='loading'?'Checking the latest release…'
-      : releaseState==='error'?'Unable to check for downloads. Try again in a moment.'
-      :'The next release is not yet available.';
+    $('release-note').textContent=currentRelease.local_preview&&!assetURL(currentRelease,ASSETS[0],previewOrigin)&&detected.os==='mac'?'Universal Mac installer will be available shortly.':'';
     $('release-note').hidden=!$('release-note').textContent;
   }
 
@@ -158,23 +172,31 @@ if (typeof document !== 'undefined') {
   });
   document.addEventListener('click',event=>{if(!event.target.closest('.download-control')&&!event.target.closest('#nav-download'))setOpen(false)});
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!menu.hidden){setOpen(false);trigger.focus()}});
+  trigger.hidden=false;
   render();
   if(navigator.userAgentData?.getHighEntropyValues) navigator.userAgentData.getHighEntropyValues(['architecture','bitness','platform'])
     .then(hints=>{detected=detectPlatform(navigator.userAgent,navigator.platform,{...hints,mobile:navigator.userAgentData.mobile},navigator.maxTouchPoints);render()}).catch(()=>{});
+  async function fetchRelease(url) {
+    const controller=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),10000);
+    try {
+      const response=await fetch(url,{headers:{Accept:'application/vnd.github+json'},signal:controller.signal});
+      if(!response.ok)throw new Error('release request failed');
+      return await response.json();
+    } finally {
+      clearTimeout(timeout);
+    }
+  }
   async function loadRelease() {
     if(previewOrigin) {
       try {
-        const response=await fetch('/preview-release.json');
-        if(response.ok) {
-          const data=await response.json();
-          if(data.local_preview && ASSETS.filter(a=>a.os!=='mac').every(a=>assetURL(data,a,previewOrigin))){currentRelease=data;releaseState='done';render();return}
-        }
+        const data=await fetchRelease('/preview-release.json');
+        if(data.local_preview && ASSETS.filter(a=>a.os!=='mac').every(a=>assetURL(data,a,previewOrigin))){currentRelease=data;releaseState='done';render();return}
       } catch {}
     }
     try {
-      const response=await fetch('https://api.github.com/repos/Valhalla-Development/ReelSignal/releases?per_page=15',{headers:{Accept:'application/vnd.github+json'}});
-      if(!response.ok)throw new Error('release request failed');
-      currentRelease=selectRelease(await response.json());releaseState='done';
+      const releases=await fetchRelease('https://api.github.com/repos/Valhalla-Development/ReelSignal/releases?per_page=15');
+      currentRelease=selectRelease(releases);releaseState='done';
     } catch { releaseState='error'; }
     render();
   }

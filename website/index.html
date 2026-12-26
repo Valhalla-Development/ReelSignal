@@ -15,7 +15,7 @@
   <header class="nav wrap">
     <a class="brand" href="#"><img src="assets/icon.png" alt="" width="42" height="42">ReelSignal<span class="brand-dot">.</span></a>
     <nav aria-label="Main navigation">
-      <a href="#features">Features</a><a href="#setup">Setup</a><a href="#faq">FAQ</a><a href="#download" id="nav-download">Downloads</a><a class="nav-icon" href="https://discord.gg/Q3ZhdRJ" aria-label="Discord community" title="Discord"><img src="assets/discord-logo.svg" alt=""></a>
+      <a href="#features">Features</a><a href="#setup">Setup</a><a href="#faq">FAQ</a><a href="https://github.com/Valhalla-Development/ReelSignal/releases" id="nav-download">Downloads</a><a class="nav-icon" href="https://discord.gg/Q3ZhdRJ" aria-label="Discord community" title="Discord"><img src="assets/discord-logo.svg" alt=""></a>
       <a class="nav-icon" href="https://github.com/Valhalla-Development/ReelSignal" aria-label="GitHub repository" title="GitHub"><img src="assets/github.svg" alt=""></a>
     </nav>
   </header>
@@ -28,16 +28,16 @@
         <div class="hero-actions">
           <div class="download-control" id="download">
             <div class="download-split">
-              <a class="primary quick-download" id="quick-download" href="#download">
+              <a class="primary quick-download" id="quick-download" href="https://github.com/Valhalla-Development/ReelSignal/releases">
                 <svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M5 16v4h14v-4"/></svg>
                 <span id="download-label">Download ReelSignal</span>
               </a>
-              <button class="primary download-trigger" id="hero-download" type="button" aria-label="Choose another installer" aria-expanded="false" aria-controls="download-menu">
+              <button class="primary download-trigger" id="hero-download" type="button" aria-label="Choose another installer" aria-expanded="false" aria-controls="download-menu" hidden>
                 <svg class="chevron" aria-hidden="true" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>
               </button>
             </div>
             <div id="download-menu" class="download-menu" hidden>
-              <div class="menu-heading"><strong>Choose your installer</strong><span id="release-badge" class="pill">Loading</span></div>
+              <div class="menu-heading"><strong>Choose your installer</strong><span id="release-badge" role="status" class="pill">Loading</span></div>
               <p id="detection-note" class="hint"></p>
               <div id="recommended-assets" class="menu-group"></div>
               <details id="all-downloads" class="menu-all">
@@ -45,6 +45,7 @@
                 <div id="asset-list" class="menu-group"></div>
               </details>
               <p id="release-note" class="hint"></p>
+              <a class="help-link" id="release-fallback" href="https://github.com/Valhalla-Development/ReelSignal/releases">Browse GitHub Releases ↗</a>
             </div>
           </div>
           <a class="quiet" href="https://github.com/Valhalla-Development/ReelSignal">View source <span aria-hidden="true">↗</span></a>
