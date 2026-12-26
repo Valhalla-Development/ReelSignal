@@ -345,7 +345,8 @@
         <button id="open-log-directory" type="button">Open Log Folder</button>
         <button id="copy-diagnostics" type="button">Copy Diagnostics</button>
       </div>
-      <small>Use Copy Diagnostics when sharing a report. Older raw log files may contain private information.</small>
+      <label class="check-row"><span>Include titles and IDs when copying</span><input id="diagnostics-include-media" class="switch" type="checkbox"></label>
+      <small>Copy Diagnostics excludes viewing history unless enabled. Review before sharing. Raw logs may contain private information.</small>
       <small id="diagnostics-result" role="status" class="inline-feedback" data-button="copy-diagnostics" data-default-label="Copy Diagnostics" data-success-label="✓ Copied"></small>
       <pre id="log-text" tabindex="0"></pre>
     </section>

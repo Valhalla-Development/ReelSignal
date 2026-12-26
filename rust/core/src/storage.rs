@@ -1,4 +1,4 @@
-use crate::{PresenceVisibility, Source, discord};
+use crate::{Content, Playback, PresenceVisibility, Source, discord};
 use directories::BaseDirs;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
@@ -187,6 +187,87 @@ pub struct Store {
     logs: PathBuf,
 }
 
+/// Optional viewing history is stored separately from the allowlisted event.
+#[derive(Default, Deserialize, Serialize)]
+pub(crate) struct MediaDetail {
+    imdb: Option<String>,
+    tmdb: Option<i64>,
+    season: Option<i64>,
+    episode: Option<i64>,
+    title: Option<String>,
+}
+
+impl MediaDetail {
+    pub(crate) fn imdb(id: String) -> Self {
+        Self {
+            imdb: Some(id),
+            ..Default::default()
+        }
+    }
+
+    pub(crate) fn playback(item: &Playback, catalogue_title: Option<&str>) -> Self {
+        let (season, episode) = match item.content {
+            Content::Movie => (None, None),
+            Content::Episode { season, number, .. } => (Some(season), Some(number)),
+        };
+        Self {
+            imdb: item.imdb.clone(),
+            tmdb: item.tmdb,
+            season,
+            episode,
+            title: catalogue_title.map(str::to_owned),
+        }
+    }
+
+    fn sanitized(mut self) -> Self {
+        self.imdb = self.imdb.filter(|id| {
+            id.strip_prefix("tt").is_some_and(|digits| {
+                (7..=12).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+            })
+        });
+        self.tmdb = self.tmdb.filter(|id| *id > 0);
+        self.season = self.season.filter(|value| (0..=65535).contains(value));
+        self.episode = self.episode.filter(|value| (0..=65535).contains(value));
+        if self.season.is_none() || self.episode.is_none() {
+            self.season = None;
+            self.episode = None;
+        }
+        // Only resolved public catalogue titles are supplied by the caller.
+        // Refuse values resembling paths, URLs or credential assignments.
+        self.title = self.title.filter(|title| {
+            !title.trim().is_empty()
+                && title.chars().count() <= 200
+                && !title
+                    .chars()
+                    .any(|c| c.is_control() || matches!(c, '/' | '\\' | '@' | '='))
+                && !title.to_ascii_lowercase().contains("localhost")
+        });
+        if self.imdb.is_none() && self.tmdb.is_none() {
+            self.title = None;
+            self.season = None;
+            self.episode = None;
+        }
+        self
+    }
+
+    fn display(&self) -> String {
+        let mut fields = Vec::new();
+        if let Some(title) = &self.title {
+            fields.push(title.clone());
+        }
+        if let Some(id) = &self.imdb {
+            fields.push(format!("IMDb {id}"));
+        }
+        if let Some(id) = self.tmdb {
+            fields.push(format!("TMDB {id}"));
+        }
+        if let (Some(season), Some(episode)) = (self.season, self.episode) {
+            fields.push(format!("S{season}E{episode}"));
+        }
+        fields.join(", ")
+    }
+}
+
 impl Store {
     #[cfg(test)]
     pub(crate) fn for_test(path: &std::path::Path) -> Self {
@@ -296,18 +377,37 @@ impl Store {
     }
 
     pub fn record(&self, category: &str, message: &str) {
-        let _ = self.write_log(category, message);
+        let _ = self.write_log(category, message, None);
     }
 
-    fn write_log(&self, category: &str, message: &str) -> std::io::Result<()> {
+    pub(crate) fn record_media(&self, category: &str, message: &str, detail: MediaDetail) {
+        let _ = self.write_log(category, message, Some(detail));
+    }
+
+    fn write_log(
+        &self,
+        category: &str,
+        message: &str,
+        detail: Option<MediaDetail>,
+    ) -> std::io::Result<()> {
         let stamp = chrono::DateTime::from_timestamp(crate::now(), 0)
             .expect("current time")
             .format("%Y-%m-%dT%H:%M:%SZ");
-        let line = format!(
-            "{stamp} [{}] {}\n",
+        let mut line = format!(
+            "{stamp} [{}] {}",
             log_category(category),
             log_event(message)
         );
+        if let Some(detail) = detail {
+            let detail = detail.sanitized();
+            if !detail.display().is_empty()
+                && let Ok(json) = serde_json::to_string(&detail)
+            {
+                line.push('\t');
+                line.push_str(&json);
+            }
+        }
+        line.push('\n');
         fs::create_dir_all(&self.logs)?;
         let (current, previous) = (self.log_path(false), self.log_path(true));
         if current
@@ -331,14 +431,23 @@ impl Store {
         file.open(current)?.write_all(line.as_bytes())
     }
 
+    #[cfg(test)]
     pub fn read_log(&self, previous: bool) -> Result<String, Error> {
+        self.read_log_with_media(previous, false)
+    }
+
+    pub(crate) fn read_log_with_media(
+        &self,
+        previous: bool,
+        include_media: bool,
+    ) -> Result<String, Error> {
         match File::open(self.log_path(previous)) {
             Ok(file) => {
                 let mut result = String::new();
                 file.take(MAX_BYTES)
                     .read_to_string(&mut result)
                     .map_err(|_| Error::Settings)?;
-                Ok(compact_log(&result))
+                Ok(compact_log(&result, include_media))
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
             Err(_) => Err(Error::Settings),
@@ -426,6 +535,12 @@ fn log_event(message: &str) -> &str {
         | "Unavailable"
         | "Active title changed"
         | "Playback stopped"
+        | "Playback paused"
+        | "Playback resumed"
+        | "Playback report expired"
+        | "Catalogue title resolved"
+        | "Playback rejected: missing season or episode number (HTTP 404)"
+        | "Playback rejected: invalid player event (HTTP 404)"
         | "Discord desktop is unavailable."
         | "Discord stopped responding."
         | "Discord sent an unexpected response."
@@ -450,7 +565,7 @@ fn log_event(message: &str) -> &str {
     }
 }
 
-fn compact_log(log: &str) -> String {
+fn compact_log(log: &str, include_media: bool) -> String {
     use std::fmt::Write;
     let mut compact = String::new();
     for line in log.lines() {
@@ -463,13 +578,30 @@ fn compact_log(log: &str) -> String {
         let Ok(time) = chrono::DateTime::parse_from_rfc3339(stamp) else {
             continue;
         };
-        let _ = writeln!(
+        let (message, detail) = message.split_once('\t').unwrap_or((message, ""));
+        let event = log_event(message);
+        let _ = write!(
             compact,
             "{} [{}] {}",
             time.with_timezone(&chrono::Utc).format("%m-%d %H:%M:%S"),
             log_category(category),
-            log_event(message),
+            event,
         );
+        if include_media
+            && matches!(
+                event,
+                "Active title changed"
+                    | "Catalogue title resolved"
+                    | "Playback rejected: missing season or episode number (HTTP 404)"
+            )
+            && let Ok(detail) = serde_json::from_str::<MediaDetail>(detail)
+        {
+            let description = detail.sanitized().display();
+            if !description.is_empty() {
+                let _ = write!(compact, " ({description})");
+            }
+        }
+        compact.push('\n');
     }
     compact
 }
@@ -478,7 +610,7 @@ fn compact_log(log: &str) -> String {
 #[test]
 fn legacy_logs_do_not_export_titles_tokens_paths_or_addresses() {
     let raw = "2026-01-02T03:04:05+00:00 [Playback] Private fixture title https://example.test/token\n2026-01-02T03:04:06Z [private fixture path] secret-value\n2026-01-02T03:04:07Z [Discord] Connected";
-    let result = compact_log(raw);
+    let result = compact_log(raw, false);
     assert_eq!(
         result,
         "01-02 03:04:05 [Playback] Details omitted\n01-02 03:04:06 [ReelSignal] Details omitted\n01-02 03:04:07 [Discord] Connected\n"
@@ -582,6 +714,52 @@ mod tests {
         }
         assert!(!report.contains("private-token"));
         assert!(report.contains("Details omitted"));
+    }
+
+    #[test]
+    fn media_details_are_separate_and_never_exported_by_default() {
+        let temporary = tempfile::tempdir().unwrap();
+        let store = Store::for_test(temporary.path());
+        store.record_media(
+            "Nuvio",
+            "Active title changed",
+            MediaDetail {
+                imdb: Some("tt1234567".into()),
+                tmdb: Some(42),
+                season: Some(2),
+                episode: Some(10),
+                title: Some("Fixture series".into()),
+            },
+        );
+        store.record_media(
+            "Nuvio",
+            "Playback rejected: missing season or episode number (HTTP 404)",
+            MediaDetail::imdb("tt7654321".into()),
+        );
+        store.record_media(
+            "Nuvio",
+            "Catalogue title resolved",
+            MediaDetail {
+                imdb: Some("http://192.168.1.8/token".into()),
+                title: Some("/Users/private/secret".into()),
+                ..Default::default()
+            },
+        );
+        let redacted = store.read_log_with_media(false, false).unwrap();
+        let detailed = store.read_log_with_media(false, true).unwrap();
+        assert!(redacted.contains("missing season or episode number (HTTP 404)"));
+        assert!(!redacted.contains("Fixture series"));
+        assert!(!redacted.contains("tt1234567"));
+        assert!(detailed.contains("Fixture series, IMDb tt1234567, TMDB 42, S2E10"));
+        assert!(detailed.contains("IMDb tt7654321"));
+        for value in ["/Users/private", "192.168.1.8", "token"] {
+            assert!(!detailed.contains(value));
+            assert!(
+                !fs::read_to_string(store.log_path(false))
+                    .unwrap()
+                    .contains(value)
+            );
+        }
     }
 
     #[test]

@@ -200,7 +200,10 @@ pub enum Action {
         omdb: Option<String>,
         tmdb: Option<String>,
     },
-    ExportDiagnostics,
+    ExportDiagnostics {
+        #[serde(default)]
+        include_media: bool,
+    },
     ReadLog {
         previous: bool,
     },
@@ -1117,7 +1120,7 @@ impl Engine {
                 self.cache.clear();
                 self.restart().await;
             }
-            Action::ExportDiagnostics => {
+            Action::ExportDiagnostics { include_media } => {
                 use std::fmt::Write;
                 let mut result = format!(
                     "ReelSignal {}\nPlatform: {} / {}\nDiscord: {:?}\n",
@@ -1138,7 +1141,10 @@ impl Engine {
                     (false, "Current events (UTC)"),
                     (true, "Previous events (UTC)"),
                 ] {
-                    let log = self.store()?.read_log(previous).map_err(display)?;
+                    let log = self
+                        .store()?
+                        .read_log_with_media(previous, include_media)
+                        .map_err(display)?;
                     if !log.is_empty() {
                         let _ = writeln!(result, "\n{heading}\n{log}");
                     }
@@ -1146,7 +1152,11 @@ impl Engine {
                 return Ok(Some(result));
             }
             Action::ReadLog { previous } => {
-                return self.store()?.read_log(previous).map(Some).map_err(display);
+                return self
+                    .store()?
+                    .read_log_with_media(previous, true)
+                    .map(Some)
+                    .map_err(display);
             }
             Action::UpdateQuiescence { active } => {
                 self.update_quiescent = active;
@@ -1741,11 +1751,15 @@ impl Engine {
     }
 
     fn expire_tracking(&mut self, instant: Instant) {
+        let store = &self.store;
         self.tracking_expiry.retain(|source, expires| {
             if *expires > instant {
                 return true;
             }
             self.reports.remove(source);
+            if let Some(store) = store {
+                store.record(source.name(), "Playback report expired");
+            }
             false
         });
     }
@@ -1804,12 +1818,32 @@ impl Engine {
         let previous_key = self.state.playback.as_ref().map(Playback::metadata_key);
         if previous_key != item.as_ref().map(Playback::metadata_key) {
             self.last_rating_log = None;
+            if let Some(item) = &item {
+                if let Some(store) = &self.store {
+                    store.record_media(
+                        item.source.name(),
+                        "Active title changed",
+                        storage::MediaDetail::playback(item, None),
+                    );
+                }
+            } else {
+                self.record(
+                    self.state
+                        .playback
+                        .as_ref()
+                        .map_or("Playback", |item| item.source.name()),
+                    "Playback stopped",
+                );
+            }
+        } else if let (Some(previous), Some(current)) = (&self.state.playback, &item)
+            && previous.paused_at.is_some() != current.paused_at.is_some()
+        {
             self.record(
-                "Playback",
-                if item.is_some() {
-                    "Active title changed"
+                current.source.name(),
+                if current.paused_at.is_some() {
+                    "Playback paused"
                 } else {
-                    "Playback stopped"
+                    "Playback resumed"
                 },
             );
         }
@@ -1943,6 +1977,22 @@ impl Engine {
         }
         self.last_rating_log = rating_log;
         let metadata = details.map_or_else(Metadata::default, |details| details.metadata.clone());
+        // Store a public catalogue title only when it resolves or the item changes.
+        if let Some(title) = metadata.title.as_deref()
+            && (self
+                .state
+                .playback
+                .as_ref()
+                .is_none_or(|previous| previous.metadata_key() != key)
+                || self.state.metadata.title.as_deref() != Some(title))
+            && let Some(store) = &self.store
+        {
+            store.record_media(
+                item.source.name(),
+                "Catalogue title resolved",
+                storage::MediaDetail::playback(&item, Some(title)),
+            );
+        }
         let item = item.localized(&metadata);
         self.state.message.clone_from(&item.title);
         self.state.metadata = metadata;
