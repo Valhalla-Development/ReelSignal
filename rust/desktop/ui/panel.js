@@ -386,10 +386,7 @@ function preferences() {
   const { services, settings, keys, quick_code: quick, startup_issue: issue, demo } = snapshot;
   $("source-picker").hidden = false;
   $("select-source").value = settings.source || "";
-  const visibility = settings.presence_visibility || {};
-  $("discord-hide-episode").checked = Boolean(visibility.hide_episode_name);
-  $("discord-hide-rating").checked = Boolean(visibility.hide_rating);
-  $("discord-hide-progress").checked = Boolean(visibility.hide_progress);
+  renderVisibility();
   $("discord-test").disabled = demo || discordTesting;
   renderPresencePreview();
   const playerConnected = Object.values(services).some((service) => service.connected);
@@ -1003,15 +1000,41 @@ for (const source of ["Plex", "Jellyfin", "Emby"]) {
   select.addEventListener("change", () => void act(() =>
     send("playback_device", { source, device: select.value || null })));
 }
-for (const id of ["discord-hide-episode", "discord-hide-rating", "discord-hide-progress"]) {
-  $(id).addEventListener("change", () => void act(() => send("discord_visibility", {
-    visibility: {
-      hide_episode_name: $("discord-hide-episode").checked,
-      hide_rating: $("discord-hide-rating").checked,
-      hide_progress: $("discord-hide-progress").checked,
-    },
-  })));
+const visibilityFields = Object.entries({
+  hide_episode_name: $("discord-hide-episode"),
+  hide_rating: $("discord-hide-rating"),
+  hide_progress: $("discord-hide-progress"),
+});
+let savingVisibility = false;
+let queuedVisibility;
+
+function renderVisibility() {
+  if (savingVisibility) return;
+  for (const [key, field] of visibilityFields) {
+    field.checked = Boolean(snapshot.settings.presence_visibility?.[key]);
+    field.disabled = snapshot.demo;
+  }
 }
+
+// Each write replaces all three privacy choices. Keep local edits across
+// background snapshots and send the latest choices after each write completes.
+async function saveVisibility() {
+  queuedVisibility = Object.fromEntries(visibilityFields.map(([key, field]) => [key, field.checked]));
+  if (savingVisibility) return;
+  savingVisibility = true;
+  try {
+    while (queuedVisibility) {
+      const visibility = queuedVisibility;
+      queuedVisibility = null;
+      await act(() => send("discord_visibility", { visibility }));
+    }
+  } finally {
+    savingVisibility = false;
+    renderVisibility();
+  }
+}
+for (const [, field] of visibilityFields) field.addEventListener("change", saveVisibility);
+
 $("discord-test").addEventListener("click", async () => {
   if (discordTesting) return;
   discordTesting = true;

@@ -227,6 +227,56 @@ test("Discord countdown follows the real deadline and clears on recovery", () =>
   assert.equal(runInContext("state.discord = 'Connected'; discordDetail(state, 11000)", context), "Connected");
 });
 
+test("rapid privacy edits survive stale refreshes and reconcile after a failed save", async () => {
+  const fields = new Map();
+  const element = id => {
+    if (!fields.has(id)) fields.set(id, {
+      checked: false, disabled: true,
+      addEventListener(name, handler) { this[name] = handler; },
+    });
+    return fields.get(id);
+  };
+  const requests = [];
+  const settings = { presence_visibility: { hide_rating: true } };
+  const context = createContext({
+    $: element, snapshot: { settings, demo: false },
+    send(action, { visibility }) {
+      assert.equal(action, "discord_visibility");
+      return new Promise(resolve => requests.push({ visibility: { ...visibility }, resolve }));
+    },
+    async act(work) {
+      const saved = await work();
+      if (saved) settings.presence_visibility = saved;
+      runInContext("renderVisibility()", context);
+    },
+  });
+  runInContext(script.slice(script.indexOf("const visibilityFields ="), script.indexOf('$("discord-test").addEventListener')), context);
+  runInContext("renderVisibility()", context);
+  const episode = element("discord-hide-episode");
+  const rating = element("discord-hide-rating");
+  const progress = element("discord-hide-progress");
+  assert.equal(rating.checked, true);
+  assert.equal(episode.disabled, false);
+  episode.checked = true;
+  const saving = episode.change();
+  runInContext("renderVisibility()", context);
+  assert.equal(episode.checked, true);
+  progress.checked = true;
+  await progress.change();
+  assert.equal(requests.length, 1);
+  requests[0].resolve(requests[0].visibility);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requests[1].visibility, { hide_episode_name: true, hide_rating: true, hide_progress: true });
+  requests[1].resolve(requests[1].visibility);
+  await saving;
+  assert.equal(progress.checked, true);
+  rating.checked = false;
+  const failed = rating.change();
+  requests[2].resolve(null);
+  await failed;
+  assert.equal(rating.checked, true);
+});
+
 test("movie subtitle displays the rating the same way for OMDb and TMDB", () => {
   const text = {};
   const fixture = createContext({
