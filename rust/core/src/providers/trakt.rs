@@ -324,8 +324,7 @@ impl Trakt {
         if !response.status().is_success() {
             let fallback = status_error(&response, NAME);
             if response.status() == StatusCode::UNAUTHORIZED
-                || response
-                    .json::<Value>()
+                || decode::<Value>(response, NAME)
                     .await
                     .ok()
                     .is_some_and(|body| body["error"] == "invalid_grant")

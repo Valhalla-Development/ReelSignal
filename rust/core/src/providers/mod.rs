@@ -143,10 +143,44 @@ pub(crate) async fn decode<T: DeserializeOwned>(
     response: Response,
     provider: &'static str,
 ) -> Result<T, Failure> {
-    response
-        .json()
+    // Allow large multi-user session lists while bounding each server reply.
+    decode_limited(response, provider, 8 * 1024 * 1024).await
+}
+
+async fn decode_limited<T: DeserializeOwned>(
+    mut response: Response,
+    provider: &'static str,
+    limit: usize,
+) -> Result<T, Failure> {
+    // Count the actual bytes so chunked replies have the same limit.
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
         .await
-        .map_err(|_| Failure::Response(provider))
+        .map_err(|_| Failure::Response(provider))?
+    {
+        if body.len().saturating_add(chunk.len()) > limit {
+            return Err(Failure::Response(provider));
+        }
+        body.extend_from_slice(&chunk);
+    }
+    serde_json::from_slice(&body).map_err(|_| Failure::Response(provider))
+}
+
+#[tokio::test]
+async fn provider_json_limits_include_trailing_bytes() {
+    use tokio_tungstenite::tungstenite::http;
+    let response = |body: &'static str| Response::from(http::Response::new(body));
+    assert_eq!(
+        decode_limited::<u8>(response("12"), "Fixture", 2)
+            .await
+            .unwrap(),
+        12
+    );
+    assert!(matches!(
+        decode_limited::<u8>(response("12 "), "Fixture", 2).await,
+        Err(Failure::Response("Fixture"))
+    ));
 }
 
 pub(crate) fn status_error(response: &Response, provider: &'static str) -> Failure {
