@@ -414,10 +414,30 @@ async fn serve(
         }
     };
     let process_events = async {
-        while let Some((event, received_at, seconds)) = events.recv().await {
-            let _ = engine
-                .tracking_event(Source::Nuvio, event, received_at, seconds)
-                .await;
+        let mut last_rejection = None;
+        while let Some((incoming, received_at, seconds)) = events.recv().await {
+            match incoming {
+                Incoming::Playback(event) => {
+                    last_rejection = None;
+                    let _ = engine
+                        .tracking_event(Source::Nuvio, event, received_at, seconds)
+                        .await;
+                }
+                Incoming::Rejected(imdb) => {
+                    // A broken heartbeat can repeat every 30 seconds. Keep
+                    // the first diagnostic and coalesce repeated failures.
+                    if last_rejection.as_ref().is_none_or(
+                        |(previous, at): &(Option<String>, tokio::time::Instant)| {
+                            *previous != imdb
+                                || received_at.saturating_duration_since(*at)
+                                    >= Duration::from_secs(60)
+                        },
+                    ) {
+                        last_rejection = Some((imdb.clone(), received_at));
+                        let _ = engine.tracking_rejected(imdb).await;
+                    }
+                }
+            }
         }
     };
     tokio::select! { () = receive_http => {}, () = process_events => {} }
@@ -427,6 +447,12 @@ async fn serve(
 enum Request {
     Manifest,
     Playback(Event),
+    RejectedPlayback(Option<String>),
+}
+
+enum Incoming {
+    Playback(Event),
+    Rejected(Option<String>),
 }
 
 fn request(bytes: &[u8], pair: &str) -> Option<Request> {
@@ -456,7 +482,21 @@ fn request(bytes: &[u8], pair: &str) -> Option<Request> {
         return Some(Request::Manifest);
     }
     let mut parts = path.strip_prefix("player/")?.split('/');
-    let mut event = Event::parse(parts.next()?, parts.next()?, parts.next()?)?;
+    let (kind, id, timing) = match (parts.next(), parts.next(), parts.next(), parts.next()) {
+        (Some(kind), Some(id), Some(timing), None) => (kind, id, timing),
+        _ => return Some(Request::RejectedPlayback(None)),
+    };
+    let Some(mut event) = Event::parse(kind, id, timing) else {
+        // Only retain a validated public IMDb series ID from an authenticated
+        // request. Never log the raw route, timing parameters or headers.
+        let missing_episode = kind == "series"
+            && id.strip_prefix("tt").is_some_and(|digits| {
+                (7..=12).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
+            });
+        return Some(Request::RejectedPlayback(
+            missing_episode.then(|| id.to_owned()),
+        ));
+    };
     // The sender advertises its 30-second heartbeat on every playback event
     // when enabled for this add-on. Missing, ambiguous or unsupported values
     // retain legacy event-only behaviour.
@@ -467,13 +507,13 @@ fn request(bytes: &[u8], pair: &str) -> Option<Request> {
     });
     event.heartbeat =
         heartbeat.next().is_some_and(|header| header.value == b"30") && heartbeat.next().is_none();
-    parts.next().is_none().then_some(Request::Playback(event))
+    Some(Request::Playback(event))
 }
 
 async fn respond(
     mut stream: TcpStream,
     pair: &str,
-    playback: impl AsyncFnOnce(Event) -> bool,
+    playback: impl AsyncFnOnce(Incoming) -> bool,
 ) -> io::Result<bool> {
     let mut bytes = [0; 8192];
     let mut read = 0;
@@ -487,12 +527,16 @@ async fn respond(
     let (status, body, manifest) = match request(&bytes[..read], pair) {
         Some(Request::Manifest) => ("200 OK", MANIFEST, true),
         Some(Request::Playback(event)) => {
-            let status = if playback(event).await {
+            let status = if playback(Incoming::Playback(event)).await {
                 "200 OK"
             } else {
                 "503 Service Unavailable"
             };
             (status, "{}", false)
+        }
+        Some(Request::RejectedPlayback(imdb)) => {
+            let _ = playback(Incoming::Rejected(imdb)).await;
+            ("404 Not Found", "{}", false)
         }
         _ => ("404 Not Found", "{}", false),
     };
@@ -578,6 +622,9 @@ mod tests {
             let (player, _) = listener.accept().await.unwrap();
             assert!(
                 !respond(player, &saved.token, async |event| {
+                    let Incoming::Playback(event) = event else {
+                        panic!("valid playback")
+                    };
                     assert_eq!(event.id, "tt1234567:1:2");
                     true
                 })
@@ -610,6 +657,49 @@ mod tests {
             .unwrap();
         assert_eq!(response.text().await.unwrap(), "{}");
         worker.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn malformed_episode_returns_404_and_reports_only_a_public_id() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let worker = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            assert!(
+                !respond(stream, "private-pairing-token", async |incoming| {
+                    assert!(matches!(incoming, Incoming::Rejected(Some(id)) if id == "tt1234567"));
+                    true
+                })
+                .await
+                .unwrap()
+            );
+        });
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .timeout(TIMEOUT)
+            .build()
+            .unwrap();
+        let response = client.get(format!(
+            "http://{address}/private-pairing-token/player/series/tt1234567/action=start&currentTime=0&duration=120000.json"
+        )).send().await.unwrap();
+        assert_eq!(response.status(), reqwest::StatusCode::NOT_FOUND);
+        worker.await.unwrap();
+        let get = |path| format!("GET {path} HTTP/1.1\r\nHost: receiver\r\n\r\n");
+        assert!(
+            request(
+                get("/wrong/player/series/tt1234567/action=start.json").as_bytes(),
+                "private-pairing-token"
+            )
+            .is_none()
+        );
+        assert!(matches!(
+            request(
+                get("/private-pairing-token/player/series/private-value/action=start.json")
+                    .as_bytes(),
+                "private-pairing-token"
+            ),
+            Some(Request::RejectedPlayback(None))
+        ));
     }
 
     #[test]

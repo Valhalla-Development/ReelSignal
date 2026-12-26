@@ -225,6 +225,7 @@ enum Command {
     Action(Action),
     Callback(Url),
     TrackingReceiver(Source, bool),
+    TrackingRejected(Option<String>),
     TrackingEvent {
         source: Source,
         event: crate::nuvio::Event,
@@ -270,6 +271,10 @@ impl Handle {
     pub async fn tracking_receiver(&self, source: Source, enabled: bool) -> Reply {
         self.request(Command::TrackingReceiver(source, enabled))
             .await
+    }
+
+    pub async fn tracking_rejected(&self, imdb: Option<String>) -> Reply {
+        self.request(Command::TrackingRejected(imdb)).await
     }
 
     pub async fn tracking_event(
@@ -455,6 +460,7 @@ pub struct Engine {
     event_receive: mpsc::Receiver<Source>,
     tracking_enabled: HashSet<Source>,
     tracking_expiry: HashMap<Source, Instant>,
+    nuvio_heartbeat_mode: Option<bool>,
     next_trakt: Instant,
     next_discord: Option<Instant>,
     discord_id: String,
@@ -519,6 +525,7 @@ impl Engine {
                 event_receive,
                 tracking_enabled: HashSet::new(),
                 tracking_expiry: HashMap::new(),
+                nuvio_heartbeat_mode: None,
                 next_trakt: time,
                 next_discord: Some(time),
                 discord_id: String::new(),
@@ -598,7 +605,11 @@ impl Engine {
                                 self.refresh_presence().await;
                                 Ok(None)
                             }
-                            Command::TrackingReceiver(_, _) | Command::TrackingEvent { .. } => {
+                            Command::TrackingRejected(imdb) if self.tracking_enabled.contains(&Source::Nuvio) && !self.state.demo => {
+                                self.record_tracking_rejection(imdb);
+                                Ok(None)
+                            }
+                            Command::TrackingReceiver(_, _) | Command::TrackingEvent { .. } | Command::TrackingRejected(_) => {
                                 Err("The tracking add-on receiver is disabled.".into())
                             }
                             Command::Callback(url) => {
@@ -1700,6 +1711,26 @@ impl Engine {
             self.tracking_enabled.remove(&source);
             self.connection(source, false);
             self.tracking_expiry.remove(&source);
+            if source == Source::Nuvio {
+                self.nuvio_heartbeat_mode = None;
+            }
+        }
+    }
+
+    fn record_tracking_rejection(&self, imdb: Option<String>) {
+        if let Some(store) = &self.store {
+            if let Some(id) = imdb {
+                store.record_media(
+                    "Nuvio",
+                    "Playback rejected: missing season or episode number (HTTP 404)",
+                    storage::MediaDetail::imdb(id),
+                );
+            } else {
+                store.record(
+                    "Nuvio",
+                    "Playback rejected: invalid player event (HTTP 404)",
+                );
+            }
         }
     }
 
@@ -1715,6 +1746,17 @@ impl Engine {
         // Only an explicit heartbeat signal can safely shorten the deadline.
         // Legacy clients send the same playback paths without periodic updates.
         let heartbeat = source == Source::Nuvio && event.heartbeat;
+        if source == Source::Nuvio && self.nuvio_heartbeat_mode != Some(heartbeat) {
+            self.nuvio_heartbeat_mode = Some(heartbeat);
+            self.record(
+                "Nuvio",
+                if heartbeat {
+                    "Heartbeat advertised (30 seconds)"
+                } else {
+                    "Heartbeat not advertised"
+                },
+            );
+        }
         let deadline = |legacy: Duration| {
             received_at
                 + if heartbeat {
@@ -1846,6 +1888,15 @@ impl Engine {
                     "Playback resumed"
                 },
             );
+        }
+        if let (Some(previous), Some(current)) = (&self.state.playback, &item)
+            && previous.metadata_key() == current.metadata_key()
+            && previous.source == current.source
+            && previous.paused_at.is_none()
+            && current.paused_at.is_none()
+            && previous.start.abs_diff(current.start) >= 5
+        {
+            self.record(current.source.name(), "Playback position adjusted");
         }
         if let Some(item) = item {
             self.publish(item).await;
