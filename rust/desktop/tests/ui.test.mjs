@@ -162,7 +162,10 @@ test("a new native presentation resets navigation before reporting the Home size
   assert.equal(element("advanced").hidden, false);
   assert.equal(tabs[2].getAttribute("aria-selected"), "true");
 
+  element("playing").hidden = false;
   runInContext("window.reelSignalPrepareOpen(1)", context);
+  assert.equal(element("playing").hidden, true);
+  assert.equal(element("idle-text").textContent, "Checking playback…");
   assert.equal(tabs[0].getAttribute("aria-selected"), "true");
   assert.ok(sections.every((section) => !section.open));
   assert.equal(element("tmdb").value, "fixture");
@@ -728,14 +731,33 @@ test("editing a server by hand clears masked credentials and outdated discovery 
   }
 });
 
+test("startup defaults and responses from a previous opening cannot replace saved privacy controls", async () => {
+  const panel = { inert: true };
+  const context = createContext({
+    snapshot: undefined, lastOpenRequest: 1, page: "home",
+    $: () => panel,
+    invoke: async () => ({ settings_ready: false }),
+    notice(id, error) { assert.fail(error); },
+  });
+  runInContext(script.match(/async function readPanelState\([\s\S]*?\n\}/)[0], context);
+  await runInContext("readPanelState()", context);
+  assert.equal(context.snapshot, undefined);
+  context.invoke = async () => ({ settings_ready: true });
+  const stale = runInContext("readPanelState()", context);
+  context.lastOpenRequest++;
+  await stale;
+  assert.equal(context.snapshot, undefined);
+  assert.equal(panel.inert, true);
+});
+
 test("provider controls agree with the snapshot even while Nuvio status is pending", async () => {
   let finish;
   const button = { label: "Cancel" };
   const context = createContext({
     snapshot: { services: { Trakt: { connected: false } } },
-    nuvio: { phase: "disconnected" }, button,
+    nuvio: { phase: "disconnected" }, button, lastOpenRequest: 1,
     invoke(command) {
-      if (command === "snapshot") return { services: { Trakt: { connected: true } }, settings: {} };
+      if (command === "snapshot") return { settings_ready: true, services: { Trakt: { connected: true } }, settings: {} };
       if (command === "nuvio_status") return new Promise(resolve => { finish = resolve; });
       return { checking: false, installing: false };
     },

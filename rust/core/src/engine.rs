@@ -81,6 +81,7 @@ pub struct Snapshot {
     pub playback_devices: HashMap<Source, Vec<crate::providers::PlaybackDevice>>,
     pub trakt_issue: Option<String>,
     pub startup_issue: Option<String>,
+    pub settings_ready: bool,
     pub demo: bool,
 }
 
@@ -113,6 +114,7 @@ impl Default for Snapshot {
             playback_devices: HashMap::new(),
             trakt_issue: None,
             startup_issue: None,
+            settings_ready: false,
             demo: false,
         }
     }
@@ -537,6 +539,8 @@ impl Engine {
     pub async fn run(mut self) {
         if !self.state.demo {
             self.load_settings(Store::standard());
+            // A locked keyring can delay the remaining startup work.
+            self.emit();
             self.load_accounts();
             self.emit();
         }
@@ -729,6 +733,7 @@ impl Engine {
     }
 
     fn load_settings(&mut self, store: Result<Store, storage::Error>) {
+        self.state.settings_ready = true;
         let settings = store.and_then(|store| {
             let settings = store.settings();
             self.store = Some(store);
@@ -2159,7 +2164,10 @@ impl Engine {
 fn unreadable_preferences_never_restore_default_sharing() {
     let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
     let dir = tempfile::tempdir().unwrap();
+    assert!(!engine.state.settings_ready);
+    assert!(demo_snapshot().settings_ready);
     engine.load_settings(Ok(Store::for_test(dir.path())));
+    assert!(engine.state.settings_ready);
     assert!(engine.state.settings.sharing);
     assert!(engine.state.startup_issue.is_none());
 
@@ -2175,6 +2183,7 @@ fn unreadable_preferences_never_restore_default_sharing() {
 
     let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
     engine.load_settings(Err(storage::Error::Settings));
+    assert!(engine.state.settings_ready);
     assert!(!engine.state.settings.sharing);
 }
 
@@ -2700,6 +2709,7 @@ fn display(error: impl std::fmt::Display) -> String {
 fn demo_snapshot() -> Snapshot {
     let mut state = Snapshot {
         demo: true,
+        settings_ready: true,
         discord: Status::Connected,
         message: "Supernatural".into(),
         ..Default::default()

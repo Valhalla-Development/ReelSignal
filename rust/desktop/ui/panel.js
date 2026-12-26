@@ -217,12 +217,14 @@ function navigate(view, tab = "general") {
   if (view === "settings") {
     invoke("autostart", { enabled: null }).then((enabled) => { $("login").checked = enabled; $("login").indeterminate = false; })
       .catch((error) => notice("settings-error", String(error)));
-    if (snapshot) {
-      $("ids-form").elements.movie.value = snapshot.settings.movie_id;
-      $("ids-form").elements.series.value = snapshot.settings.series_id;
-      $("trakt-client").value = snapshot.settings.trakt_client;
-    }
+    if (snapshot) loadApplicationIds();
   }
+}
+
+function loadApplicationIds() {
+  $("ids-form").elements.movie.value = snapshot.settings.movie_id;
+  $("ids-form").elements.series.value = snapshot.settings.series_id;
+  $("trakt-client").value = snapshot.settings.trakt_client;
 }
 
 function status(button, service, label) {
@@ -545,7 +547,13 @@ async function readPanelState() {
   try {
     // Update the controls and their click handlers' state in the same turn.
     // Receiver status may wait on discovery or a pairing operation.
-    snapshot = await invoke("snapshot");
+    const opening = lastOpenRequest;
+    const next = await invoke("snapshot");
+    if (!next.settings_ready || opening !== lastOpenRequest) return;
+    const first = !snapshot;
+    snapshot = next;
+    if (first && page === "settings") loadApplicationIds();
+    $("settings").inert = false;
     applyUiLanguage(snapshot.settings.ui_language);
     playback();
     preferences();
@@ -1183,8 +1191,14 @@ window.reelSignalPrepareOpen = (request) => {
   for (const section of $("settings").querySelectorAll("details[open]")) section.open = false;
   if (page !== "home") navigate("home");
   selectTab("general");
+  // Do not show the last session's title while the new snapshot is pending.
+  $("playing").hidden = true;
+  $("idle").hidden = false;
+  $("connect-source").hidden = true;
+  text("idle-text", "Checking playback…");
   renderDiscord();
-  void refresh();
+  if (refreshInFlight) void refreshInFlight.then(refresh);
+  else void refresh();
   height = panelHeight();
   void invoke("present_panel", { request, height }).catch(console.error);
 };
