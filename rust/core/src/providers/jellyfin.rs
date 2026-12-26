@@ -315,7 +315,7 @@ impl Jellyfin {
                     return Err(Failure::Network(self.source.name()));
                 }
                 self.rediscover_at = Some(Instant::now() + Duration::from_secs(60));
-                let candidates = discovery::discover(self.source).await;
+                let candidates = discovery::rediscover(self.source, id).await;
                 return self.recover_from_candidates(id, candidates).await;
             }
         }

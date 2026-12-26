@@ -170,7 +170,27 @@ async fn broadcast(lan: Lan, query: &'static [u8]) -> Vec<Server> {
     found
 }
 
-async fn media_browser(source: Source, lans: &[Lan]) -> Vec<Server> {
+fn candidates(mut found: Vec<Server>, saved_id: Option<&str>) -> Vec<Server> {
+    if let Some(id) = saved_id {
+        // A full receive buffer may hide a second address for the same ID.
+        // A partial list is useful for the picker, but cannot prove uniqueness.
+        if found.len() >= MAX_SERVERS {
+            return Vec::new();
+        }
+        found.retain(|server| server.id == id);
+    }
+    found.sort_by(|a, b| (&a.id, a.address.as_str()).cmp(&(&b.id, b.address.as_str())));
+    found.dedup_by(|a, b| a.id == b.id && a.address == b.address);
+    found.truncate(MAX_SERVERS);
+    found
+}
+
+pub(crate) async fn rediscover(source: Source, saved_id: &str) -> Vec<Server> {
+    let lans = tokio::task::spawn_blocking(lans).await.unwrap_or_default();
+    media_browser(source, &lans, Some(saved_id)).await
+}
+
+async fn media_browser(source: Source, lans: &[Lan], saved_id: Option<&str>) -> Vec<Server> {
     let query: &[u8] = match source {
         Source::Jellyfin => b"who is JellyfinServer?",
         Source::Emby => b"who is EmbyServer?",
@@ -186,9 +206,7 @@ async fn media_browser(source: Source, lans: &[Lan]) -> Vec<Server> {
             found.extend(servers);
         }
     }
-    found.sort_by(|a, b| (&a.id, a.address.as_str()).cmp(&(&b.id, b.address.as_str())));
-    found.dedup_by(|a, b| a.id == b.id && a.address == b.address);
-    found.truncate(MAX_SERVERS);
+    let found = candidates(found, saved_id);
     // Verify the advertised identity against the actual public HTTP endpoint
     // before presenting the server or considering a replacement address.
     let Ok(client) = reqwest::Client::builder()
@@ -276,14 +294,14 @@ async fn kodi(lans: &[Lan]) -> Vec<Server> {
     found
 }
 
-/// Discover once when a user opens connection setup or a known server becomes unreachable.
+/// Discover once when a user opens connection setup.
 pub async fn discover(source: Source) -> Vec<Server> {
     let lans = tokio::task::spawn_blocking(lans).await.unwrap_or_default();
     if lans.is_empty() {
         return Vec::new();
     }
     let mut servers = match source {
-        Source::Jellyfin | Source::Emby => media_browser(source, &lans).await,
+        Source::Jellyfin | Source::Emby => media_browser(source, &lans, None).await,
         Source::Kodi => kodi(&lans).await,
         _ => Vec::new(),
     };
@@ -294,6 +312,30 @@ pub async fn discover(source: Source) -> Vec<Server> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capped_discovery_can_populate_the_picker_but_cannot_replace_a_saved_address() {
+        let mut replies: Vec<_> = (0..=MAX_SERVERS)
+            .map(|n| Server {
+                name: "Fixture".into(),
+                id: if n >= MAX_SERVERS - 1 {
+                    "saved"
+                } else {
+                    "other"
+                }
+                .into(),
+                address: Url::parse(&format!("http://192.168.1.10:{}", 8000 + n)).unwrap(),
+            })
+            .collect();
+        let picker = candidates(replies.clone(), None);
+        assert_eq!(picker.len(), MAX_SERVERS);
+        assert_eq!(picker.iter().filter(|s| s.id == "saved").count(), 1);
+        assert!(candidates(replies.clone(), Some("saved")).is_empty());
+        replies.pop();
+        assert!(candidates(replies.clone(), Some("saved")).is_empty());
+        replies.remove(0);
+        assert_eq!(candidates(replies, Some("saved")).len(), 1);
+    }
 
     #[test]
     fn discovery_rejects_redirected_addresses_and_preserves_base_path() {
