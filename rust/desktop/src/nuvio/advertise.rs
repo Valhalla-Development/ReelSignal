@@ -32,7 +32,11 @@ pub(super) fn is_generated_hostname(name: &str) -> bool {
 // minimal DNS-SD service with no private metadata) is advertised on the chosen
 // physical LAN. The receiver still authenticates the token and peer address.
 pub(super) struct Advertisement {
-    running: Arc<AtomicBool>,
+    // Closing this endpoint wakes the worker immediately, even on an idle LAN.
+    #[cfg(target_os = "macos")]
+    _shutdown: std::os::unix::net::UnixStream,
+    #[cfg(not(target_os = "macos"))]
+    _shutdown: oneshot::Sender<()>,
     healthy: Arc<AtomicBool>,
 }
 
@@ -46,18 +50,21 @@ impl Advertisement {
             .ok()?
             .into_iter()
             .find(|lan| lan.address == address)?;
+        #[cfg(target_os = "macos")]
+        let (shutdown, closed) = std::os::unix::net::UnixStream::pair().ok()?;
+        #[cfg(not(target_os = "macos"))]
+        let (shutdown, closed) = oneshot::channel();
         let result = Self {
-            running: Arc::new(AtomicBool::new(true)),
+            _shutdown: shutdown,
             healthy: Arc::new(AtomicBool::new(false)),
         };
-        let running = result.running.clone();
         let healthy = result.healthy.clone();
         let (ready, response) = oneshot::channel();
         let name = hostname.to_owned();
         std::thread::Builder::new()
             .name("reelsignal-mdns".into())
             .spawn(move || {
-                platform::publish(name, lan, port, running, healthy.clone(), ready);
+                platform::publish(name, lan, port, closed, healthy.clone(), ready);
                 healthy.store(false, Ordering::Release);
             })
             .ok()?;
@@ -78,12 +85,6 @@ impl Advertisement {
     }
 }
 
-impl Drop for Advertisement {
-    fn drop(&mut self) {
-        self.running.store(false, Ordering::Release);
-    }
-}
-
 #[cfg(not(target_os = "macos"))]
 mod platform {
     use super::*;
@@ -94,7 +95,7 @@ mod platform {
         hostname: String,
         lan: Lan,
         port: u16,
-        running: Arc<AtomicBool>,
+        mut closed: oneshot::Receiver<()>,
         healthy: Arc<AtomicBool>,
         ready: oneshot::Sender<()>,
     ) {
@@ -120,22 +121,32 @@ mod platform {
             let full = info.get_fullname().to_owned();
             daemon.register(info).ok()?;
             let mut ready = Some(ready);
-            while running.load(Ordering::Acquire) && !monitor.is_disconnected() {
-                match monitor.recv_timeout(Duration::from_millis(200)) {
-                    Ok(DaemonEvent::Announce(name, _)) if name == full => {
-                        if let Some(sender) = ready.take() {
-                            healthy.store(true, Ordering::Release);
-                            if sender.send(()).is_err() {
-                                break;
+            tauri::async_runtime::block_on(async {
+                loop {
+                    let event = tokio::select! {
+                        biased;
+                        _ = &mut closed => break,
+                        event = monitor.recv_async() => event,
+                    };
+                    match event {
+                        Ok(DaemonEvent::Announce(name, _)) if name == full => {
+                            if let Some(sender) = ready.take() {
+                                healthy.store(true, Ordering::Release);
+                                if sender.send(()).is_err() {
+                                    break;
+                                }
                             }
                         }
+                        // Do not silently rename an installed URL after a conflict.
+                        Ok(DaemonEvent::NameChange(_)) | Ok(DaemonEvent::Error(_)) => break,
+                        Ok(DaemonEvent::IpDel(ip)) if ip == std::net::IpAddr::V4(lan.address) => {
+                            break;
+                        }
+                        Err(_) => break,
+                        _ => {}
                     }
-                    // Do not silently rename an installed URL after a conflict.
-                    Ok(DaemonEvent::NameChange(_)) | Ok(DaemonEvent::Error(_)) => break,
-                    Ok(DaemonEvent::IpDel(ip)) if ip == std::net::IpAddr::V4(lan.address) => break,
-                    _ => {}
                 }
-            }
+            });
             let _ = daemon.unregister(&full);
             Some(())
         };
@@ -150,8 +161,32 @@ mod platform {
     use super::*;
     use std::{
         ffi::{CString, c_char, c_int, c_void},
+        os::{fd::AsRawFd, unix::net::UnixStream},
         ptr,
     };
+
+    pub(super) fn wait_for_event(service: c_int, closed: &UnixStream) -> bool {
+        if service < 0 {
+            return false;
+        }
+        let mut fds = [service, closed.as_raw_fd()].map(|fd| libc::pollfd {
+            fd,
+            events: libc::POLLIN,
+            revents: 0,
+        });
+        loop {
+            // SAFETY: both descriptors are live for this call, and poll can
+            // only write to the two entries in this worker's array.
+            if unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as _, -1) } < 0 {
+                if std::io::Error::last_os_error().kind() == std::io::ErrorKind::Interrupted {
+                    continue;
+                }
+                return false;
+            }
+            // Withdrawal wins if Bonjour and the close signal arrive together.
+            return fds[1].revents == 0 && fds[0].revents == libc::POLLIN;
+        }
+    }
 
     type ServiceRef = *mut c_void;
     type RecordRef = *mut c_void;
@@ -202,7 +237,7 @@ mod platform {
         hostname: String,
         lan: Lan,
         _port: u16,
-        running: Arc<AtomicBool>,
+        closed: UnixStream,
         healthy: Arc<AtomicBool>,
         ready: oneshot::Sender<()>,
     ) {
@@ -243,24 +278,10 @@ mod platform {
             return;
         }
         let mut ready = Some(ready);
-        while running.load(Ordering::Acquire) {
-            // SAFETY: the connection owns the descriptor, accessed on this worker.
-            let mut fd = libc::pollfd {
-                fd: unsafe { DNSServiceRefSockFD(connection.0) },
-                events: libc::POLLIN,
-                revents: 0,
-            };
-            if fd.fd < 0 {
-                break;
-            }
-            let result = unsafe { libc::poll(&mut fd, 1, 200) };
-            if result < 0 || fd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL) != 0 {
-                break;
-            }
-            if result > 0
-                && fd.revents & libc::POLLIN != 0
-                && unsafe { DNSServiceProcessResult(connection.0) } != 0
-            {
+        // SAFETY: the connection owns the descriptor, accessed on this worker.
+        let service = unsafe { DNSServiceRefSockFD(connection.0) };
+        while wait_for_event(service, &closed) {
+            if unsafe { DNSServiceProcessResult(connection.0) } != 0 {
                 break;
             }
             if let Some(error) = reply.take() {
@@ -292,6 +313,31 @@ mod tests {
         assert!(!is_generated_hostname(
             "reelsignal-1234567890abcdef.example.com"
         ));
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn idle_advertisement_wakes_on_service_data_or_withdrawal() {
+        use std::{
+            io::Write,
+            os::{fd::AsRawFd, unix::net::UnixStream},
+        };
+        for withdraw in [false, true] {
+            let (mut send, service) = UnixStream::pair().unwrap();
+            let (shutdown, closed) = UnixStream::pair().unwrap();
+            let (tx, rx) = std::sync::mpsc::channel();
+            let worker = std::thread::spawn(move || {
+                tx.send(platform::wait_for_event(service.as_raw_fd(), &closed))
+                    .unwrap();
+            });
+            if withdraw {
+                drop(shutdown);
+            } else {
+                send.write_all(b"x").unwrap();
+            }
+            assert_eq!(rx.recv_timeout(Duration::from_secs(2)).unwrap(), !withdraw);
+            worker.join().unwrap();
+        }
     }
 
     #[cfg(target_os = "macos")]
