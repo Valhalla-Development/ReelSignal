@@ -409,26 +409,50 @@ impl Store {
         }
         line.push('\n');
         fs::create_dir_all(&self.logs)?;
-        let (current, previous) = (self.log_path(false), self.log_path(true));
-        if current
-            .metadata()
-            .is_ok_and(|info| info.len() + line.len() as u64 > MAX_BYTES)
-        {
+        let mut file = self.open_log(false, true)?;
+        if file.metadata()?.len().saturating_add(line.len() as u64) > MAX_BYTES {
+            drop(file);
+            let (current, previous) = (self.log_path(false), self.log_path(true));
             match fs::remove_file(&previous) {
                 Ok(()) => {}
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                 Err(error) => return Err(error),
             }
             fs::rename(&current, &previous)?;
+            file = self.open_log(false, true)?;
         }
-        let mut file = OpenOptions::new();
-        file.create(true).append(true);
+        file.write_all(line.as_bytes())
+    }
+
+    fn open_log(&self, previous: bool, append: bool) -> std::io::Result<File> {
+        let mut options = OpenOptions::new();
+        options.read(!append).create(append).append(append);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
-            file.mode(0o600);
+            options
+                .mode(0o600)
+                .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
         }
-        file.open(current)?.write_all(line.as_bytes())
+        let file = options.open(self.log_path(previous))?;
+        let info = file.metadata()?;
+        if !info.is_file() {
+            return Err(std::io::ErrorKind::InvalidData.into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{MetadataExt, PermissionsExt};
+            // Creation mode does not protect a restored, already readable file.
+            // Check the opened inode before changing permissions or appending history.
+            // SAFETY: geteuid has no arguments or caller preconditions.
+            if info.uid() != unsafe { libc::geteuid() } || info.nlink() != 1 {
+                return Err(std::io::ErrorKind::PermissionDenied.into());
+            }
+            if append && info.mode() & 0o777 != 0o600 {
+                file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            }
+        }
+        Ok(file)
     }
 
     #[cfg(test)]
@@ -441,7 +465,7 @@ impl Store {
         previous: bool,
         include_media: bool,
     ) -> Result<String, Error> {
-        match File::open(self.log_path(previous)) {
+        match self.open_log(previous, false) {
             Ok(file) => {
                 let mut result = String::new();
                 file.take(MAX_BYTES)
@@ -623,6 +647,43 @@ fn legacy_logs_do_not_export_titles_tokens_paths_or_addresses() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn diagnostic_writes_protect_existing_files_and_refuse_linked_destinations() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::for_test(dir.path());
+        fs::create_dir_all(&store.logs).unwrap();
+        let current = store.log_path(false);
+        fs::write(&current, "legacy\n").unwrap();
+        fs::set_permissions(&current, fs::Permissions::from_mode(0o644)).unwrap();
+        store.write_log("Plex", "Connected", None).unwrap();
+        assert_eq!(
+            fs::metadata(&current).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        assert!(
+            fs::read_to_string(&current)
+                .unwrap()
+                .starts_with("legacy\n")
+        );
+
+        let target = dir.path().join("unrelated");
+        fs::write(&target, "untouched").unwrap();
+        for hard_link in [false, true] {
+            fs::remove_file(&current).unwrap();
+            if hard_link {
+                fs::hard_link(&target, &current).unwrap();
+            } else {
+                symlink(&target, &current).unwrap();
+            }
+            assert!(store.write_log("Plex", "Connected", None).is_err());
+            assert!(store.read_log(false).is_err());
+            assert_eq!(fs::read_to_string(&target).unwrap(), "untouched");
+        }
+    }
 
     #[test]
     fn oversized_settings_neither_replace_preferences_nor_load_a_truncated_prefix() {
