@@ -90,6 +90,16 @@ impl Playback {
         }
     }
 
+    pub(crate) fn same_provider_item(&self, other: &Self) -> bool {
+        self.source == other.source
+            && self.kind_key() == other.kind_key()
+            && self
+                .item_id
+                .as_deref()
+                .is_some_and(|id| !id.trim().is_empty())
+            && self.item_id == other.item_id
+    }
+
     pub fn title_identity(&self) -> String {
         let kind = self.kind_key();
         if let Some(id) = self.valid_imdb() {

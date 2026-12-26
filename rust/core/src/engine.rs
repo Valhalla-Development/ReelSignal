@@ -435,7 +435,7 @@ pub struct Engine {
     quick: Option<Quick>,
     discord: Discord,
     update_quiescent: bool,
-    snoozed_title: Option<String>,
+    snoozed_title: Option<Playback>,
     reports: HashMap<Source, Playback>,
     outage_deadlines: HashMap<Source, Instant>,
     trakt_failures: u32,
@@ -1023,7 +1023,7 @@ impl Engine {
                 let persisted = self.preferences(|settings| settings.snooze = Some(state));
                 self.state.settings.snooze = Some(state);
                 self.state.snooze_needs_resume = false;
-                self.snoozed_title = self.state.playback.as_ref().map(Playback::title_identity);
+                self.snoozed_title = self.state.playback.clone();
                 let _ = self.discord.clear().await;
                 self.state.discord_preview = None;
                 persisted?;
@@ -1777,19 +1777,24 @@ impl Engine {
                     item.enrich_identity(report);
                 }
             }
-            if let Some(previous) = &self.state.playback
-                && item.enrich_identity(previous)
-                && self.snoozed_title.as_deref() == Some(previous.title_identity().as_str())
-            {
-                // Discovering a missing canonical ID is not a new title.
-                // Never end an active privacy snooze on metadata enrichment.
-                self.snoozed_title = Some(item.title_identity());
+            if let Some(previous) = &self.state.playback {
+                item.enrich_identity(previous);
+            }
+            if let Some(snoozed) = &mut self.snoozed_title {
+                // The same provider item can gain or lose external IDs after
+                // a lookup or playback gap. Neither change should resume sharing.
+                if snoozed.same_provider_item(item) || item.enrich_identity(snoozed) {
+                    snoozed.clone_from(item);
+                }
             }
         }
         if snooze_ended(
             self.state.settings.snooze,
             self.state.snooze_needs_resume,
-            self.snoozed_title.as_deref(),
+            self.snoozed_title
+                .as_ref()
+                .map(Playback::title_identity)
+                .as_deref(),
             item.as_ref().map(Playback::title_identity).as_deref(),
             current,
         ) {
@@ -2513,6 +2518,52 @@ fn snooze_ended(
         Some(Snooze::UntilNextTitle) => !needs_resume && playing.is_some() && playing != previous,
         None => false,
     }
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn snooze_survives_provider_id_changes_and_gaps_until_a_different_episode() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let dir = tempfile::tempdir().unwrap();
+    engine.store = Some(Store::for_test(dir.path()));
+    engine.update_quiescent = true;
+    let mut item = demo_snapshot().playback.unwrap();
+    item.source = Source::Plex;
+    item.item_id = Some("42".into());
+    engine.store_report(item.source, Ok(Some(item.clone())));
+    engine.refresh_presence().await;
+    engine
+        .apply(Action::Snooze {
+            duration: SnoozeDuration::UntilNextTitle,
+        })
+        .await
+        .unwrap();
+    for (source, imdb, tmdb) in [
+        (Source::Plex, Some("tt1234567"), None),
+        (Source::Plex, None, None),
+        (Source::Plex, Some("tt1234567"), Some(101)),
+        (Source::Jellyfin, None, Some(101)),
+    ] {
+        engine.store_report(item.source, Ok(None));
+        engine.refresh_presence().await;
+        item.source = source;
+        item.imdb = imdb.map(str::to_owned);
+        item.tmdb = tmdb;
+        engine.store_report(item.source, Ok(Some(item.clone())));
+        engine.refresh_presence().await;
+        assert!(matches!(
+            engine.state.settings.snooze,
+            Some(Snooze::UntilNextTitle)
+        ));
+        assert!(engine.store().unwrap().settings().unwrap().snooze.is_some());
+    }
+    if let Content::Episode { number, .. } = &mut item.content {
+        *number += 1;
+    }
+    engine.store_report(item.source, Ok(Some(item)));
+    engine.refresh_presence().await;
+    assert!(engine.state.settings.snooze.is_none());
+    assert!(engine.store().unwrap().settings().unwrap().snooze.is_none());
 }
 
 #[cfg(test)]
