@@ -145,6 +145,7 @@ pub async fn start_nuvio(
     local_fallback: Option<Ipv4Addr>,
     tv_fallback: Option<Ipv4Addr>,
 ) -> Result<String, String> {
+    crate::require_live_connections(&engine)?;
     let (local_candidates, peer_candidates) =
         tokio::join!(lan::private_addresses(&local), lan::private_addresses(&tv));
     let (local_name, peer_name, local, tv) = match (local_fallback, tv_fallback) {
@@ -178,9 +179,6 @@ pub async fn start_nuvio(
             );
         }
     };
-    if engine.snapshot().demo {
-        return Err("The Nuvio receiver is disabled in demo mode.".into());
-    }
     let path = pairing_path(&app)?;
     let mut state = receiver.0.lock().await;
     if state.session.is_some() || state.issue.is_some() || path.exists() {
@@ -374,6 +372,7 @@ pub async fn stop_nuvio(
     receiver: State<'_, Receiver>,
     engine: State<'_, Handle>,
 ) -> Result<(), String> {
+    crate::require_live_connections(&engine)?;
     let mut state = receiver.0.lock().await;
     Pairing::forget(&pairing_path(&app)?)
         .map_err(|_| "Could not remove the saved Nuvio pairing.")?;

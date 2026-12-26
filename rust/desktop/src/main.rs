@@ -71,9 +71,18 @@ fn cancel_open(window: &tauri::WebviewWindow) {
 
 #[tauri::command]
 async fn discover_media_servers(
+    engine: tauri::State<'_, Handle>,
     source: reelsignal_core::Source,
-) -> Vec<reelsignal_core::providers::discovery::Server> {
-    reelsignal_core::providers::discovery::discover(source).await
+) -> Result<Vec<reelsignal_core::providers::discovery::Server>, String> {
+    require_live_connections(&engine)?;
+    Ok(reelsignal_core::providers::discovery::discover(source).await)
+}
+
+fn require_live_connections(engine: &Handle) -> Result<(), String> {
+    if engine.snapshot().demo {
+        return Err("Connections are unavailable in the preview.".into());
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -545,12 +554,42 @@ fn callback(app: AppHandle, url: Url) {
     });
 }
 
-fn main() {
-    let context = tauri::generate_context!();
+fn configure_demo(config: &mut tauri::Config, requested: bool) -> bool {
     let fixture_bundle = cfg!(all(debug_assertions, target_os = "macos"))
-        && context.config().identifier == "org.valhalladev.ReelSignal.RustFixture";
+        && config.identifier == "org.valhalladev.ReelSignal.RustFixture";
+    // The single-instance plugin forwards arguments to the running instance
+    // with this identifier before setup. Keep preview and normal launches apart.
+    if requested && !fixture_bundle {
+        config.identifier.push_str(".Demo");
+    }
+    requested || fixture_bundle
+}
+
+#[cfg(test)]
+#[test]
+fn demo_is_separate_from_the_normal_instance_and_cannot_manage_connections() {
+    let mut config = tauri::Config {
+        identifier: "org.example.test".into(),
+        ..Default::default()
+    };
+    assert!(!configure_demo(&mut config, false));
+    assert_eq!(config.identifier, "org.example.test");
+    let demo = configure_demo(&mut config, true);
+    assert!(demo);
+    assert_eq!(config.identifier, "org.example.test.Demo");
+    let (_, handle) = Engine::new(demo, "en-US".into(), String::new());
+    assert!(require_live_connections(&handle).is_err());
+    let (_, handle) = Engine::new(false, "en-US".into(), String::new());
+    assert!(require_live_connections(&handle).is_ok());
+}
+
+fn main() {
+    let mut context = tauri::generate_context!();
     let idle = std::env::args().any(|value| value == "--demo-idle");
-    let demo = fixture_bundle || idle || std::env::args().any(|value| value == "--demo");
+    let demo = configure_demo(
+        context.config_mut(),
+        idle || std::env::args().any(|value| value == "--demo"),
+    );
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
             #[cfg(windows)]

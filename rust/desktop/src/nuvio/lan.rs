@@ -71,16 +71,19 @@ pub struct NetworkSetup {
 }
 
 #[tauri::command]
-pub async fn nuvio_network() -> NetworkSetup {
+pub async fn nuvio_network(
+    engine: tauri::State<'_, crate::Handle>,
+) -> Result<NetworkSetup, String> {
+    crate::require_live_connections(&engine)?;
     let interfaces = tauri::async_runtime::spawn_blocking(interfaces)
         .await
         .unwrap_or_default();
     let (devices, host_hint) = tokio::join!(discover(&interfaces), verified_host_hint(&interfaces));
-    NetworkSetup {
+    Ok(NetworkSetup {
         interfaces,
         devices,
         host_hint,
-    }
+    })
 }
 
 #[cfg(not(windows))]
