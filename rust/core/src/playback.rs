@@ -70,13 +70,15 @@ pub struct PresenceVisibility {
     pub hide_progress: bool,
 }
 
+pub(crate) fn valid_imdb_id(id: &str) -> bool {
+    id.strip_prefix("tt").is_some_and(|digits| {
+        (7..=12).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_digit())
+    })
+}
+
 impl Playback {
     pub(crate) fn valid_imdb(&self) -> Option<&str> {
-        self.imdb.as_deref().filter(|id| {
-            id.strip_prefix("tt").is_some_and(|digits| {
-                (7..=12).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_digit())
-            })
-        })
+        self.imdb.as_deref().filter(|id| valid_imdb_id(id))
     }
 
     pub(crate) fn valid_tmdb(&self) -> Option<i64> {

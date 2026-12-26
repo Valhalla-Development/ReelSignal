@@ -220,11 +220,7 @@ impl MediaDetail {
     }
 
     fn sanitized(mut self) -> Self {
-        self.imdb = self.imdb.filter(|id| {
-            id.strip_prefix("tt").is_some_and(|digits| {
-                (7..=12).contains(&digits.len()) && digits.bytes().all(|b| b.is_ascii_digit())
-            })
-        });
+        self.imdb = self.imdb.filter(|id| crate::valid_imdb_id(id));
         self.tmdb = self.tmdb.filter(|id| *id > 0);
         self.season = self.season.filter(|value| (0..=65535).contains(value));
         self.episode = self.episode.filter(|value| (0..=65535).contains(value));

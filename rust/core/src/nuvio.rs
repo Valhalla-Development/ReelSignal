@@ -26,8 +26,7 @@ impl Event {
         let id = id.replace("%3A", ":").replace("%3a", ":");
         let mut parts = id.split(':');
         let imdb = parts.next()?;
-        let digits = imdb.strip_prefix("tt")?;
-        if !(7..=12).contains(&digits.len()) || !digits.bytes().all(|b| b.is_ascii_digit()) {
+        if !crate::valid_imdb_id(imdb) {
             return None;
         }
         let content = match kind {
