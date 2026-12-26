@@ -234,7 +234,7 @@ fn active_link(app: AppHandle, engine: tauri::State<'_, Handle>) -> Result<(), S
 }
 
 #[tauri::command]
-fn autostart(
+async fn autostart(
     app: AppHandle,
     engine: tauri::State<'_, Handle>,
     enabled: Option<bool>,
@@ -242,6 +242,14 @@ fn autostart(
     if engine.snapshot().demo {
         return Ok(false);
     }
+    // The OS registration check can involve disk access and launchctl.
+    // Keep the tray responsive while Settings waits for the actual state.
+    tauri::async_runtime::spawn_blocking(move || login_registration(&app, enabled))
+        .await
+        .map_err(|_| "Could not update Launch at Login.".to_owned())?
+}
+
+fn login_registration(app: &AppHandle, enabled: Option<bool>) -> Result<bool, String> {
     let login = app.autolaunch();
     let error = |_| "Could not update Launch at Login.".to_owned();
     match enabled {
@@ -261,18 +269,8 @@ fn autostart(
 fn launch_agent_enabled(label: &str) -> Result<bool, String> {
     use std::process::Command;
     let unavailable = || "Could not read the macOS Launch at Login registration.".to_owned();
-    let out = Command::new("/usr/bin/id")
-        .arg("-u")
-        .output()
-        .map_err(|_| unavailable())?;
-    if !out.status.success() {
-        return Err(unavailable());
-    }
-    let uid = std::str::from_utf8(&out.stdout)
-        .map_err(|_| unavailable())?
-        .trim()
-        .parse::<u32>()
-        .map_err(|_| unavailable())?;
+    // SAFETY: geteuid has no preconditions and returns the same UID as id -u.
+    let uid = unsafe { libc::geteuid() };
     let out = Command::new("/bin/launchctl")
         .args(["print-disabled", &format!("gui/{uid}")])
         .output()
