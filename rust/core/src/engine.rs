@@ -576,6 +576,10 @@ impl Engine {
                         .unwrap_or_else(|| Instant::now() + WAIT),
                     next_quick,
                     next_plex,
+                    self.sign_in
+                        .as_ref()
+                        .map(|flow| Instant::from_std(flow.deadline()))
+                        .unwrap_or_else(|| Instant::now() + WAIT),
                     outage.unwrap_or_else(|| Instant::now() + WAIT),
                     snooze_deadline,
                     self.tracking_expiry
@@ -589,124 +593,126 @@ impl Engine {
                 .unwrap()
             };
             tokio::select! {
-                    biased;
-                    request = self.requests.recv() => {
-                        let Some((command, reply)) = request else { break };
-                        let quitting = matches!(command, Command::Action(Action::Quit));
-                        let result = match command {
-                            Command::Action(action) => self.apply(action).await,
-                            Command::TrackingReceiver(source, enabled)
-                                if !self.state.demo && source == Source::Nuvio => {
-                                self.set_tracking_receiver(source, enabled);
-                                if !enabled {
-                                    self.refresh_presence().await;
-                                }
-                                Ok(None)
-                            }
-                            Command::TrackingEvent { source, event, received_at, seconds }
-                                if self.tracking_enabled.contains(&source) => {
-                                self.apply_tracking(source, event, seconds, received_at);
+                biased;
+                request = self.requests.recv() => {
+                    let Some((command, reply)) = request else { break };
+                    let quitting = matches!(command, Command::Action(Action::Quit));
+                    let result = match command {
+                        Command::Action(action) => self.apply(action).await,
+                        Command::TrackingReceiver(source, enabled)
+                            if !self.state.demo && source == Source::Nuvio => {
+                            self.set_tracking_receiver(source, enabled);
+                            if !enabled {
                                 self.refresh_presence().await;
-                                Ok(None)
                             }
-                            Command::TrackingRejected(imdb) if self.tracking_enabled.contains(&Source::Nuvio) && !self.state.demo => {
-                                self.record_tracking_rejection(imdb);
-                                Ok(None)
-                            }
-                            Command::TrackingReceiver(_, _) | Command::TrackingEvent { .. } | Command::TrackingRejected(_) => {
-                                Err("The tracking add-on receiver is disabled.".into())
-                            }
-                            Command::Callback(url) => {
-                                let result = self.callback(url).await;
-                                if let Err(error) = &result { self.state.trakt_issue = Some(error.clone()); }
-                                result
-                            }
-                        };
-                        self.emit();
-                        let _ = reply.send(result);
-                        if quitting { break; }
-                    }
-                    result = async {
-                        match self.trakt_device.as_mut() {
-                            Some(device) => (&mut device.task).await,
-                            None => std::future::pending().await,
+                            Ok(None)
                         }
-                    } => {
-                        let device = self.trakt_device.take().expect("pending Trakt device task");
-                        self.state.signing_in = false;
-                        self.state.trakt_device = None;
-                        let result = match result {
-                            Ok(Ok(token)) => self.finish_trakt_sign_in(device.client_id.clone(), token).await,
-                            Ok(Err(error)) => Err(display(error)),
-                            Err(_) => Err("Trakt sign-in stopped. Start again in Settings.".into()),
-                        };
-                        self.state.trakt_issue = result.err();
-                        self.emit();
-                    }
-                    result = async {
-                        match self.pending_trakt.as_mut() {
-                            Some(pending) => (&mut pending.0).await,
-                            None => std::future::pending().await,
-                        }
-                    } => {
-                        self.pending_trakt = None;
-                        match result {
-                            Ok(poll) => self.accept_trakt(poll),
-                            Err(_) => self.next_trakt = Instant::now() + Duration::from_secs(30),
-                        }
-                        self.refresh_presence().await;
-                        self.emit();
-                    }
-                    result = async {
-                        match self.pending_metadata.as_mut() {
-                            Some(pending) => (&mut pending.task).await,
-                            None => std::future::pending().await,
-                        }
-                    } => {
-                        let pending = self.pending_metadata.take().expect("pending metadata task");
-                        if let Ok(details) = result {
-                            self.cache_metadata(pending.key.clone(), details);
+                        Command::TrackingEvent { source, event, received_at, seconds }
+                            if self.tracking_enabled.contains(&source) => {
+                            self.apply_tracking(source, event, seconds, received_at);
                             self.refresh_presence().await;
-                            self.emit();
+                            Ok(None)
                         }
+                        Command::TrackingRejected(imdb) if self.tracking_enabled.contains(&Source::Nuvio) && !self.state.demo => {
+                            self.record_tracking_rejection(imdb);
+                            Ok(None)
+                        }
+                        Command::TrackingReceiver(_, _) | Command::TrackingEvent { .. } | Command::TrackingRejected(_) => {
+                            Err("The tracking add-on receiver is disabled.".into())
+                        }
+                        Command::Callback(_) if self.sign_in.is_none() => Ok(None),
+                        Command::Callback(url) => {
+                            let result = self.callback(url).await;
+                            if let Err(error) = &result { self.state.trakt_issue = Some(error.clone()); }
+                            result
+                        }
+                    };
+                    self.emit();
+                    let _ = reply.send(result);
+                    if quitting { break; }
+                }
+                result = async {
+                    match self.trakt_device.as_mut() {
+                        Some(device) => (&mut device.task).await,
+                        None => std::future::pending().await,
                     }
-                    Some(result) = self.pending_local.join_next_with_id(), if !self.local_tasks.is_empty() => {
-                        match result {
-                            Ok((id, report)) => {
-                                self.local_tasks.remove(&id);
-                                self.accept_local(report);
-                            }
-                            Err(error) => {
-                                if let Some(source) = self.local_tasks.remove(&error.id()) {
-                                    let schedule = self.local_schedule.get_mut(&source).unwrap();
-                                    schedule.complete(Instant::now(), &Err(Failure::Network(source.name())));
-                                    self.store_report(source, Err(Failure::Network(source.name())));
-                                }
-                            }
-                        }
+                } => {
+                    let device = self.trakt_device.take().expect("pending Trakt device task");
+                    self.state.signing_in = false;
+                    self.state.trakt_device = None;
+                    let result = match result {
+                        Ok(Ok(token)) => self.finish_trakt_sign_in(device.client_id.clone(), token).await,
+                        Ok(Err(error)) => Err(display(error)),
+                        Err(_) => Err("Trakt sign-in stopped. Start again in Settings.".into()),
+                    };
+                    self.state.trakt_issue = result.err();
+                    self.emit();
+                }
+                result = async {
+                    match self.pending_trakt.as_mut() {
+                        Some(pending) => (&mut pending.0).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    self.pending_trakt = None;
+                    match result {
+                        Ok(poll) => self.accept_trakt(poll),
+                        Err(_) => self.next_trakt = Instant::now() + Duration::from_secs(30),
+                    }
+                    self.refresh_presence().await;
+                    self.emit();
+                }
+                result = async {
+                    match self.pending_metadata.as_mut() {
+                        Some(pending) => (&mut pending.task).await,
+                        None => std::future::pending().await,
+                    }
+                } => {
+                    let pending = self.pending_metadata.take().expect("pending metadata task");
+                    if let Ok(details) = result {
+                        self.cache_metadata(pending.key.clone(), details);
                         self.refresh_presence().await;
-                        self.emit();
-                    }
-                    Some(source) = self.event_receive.recv(), if !self.state.demo => {
-                        if self.local_connected(source) {
-                            let pending = self.local_tasks.values().any(|value| *value == source);
-                            if let Some(schedule) = self.local_schedule.get_mut(&source) {
-                                schedule.hint(Instant::now(), pending);
-                            }
-                        }
-                    }
-                    () = sleep_until(deadline), if !self.state.demo => {
-                        if outage.is_some_and(|deadline| deadline <= Instant::now()) {
-                            self.expire_outages(Instant::now());
-            self.expire_tracking(Instant::now());
-                            self.refresh_presence().await;
-                        }
-                        if next_quick <= Instant::now() { self.check_quick().await; }
-                    if next_plex <= Instant::now() { self.check_plex_pin().await; }
-                        self.poll().await;
                         self.emit();
                     }
                 }
+                Some(result) = self.pending_local.join_next_with_id(), if !self.local_tasks.is_empty() => {
+                    match result {
+                        Ok((id, report)) => {
+                            self.local_tasks.remove(&id);
+                            self.accept_local(report);
+                        }
+                        Err(error) => {
+                            if let Some(source) = self.local_tasks.remove(&error.id()) {
+                                let schedule = self.local_schedule.get_mut(&source).unwrap();
+                                schedule.complete(Instant::now(), &Err(Failure::Network(source.name())));
+                                self.store_report(source, Err(Failure::Network(source.name())));
+                            }
+                        }
+                    }
+                    self.refresh_presence().await;
+                    self.emit();
+                }
+                Some(source) = self.event_receive.recv(), if !self.state.demo => {
+                    if self.local_connected(source) {
+                        let pending = self.local_tasks.values().any(|value| *value == source);
+                        if let Some(schedule) = self.local_schedule.get_mut(&source) {
+                            schedule.hint(Instant::now(), pending);
+                        }
+                    }
+                }
+                () = sleep_until(deadline), if !self.state.demo => {
+                    if outage.is_some_and(|deadline| deadline <= Instant::now()) {
+                        self.expire_outages(Instant::now());
+                        self.expire_tracking(Instant::now());
+                        self.refresh_presence().await;
+                    }
+                    if next_quick <= Instant::now() { self.check_quick().await; }
+                    if next_plex <= Instant::now() { self.check_plex_pin().await; }
+                    self.expire_trakt_sign_in(Instant::now());
+                    self.poll().await;
+                    self.emit();
+                }
+            }
         }
         let _ = self.discord.clear().await;
     }
@@ -1403,6 +1409,17 @@ impl Engine {
         let client = trakt::Trakt::new(self.http.clone(), flow.client_id.clone());
         let token = client.sign_in(&flow, &code).await.map_err(display)?;
         self.finish_trakt_sign_in(flow.client_id, token).await
+    }
+
+    fn expire_trakt_sign_in(&mut self, now: Instant) {
+        if self
+            .sign_in
+            .as_ref()
+            .is_some_and(|flow| Instant::from_std(flow.deadline()) <= now)
+        {
+            self.cancel_trakt_sign_in();
+            self.state.trakt_issue = Some(trakt::SIGN_IN_EXPIRED.into());
+        }
     }
 
     fn cancel_trakt_sign_in(&mut self) {
@@ -2595,6 +2612,31 @@ async fn trakt_recovers_after_outage_without_switching_the_manual_source() {
         engine.state.playback.as_ref().unwrap().source,
         Source::Nuvio
     );
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn abandoned_browser_sign_in_expires_without_a_callback_and_can_restart() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let start = || Action::Trakt {
+        client: "fixture".into(),
+    };
+    engine.apply(start()).await.unwrap();
+    let deadline = Instant::from_std(engine.sign_in.as_ref().unwrap().deadline());
+    let wrong = Url::parse("reelsignal://trakt?code=fixture&state=invalid").unwrap();
+    assert!(engine.callback(wrong).await.is_err());
+    engine.expire_trakt_sign_in(deadline - Duration::from_secs(1));
+    assert!(engine.state.signing_in);
+    engine.expire_trakt_sign_in(deadline);
+    assert!(engine.sign_in.is_none());
+    assert!(!engine.state.signing_in);
+    assert_eq!(
+        engine.state.trakt_issue.as_deref(),
+        Some(trakt::SIGN_IN_EXPIRED)
+    );
+    engine.apply(start()).await.unwrap();
+    assert!(engine.state.signing_in);
+    assert!(engine.state.trakt_issue.is_none());
 }
 
 #[cfg(test)]

@@ -546,11 +546,13 @@ fn open_panel(app: &AppHandle) {
 }
 
 fn callback(app: AppHandle, url: Url) {
+    let state = app.state::<Handle>().snapshot();
+    if state.demo || !state.signing_in || state.trakt_device.is_some() {
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         let _ = app.state::<Handle>().callback(url).await;
-        if !app.state::<Handle>().snapshot().demo {
-            open_panel(&app);
-        }
+        open_panel(&app);
     });
 }
 

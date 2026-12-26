@@ -11,6 +11,7 @@ use url::Url;
 use uuid::Uuid;
 
 const NAME: &str = "Trakt";
+pub(crate) const SIGN_IN_EXPIRED: &str = "Trakt sign-in expired. Start again in Settings.";
 pub const DEFAULT_CLIENT_ID: &str = "bA5xVz5LdeMpZRpf01CNsjrXVyhMb-g8XaccMss2Zqw";
 pub const REDIRECT: &str = "reelsignal://trakt";
 
@@ -58,6 +59,10 @@ impl SignIn {
         }
     }
 
+    pub(crate) fn deadline(&self) -> Instant {
+        self.deadline
+    }
+
     pub fn url(&self) -> Url {
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(self.verifier.as_bytes()));
         let mut url = Url::parse("https://auth.trakt.tv/oauth/authorize").unwrap();
@@ -75,9 +80,7 @@ impl SignIn {
     pub fn callback_code(&self, callback: &Url) -> Result<String, Failure> {
         let invalid = Failure::Input("Trakt did not return a valid sign-in response.");
         if self.deadline <= Instant::now() {
-            return Err(Failure::Input(
-                "Trakt sign-in expired. Start again in Settings.",
-            ));
+            return Err(Failure::Input(SIGN_IN_EXPIRED));
         }
         if callback.scheme() != "reelsignal"
             || callback.host_str() != Some("trakt")
@@ -93,12 +96,13 @@ impl SignIn {
         let mut state = pairs.iter().filter(|(key, _)| key == "state");
         if state.next().map(|(_, value)| value.as_ref()) != Some(self.state.as_str())
             || state.next().is_some()
+            || pairs.iter().any(|(key, _)| key == "error")
         {
             return Err(invalid);
         }
         let mut code = pairs.iter().filter(|(key, _)| key == "code");
         match (code.next(), code.next()) {
-            (Some((_, value)), None) if !value.is_empty() => Ok(value.to_string()),
+            (Some((_, value)), None) if (1..=4096).contains(&value.len()) => Ok(value.to_string()),
             _ => Err(invalid),
         }
     }
@@ -477,6 +481,9 @@ mod tests {
         );
         for invalid in [
             format!("{valid}&code=duplicate"),
+            format!("{valid}&error=access_denied"),
+            format!("{valid}&state={}", flow.state),
+            format!("{valid}{}", "a".repeat(4096)),
             valid.replace("://trakt", "://elsewhere"),
             valid.replace(&flow.state, "wrong"),
         ] {
