@@ -6,6 +6,7 @@ use crate::{
     providers::{Failure, http_client, jellyfin, kodi, plex, trakt},
     storage::{self, Snooze, Store},
 };
+use futures_util::future::{BoxFuture, OptionFuture};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -320,12 +321,9 @@ impl Handle {
     }
 }
 
-struct PlexSignIn {
-    account: plex::account::Account,
-    pin: plex::account::Pin,
-    deadline: Instant,
-    check: Instant,
-}
+// Poll sign-in alongside commands. Dropping the future cancels both the
+// delay and any pending request, including an approval already in flight.
+type PendingSignIn<T> = Option<BoxFuture<'static, Result<T, String>>>;
 
 struct PendingTraktDevice {
     client_id: String,
@@ -335,13 +333,6 @@ impl Drop for PendingTraktDevice {
     fn drop(&mut self) {
         self.task.abort();
     }
-}
-
-struct Quick {
-    client: jellyfin::Jellyfin,
-    challenge: jellyfin::Challenge,
-    deadline: Instant,
-    check: Instant,
 }
 
 struct ProviderEventTask(JoinHandle<()>);
@@ -448,7 +439,7 @@ pub struct Engine {
     requests: mpsc::Receiver<(Command, oneshot::Sender<Reply>)>,
     output: watch::Sender<Snapshot>,
     plex: Option<plex::Plex>,
-    plex_sign_in: Option<PlexSignIn>,
+    plex_sign_in: PendingSignIn<Vec<plex::account::Server>>,
     plex_candidates: Vec<plex::account::Server>,
     jellyfin: Option<jellyfin::Jellyfin>,
     emby: Option<jellyfin::Jellyfin>,
@@ -456,7 +447,7 @@ pub struct Engine {
     trakt: Option<trakt::Token>,
     sign_in: Option<trakt::SignIn>,
     trakt_device: Option<PendingTraktDevice>,
-    quick: Option<Quick>,
+    quick: PendingSignIn<jellyfin::Credentials>,
     discord: Discord,
     update_quiescent: bool,
     snoozed_titles: HashMap<Source, Playback>,
@@ -567,16 +558,6 @@ impl Engine {
 
     async fn run_commands(mut self) {
         loop {
-            let next_quick = self
-                .quick
-                .as_ref()
-                .map(|quick| quick.check)
-                .unwrap_or_else(|| Instant::now() + WAIT);
-            let next_plex = self
-                .plex_sign_in
-                .as_ref()
-                .map(|flow| flow.check)
-                .unwrap_or_else(|| Instant::now() + WAIT);
             let outage = self.outage_deadlines.values().copied().min();
             let snooze_deadline = match self.state.settings.snooze {
                 Some(Snooze::Timed { until }) if until > now() => {
@@ -592,8 +573,6 @@ impl Engine {
                     self.next_trakt,
                     self.discord_deadline()
                         .unwrap_or_else(|| Instant::now() + WAIT),
-                    next_quick,
-                    next_plex,
                     self.sign_in
                         .as_ref()
                         .map(|flow| Instant::from_std(flow.deadline()))
@@ -648,6 +627,20 @@ impl Engine {
                     self.emit();
                     let _ = reply.send(result);
                     if quitting { break; }
+                }
+                Some(result) = OptionFuture::from(self.quick.as_mut()) => {
+                    self.quick = None;
+                    self.state.quick_code = None;
+                    self.state.jellyfin_issue = match result {
+                        Ok(credential) => self.save_jellyfin(credential).await.err(),
+                        Err(issue) => Some(issue),
+                    };
+                    self.emit();
+                }
+                Some(result) = OptionFuture::from(self.plex_sign_in.as_mut()) => {
+                    self.plex_sign_in = None;
+                    self.finish_plex_pin(result);
+                    self.emit();
                 }
                 result = async {
                     match self.trakt_device.as_mut() {
@@ -722,8 +715,6 @@ impl Engine {
                     if outage.is_some_and(|deadline| deadline <= Instant::now()) {
                         self.refresh_presence().await;
                     }
-                    if next_quick <= Instant::now() { self.check_quick().await; }
-                    if next_plex <= Instant::now() { self.check_plex_pin().await; }
                     self.expire_trakt_sign_in(Instant::now());
                     self.poll().await;
                     self.emit();
@@ -852,13 +843,8 @@ impl Engine {
                 };
                 let pin = account.create_pin().await.map_err(display)?;
                 let url = account.browser_url(&pin);
-                let now = Instant::now();
-                self.plex_sign_in = Some(PlexSignIn {
-                    deadline: now + Duration::from_secs(pin.expires_in.clamp(1, 600)),
-                    check: now + Duration::from_secs(3),
-                    account,
-                    pin,
-                });
+                let deadline = Instant::now() + Duration::from_secs(pin.expires_in.clamp(1, 600));
+                self.plex_sign_in = Some(Box::pin(Self::check_plex_pin(account, pin, deadline)));
                 self.state.plex_signing_in = true;
                 self.report(Source::Plex, Status::Checking, None);
                 return Ok(Some(url.to_string()));
@@ -957,18 +943,15 @@ impl Engine {
                 .await?;
             }
             Action::JellyfinQuick { server } => {
+                self.quick = None;
+                self.state.quick_code = None;
                 self.state.jellyfin_issue = None;
                 let client =
                     jellyfin::Jellyfin::sign_in(self.http.clone(), &server).map_err(display)?;
                 let challenge = client.initiate().await.map_err(display)?;
                 self.state.quick_code = Some(challenge.code.clone());
-                let now = Instant::now();
-                self.quick = Some(Quick {
-                    client,
-                    challenge,
-                    deadline: now + Duration::from_secs(120),
-                    check: now + Duration::from_secs(3),
-                });
+                let deadline = Instant::now() + Duration::from_secs(120);
+                self.quick = Some(Box::pin(Self::check_quick(client, challenge, deadline)));
             }
             Action::CancelJellyfin => {
                 self.quick = None;
@@ -1342,26 +1325,27 @@ impl Engine {
         }
     }
 
-    async fn check_plex_pin(&mut self) {
-        let Some(mut flow) = self.plex_sign_in.take() else {
-            return;
-        };
-        let result = if flow.deadline <= Instant::now() {
-            Err("Plex sign-in expired. Start again.".to_owned())
-        } else {
-            match flow.account.servers(&flow.pin).await {
-                Ok(None) | Err(Failure::Network(_)) => {
-                    flow.check = Instant::now() + Duration::from_secs(3);
-                    self.plex_sign_in = Some(flow);
-                    return;
+    async fn check_plex_pin(
+        account: plex::account::Account,
+        pin: plex::account::Pin,
+        deadline: Instant,
+    ) -> Result<Vec<plex::account::Server>, String> {
+        tokio::time::timeout_at(deadline, async {
+            loop {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                match account.servers(&pin).await {
+                    Ok(None) | Err(Failure::Network(_)) => continue,
+                    Ok(Some(servers)) if servers.is_empty() => {
+                        return Err("No direct secure Plex servers were found. Check your server or use Advanced setup.".to_owned());
+                    }
+                    Ok(Some(servers)) => return Ok(servers),
+                    Err(error) => return Err(error.to_string()),
                 }
-                Ok(Some(servers)) if servers.is_empty() => {
-                    Err("No direct secure Plex servers were found. Check your server or use Advanced setup.".to_owned())
-                }
-                Ok(Some(servers)) => Ok(servers),
-                Err(error) => Err(error.to_string()),
             }
-        };
+        }).await.unwrap_or_else(|_| Err("Plex sign-in expired. Start again.".to_owned()))
+    }
+
+    fn finish_plex_pin(&mut self, result: Result<Vec<plex::account::Server>, String>) {
         self.state.plex_signing_in = false;
         match result {
             Ok(servers) => {
@@ -1400,28 +1384,24 @@ impl Engine {
         Ok(())
     }
 
-    async fn check_quick(&mut self) {
-        let Some(mut quick) = self.quick.take() else {
-            return;
-        };
-        let result = if quick.deadline <= Instant::now() {
-            Err(Failure::ExpiredQuickConnect.to_string())
-        } else {
-            match quick.client.check(&quick.challenge).await {
-                Ok(false) | Err(Failure::Network(_)) => {
-                    quick.check = Instant::now() + Duration::from_secs(3);
-                    self.quick = Some(quick);
-                    return;
+    async fn check_quick(
+        client: jellyfin::Jellyfin,
+        challenge: jellyfin::Challenge,
+        deadline: Instant,
+    ) -> Result<jellyfin::Credentials, String> {
+        tokio::time::timeout_at(deadline, async {
+            loop {
+                tokio::time::sleep(Duration::from_secs(3)).await;
+                match client.check(&challenge).await {
+                    Ok(false) | Err(Failure::Network(_)) => continue,
+                    Ok(true) => return client.authenticate_quick(&challenge).await,
+                    Err(error) => return Err(error),
                 }
-                Ok(true) => match quick.client.authenticate_quick(&quick.challenge).await {
-                    Ok(credential) => self.save_jellyfin(credential).await,
-                    Err(error) => Err(error.to_string()),
-                },
-                Err(error) => Err(error.to_string()),
             }
-        };
-        self.state.quick_code = None;
-        self.state.jellyfin_issue = result.err();
+        })
+        .await
+        .unwrap_or(Err(Failure::ExpiredQuickConnect))
+        .map_err(display)
     }
 
     async fn callback(&mut self, url: Url) -> Reply {
@@ -2552,6 +2532,94 @@ async fn provider_outage_grace_cannot_extend_and_stop_clears_immediately() {
     engine.store_report(source, Ok(None));
     assert!(!engine.reports.contains_key(&source));
     assert!(!engine.outage_deadlines.contains_key(&source));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn cancelling_plex_browser_sign_in_drops_pending_server_discovery() {
+    let (mut engine, handle) = Engine::new(false, "en-US".into(), String::new());
+    engine.update_quiescent = true;
+    engine.state.plex_signing_in = true;
+    let (started, waiting) = oneshot::channel();
+    let (finish, servers) = oneshot::channel();
+    engine.plex_sign_in = Some(Box::pin(async move {
+        started.send(()).unwrap();
+        servers.await.unwrap()
+    }));
+    let worker = tokio::spawn(engine.run_commands());
+    tokio::time::timeout(Duration::from_secs(1), async {
+        waiting.await.unwrap();
+        handle.action(Action::CancelPlexPin).await.unwrap();
+    })
+    .await
+    .unwrap();
+    assert!(finish.send(Ok(Vec::new())).is_err());
+    assert!(!handle.snapshot().plex_signing_in);
+    assert_eq!(
+        handle.snapshot().services[&Source::Plex].status,
+        Status::SignedOut
+    );
+    drop(handle);
+    worker.await.unwrap();
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn quick_connect_can_be_cancelled_during_a_stalled_approval_check() {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    let (mut engine, handle) = Engine::new(false, "en-US".into(), String::new());
+    engine.update_quiescent = true;
+    let worker = tokio::spawn(engine.run_commands());
+    let login = async {
+        handle
+            .action(Action::JellyfinQuick { server })
+            .await
+            .unwrap();
+        assert_eq!(handle.snapshot().quick_code.as_deref(), Some("123456"));
+    };
+    let issue_code = async {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut request = [0; 2048];
+        stream.read_exact(&mut request[..4]).await.unwrap();
+        let body = r#"{"Code":"123456","Secret":"fixture"}"#;
+        stream
+            .write_all(
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .as_bytes(),
+            )
+            .await
+            .unwrap();
+        stream.shutdown().await.unwrap();
+        let _ = stream.read_to_end(&mut Vec::new()).await;
+    };
+    tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::join!(login, issue_code)
+    })
+    .await
+    .unwrap();
+    let (mut stalled, _) = tokio::time::timeout(Duration::from_secs(5), listener.accept())
+        .await
+        .unwrap()
+        .unwrap();
+    let mut request = [0; 4];
+    stalled.read_exact(&mut request).await.unwrap();
+    assert_eq!(&request, b"GET ");
+    tokio::time::timeout(
+        Duration::from_millis(500),
+        handle.action(Action::CancelJellyfin),
+    )
+    .await
+    .expect("cancel must not wait for the server")
+    .unwrap();
+    assert!(handle.snapshot().quick_code.is_none());
+    assert!(!handle.snapshot().services[&Source::Jellyfin].connected);
+    drop(handle);
+    worker.await.unwrap();
 }
 
 #[cfg(test)]
