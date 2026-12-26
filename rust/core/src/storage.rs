@@ -367,6 +367,57 @@ fn log_category(category: &str) -> &str {
     }
 }
 
+// Preserve only recognized, application-generated error messages. Never pass
+// through a provider's arbitrary response body, URLs, or credentials.
+fn safe_provider_error(message: &str) -> bool {
+    const PROVIDERS: &[&str] = &[
+        "Plex",
+        "Plex sign-in",
+        "Plex token refresh",
+        "Jellyfin",
+        "Emby",
+        "Kodi",
+        "Trakt",
+        "Nuvio",
+        "TMDB",
+        "OMDb",
+    ];
+    if matches!(
+        message,
+        "Trakt authorization expired. Sign in again."
+            | "The Jellyfin Quick Connect code expired. Start again to get a new one."
+            | "The saved Plex device key is invalid. Sign in again."
+            | "Sign in to Plex again."
+            | "TMDB rejected the saved credential. Check it in Settings."
+            | "TMDB is temporarily rate limiting artwork requests."
+            | "TMDB has no artwork for this title."
+            | "The playback service did not provide an ID TMDB can use."
+            | "OMDb rejected the rating request"
+            | "No OMDb key configured"
+            | "No IMDb ID for this movie"
+            | "OMDb returned no usable IMDb rating"
+    ) {
+        return true;
+    }
+    PROVIDERS.iter().any(|provider| {
+        if message == format!("Could not reach {provider}.")
+            || message
+                == format!("{provider} did not authorize access. Check the connection in Settings.")
+            || message == format!("{provider} did not return a valid response.")
+        {
+            return true;
+        }
+        // Compare to the complete canonical status string, not a loose prefix.
+        let prefix = format!("{provider} returned HTTP ");
+        message.strip_prefix(&prefix).is_some_and(|rest| {
+            rest.get(..3)
+                .and_then(|code| code.parse::<u16>().ok())
+                .and_then(|code| reqwest::StatusCode::from_u16(code).ok())
+                .is_some_and(|code| message == format!("{provider} returned HTTP {code}."))
+        })
+    })
+}
+
 fn log_event(message: &str) -> &str {
     match message {
         "Checking"
@@ -384,6 +435,13 @@ fn log_event(message: &str) -> &str {
         | "Using TMDB rating"
         | "Rating unavailable"
         | "Details omitted" => message,
+        text if safe_provider_error(text) => text,
+        text if [". Using TMDB rating.", ". TMDB rating unavailable."]
+            .iter()
+            .any(|suffix| text.strip_suffix(suffix).is_some_and(safe_provider_error)) =>
+        {
+            text
+        }
         text if text.starts_with("Using IMDb rating") => "Using IMDb rating",
         text if text.ends_with("Using TMDB rating.") => "Using TMDB rating",
         text if text.ends_with("TMDB rating unavailable.") => "Rating unavailable",
@@ -492,6 +550,38 @@ mod tests {
                 .unwrap()
                 .contains("[Nuvio] Details omitted\n")
         );
+    }
+
+    #[test]
+    fn useful_provider_errors_survive_without_accepting_arbitrary_details() {
+        let temporary = tempfile::tempdir().unwrap();
+        let store = Store::for_test(temporary.path());
+        let permitted = [
+            "Trakt returned HTTP 429 Too Many Requests.",
+            "Jellyfin did not authorize access. Check the connection in Settings.",
+            "Plex did not return a valid response.",
+            "The playback service did not provide an ID TMDB can use.",
+            "TMDB is temporarily rate limiting artwork requests.",
+            "No IMDb ID for this movie. Using TMDB rating.",
+            "OMDb returned HTTP 503 Service Unavailable.. TMDB rating unavailable.",
+        ];
+        for message in permitted {
+            store.record("Ratings", message);
+        }
+        store.record(
+            "Trakt",
+            "Trakt returned HTTP 429 Too Many Requests. private-token",
+        );
+        store.record(
+            "Ratings",
+            "OMDb returned HTTP 503 private-token. Using TMDB rating.",
+        );
+        let report = store.read_log(false).unwrap();
+        for message in permitted {
+            assert!(report.contains(message), "{message}");
+        }
+        assert!(!report.contains("private-token"));
+        assert!(report.contains("Details omitted"));
     }
 
     #[test]
