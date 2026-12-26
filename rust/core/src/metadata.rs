@@ -129,7 +129,7 @@ impl Lookup {
                         _ if self.credentials.omdb_key.is_empty() => {
                             "No OMDb key configured".into()
                         }
-                        _ if playback.imdb.is_none() => "No IMDb ID for this movie".into(),
+                        _ if playback.valid_imdb().is_none() => "No IMDb ID for this movie".into(),
                         _ => "OMDb returned no usable IMDb rating".into(),
                     };
                     let fallback = if metadata.rating.is_some() {
@@ -152,7 +152,7 @@ impl Lookup {
     }
 
     async fn imdb(&self, playback: &Playback) -> Result<Option<f64>, Failure> {
-        let Some(id) = playback.imdb.as_ref().filter(|_| {
+        let Some(id) = playback.valid_imdb().filter(|_| {
             matches!(playback.content, Content::Movie) && !self.credentials.omdb_key.is_empty()
         }) else {
             return Ok(None);
@@ -183,14 +183,10 @@ impl Lookup {
         }
         let mut metadata = match playback.content {
             Content::Movie => {
-                let movie: Movie = if let Some(id) = playback.tmdb {
+                let movie: Movie = if let Some(id) = playback.valid_tmdb() {
                     self.tmdb_request(&["movie", &id.to_string()], false)
                         .await?
-                } else if let Some(id) = playback.imdb.as_deref().filter(|id| {
-                    id.strip_prefix("tt").is_some_and(|digits| {
-                        !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-                    })
-                }) {
+                } else if let Some(id) = playback.valid_imdb() {
                     let found: Find = self.tmdb_request(&["find", id], true).await?;
                     found
                         .movie_results
@@ -214,19 +210,10 @@ impl Lookup {
                 }
             }
             Content::Episode { season, number, .. } => {
-                let id = if let Some(id) = playback.tmdb {
+                let id = if let Some(id) = playback.valid_tmdb() {
                     id
                 } else {
-                    let imdb = playback
-                        .imdb
-                        .as_deref()
-                        .filter(|id| {
-                            id.strip_prefix("tt").is_some_and(|digits| {
-                                !digits.is_empty()
-                                    && digits.bytes().all(|byte| byte.is_ascii_digit())
-                            })
-                        })
-                        .ok_or(Failure::Input(MISSING_ID))?;
+                    let imdb = playback.valid_imdb().ok_or(Failure::Input(MISSING_ID))?;
                     let found: Find = self.tmdb_request(&["find", imdb], true).await?;
                     match found.tv_results.as_slice() {
                         [show] if show.id > 0 => show.id,
@@ -491,6 +478,44 @@ mod tests {
         lookup.omdb = base;
         assert_eq!(lookup.validate_keys().await.unwrap_err(), rejected("OMDb"));
         task.join().unwrap();
+    }
+
+    #[tokio::test]
+    async fn invalid_media_ids_stay_local_and_nonpositive_tmdb_falls_back_to_imdb() {
+        let (endpoint, worker) = serve(&[("200 OK", r#"{"movie_results":[{"title":"Fixture"}]}"#)]);
+        let mut lookup = Lookup::new(
+            http_client(),
+            Credentials {
+                omdb_key: "fixture".into(),
+                tmdb_key: "fixture".into(),
+            },
+            "en".into(),
+            "",
+        );
+        lookup.tmdb = endpoint.clone();
+        lookup.omdb = endpoint;
+        let mut item = Playback {
+            source: Source::Plex,
+            title: "Fixture".into(),
+            year: None,
+            imdb: Some("tt123/private-directory".into()),
+            tmdb: Some(-1),
+            content: Content::Movie,
+            link: Url::parse("https://example.test").unwrap(),
+            start: 0,
+            end: 120,
+            paused_at: None,
+            item_id: None,
+        };
+        let missing = lookup.get(&item).await;
+        assert_eq!(missing.metadata.artwork_issue.as_deref(), Some(MISSING_ID));
+        assert!(missing.rating_log.unwrap().starts_with("No IMDb ID"));
+        item.tmdb = Some(0);
+        item.imdb = Some("tt1234567".into());
+        let movie = lookup.tmdb(&item).await.unwrap();
+        assert_eq!(movie.title.as_deref(), Some("Fixture"));
+        let requests = worker.join().unwrap();
+        assert!(requests[0].starts_with("GET /proxy/find/tt1234567?"));
     }
 
     #[tokio::test]

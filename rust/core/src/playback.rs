@@ -71,7 +71,7 @@ pub struct PresenceVisibility {
 }
 
 impl Playback {
-    fn valid_imdb(&self) -> Option<&str> {
+    pub(crate) fn valid_imdb(&self) -> Option<&str> {
         self.imdb.as_deref().filter(|id| {
             id.strip_prefix("tt").is_some_and(|digits| {
                 !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
@@ -79,7 +79,7 @@ impl Playback {
         })
     }
 
-    fn valid_tmdb(&self) -> Option<i64> {
+    pub(crate) fn valid_tmdb(&self) -> Option<i64> {
         self.tmdb.filter(|id| *id > 0)
     }
 
@@ -209,15 +209,10 @@ impl Playback {
         }
         let public_link = match self.source {
             Source::Plex | Source::Jellyfin | Source::Emby | Source::Kodi => {
-                self.imdb.as_deref().and_then(|id| {
-                    let digits = id.strip_prefix("tt")?;
-                    (!digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())).then(
-                        || {
-                            (
-                                "View on IMDb".to_owned(),
-                                format!("https://www.imdb.com/title/{id}/"),
-                            )
-                        },
+                self.valid_imdb().map(|id| {
+                    (
+                        "View on IMDb".to_owned(),
+                        format!("https://www.imdb.com/title/{id}/"),
                     )
                 })
             }
