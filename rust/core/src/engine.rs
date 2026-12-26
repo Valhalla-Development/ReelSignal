@@ -1430,16 +1430,29 @@ impl Engine {
     }
 
     async fn finish_trakt_sign_in(&mut self, client_id: String, token: trakt::Token) -> Reply {
-        self.store()?
-            .save_secret(&trakt::account(&client_id), &token)
+        let account = trakt::account(&client_id);
+        let store = self.store()?;
+        let previous = store
+            .secret::<serde_json::Value>(&account)
             .map_err(display)?;
-        self.preferences(|prefs| {
+        store.save_secret(&account, &token).map_err(display)?;
+        if let Err(error) = self.preferences(|prefs| {
             prefs.trakt_client = if client_id == trakt::DEFAULT_CLIENT_ID {
                 String::new()
             } else {
                 client_id
             };
-        })?;
+        }) {
+            // The vault and settings are separate stores. A failed sign-in
+            // must not silently select a different account on the next launch.
+            let store = self.store()?;
+            match previous {
+                Some(value) => store.save_secret(&account, &value),
+                None => store.delete_secret(&account),
+            }
+            .map_err(display)?;
+            return Err(error);
+        }
         self.pending_trakt = None;
         self.trakt = Some(token);
         self.trakt_failures = 0;
@@ -2612,6 +2625,51 @@ async fn trakt_recovers_after_outage_without_switching_the_manual_source() {
         engine.state.playback.as_ref().unwrap().source,
         Source::Nuvio
     );
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[tokio::test]
+async fn failed_trakt_sign_in_does_not_install_or_replace_saved_credentials() {
+    for existing in [false, true] {
+        let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+        let dir = tempfile::tempdir().unwrap();
+        engine.store = Some(Store::for_test(dir.path()));
+        // A directory at the settings path makes the atomic replacement fail
+        // without affecting the independent temporary credential store.
+        std::fs::create_dir_all(dir.path().join("config/settings.json")).unwrap();
+        let client = trakt::DEFAULT_CLIENT_ID;
+        let account = trakt::account(client);
+        let previous = existing.then(|| {
+            serde_json::json!({
+                "access_token": "previous", "refresh_token": "fixture",
+                "created_at": 1, "expires_in": 3600
+            })
+        });
+        if let Some(old) = &previous {
+            engine.store().unwrap().save_secret(&account, old).unwrap();
+        }
+        let incoming = serde_json::from_value(serde_json::json!({
+            "access_token": "replacement", "refresh_token": "fixture",
+            "created_at": 2, "expires_in": 3600
+        }))
+        .unwrap();
+        assert!(
+            engine
+                .finish_trakt_sign_in(client.into(), incoming)
+                .await
+                .is_err()
+        );
+        assert!(engine.trakt.is_none());
+        let stored = engine
+            .store()
+            .unwrap()
+            .secret::<serde_json::Value>(&account)
+            .unwrap();
+        assert!(
+            stored == previous,
+            "a failed sign-in changed the stored account"
+        );
+    }
 }
 
 #[cfg(test)]
