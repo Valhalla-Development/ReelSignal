@@ -74,7 +74,7 @@ impl Playback {
     pub(crate) fn valid_imdb(&self) -> Option<&str> {
         self.imdb.as_deref().filter(|id| {
             id.strip_prefix("tt").is_some_and(|digits| {
-                !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit())
+                (7..=12).contains(&digits.len()) && digits.bytes().all(|byte| byte.is_ascii_digit())
             })
         })
     }
@@ -431,6 +431,28 @@ mod tests {
             Source::Trakt
         );
         assert!(preferred_playback(playing, Some(Source::Plex)).is_none());
+    }
+
+    #[test]
+    fn malformed_numeric_imdb_ids_do_not_create_public_links_or_merge_titles() {
+        for id in [
+            "tt1".into(),
+            "tt1234567890123".into(),
+            format!("tt{}", "1".repeat(8192)),
+        ] {
+            let mut item = movie(Source::Plex);
+            item.imdb = Some(id);
+            item.tmdb = None;
+            let mut other = item.clone();
+            other.source = Source::Jellyfin;
+            assert!(
+                item.activity(&Metadata::default(), PresenceVisibility::default())
+                    .get("buttons")
+                    .is_none()
+            );
+            assert!(!item.enrich_identity(&other));
+            assert_ne!(item.metadata_key(), other.metadata_key());
+        }
     }
 
     #[test]

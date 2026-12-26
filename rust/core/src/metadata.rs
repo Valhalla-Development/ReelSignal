@@ -675,7 +675,7 @@ mod tests {
                     source: Source::Trakt,
                     title: "Fixture".into(),
                     year: None,
-                    imdb: Some("tt1".into()),
+                    imdb: Some("tt1234567".into()),
                     tmdb: None,
                     content: Content::Movie,
                     link: Url::parse("https://example.com").unwrap(),
@@ -694,7 +694,7 @@ mod tests {
             assert!(omdb_server.join().unwrap()[0].contains("apikey=omdb-fixture"));
             let request = &tmdb_server.join().unwrap()[0];
             assert!(request.contains("authorization: Bearer tmdb-fixture"));
-            assert!(request.contains("/find/tt1?language=en-US&external_source=imdb_id"));
+            assert!(request.contains("/find/tt1234567?language=en-US&external_source=imdb_id"));
         }
     }
 }
