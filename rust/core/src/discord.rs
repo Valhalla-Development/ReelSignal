@@ -66,6 +66,15 @@ impl Discord {
         self.connect(id).await
     }
 
+    pub(crate) fn published(&self, id: &str, activity: &Value) -> bool {
+        self.id == id
+            && self
+                .connection
+                .as_ref()
+                .and_then(|session| session.published.as_ref())
+                == Some(activity)
+    }
+
     pub async fn publish(&mut self, id: &str, activity: Value) -> Result<(), Error> {
         if !valid_id(id) {
             return Err(Error::Application);
@@ -76,11 +85,8 @@ impl Discord {
         }
         self.connect(id).await?;
         let connection = self.connection.as_mut().expect("connected");
-        let result = limit(async {
-            connection.ping().await?;
-            connection.set(Some(activity)).await
-        })
-        .await;
+        // SET_ACTIVITY already waits for a nonce-matched acknowledgement.
+        let result = limit(connection.set(Some(activity))).await;
         if result.is_err() {
             self.connection = None;
         }
@@ -339,6 +345,39 @@ async fn read_frame(stream: &mut (impl AsyncRead + Unpin)) -> Result<(u32, Vec<u
     let mut body = vec![0; length];
     stream.read_exact(&mut body).await?;
     Ok((opcode, body))
+}
+
+#[cfg(all(test, unix))]
+pub(crate) fn recording_session(id: &str) -> (Discord, tokio::task::JoinHandle<Vec<u32>>) {
+    let (stream, mut peer) = Ipc::pair().unwrap();
+    let discord = Discord {
+        id: id.to_owned(),
+        connection: Some(Session {
+            stream,
+            published: None,
+            application_id: id.to_owned(),
+            reported_name: None,
+        }),
+    };
+    let recorder = tokio::spawn(async move {
+        let mut frames = Vec::new();
+        while let Ok((opcode, body)) = read_frame(&mut peer).await {
+            frames.push(opcode);
+            match opcode {
+                3 => write_frame(&mut peer, 4, &body).await.unwrap(),
+                1 => {
+                    let request: Value = serde_json::from_slice(&body).unwrap();
+                    let reply = json!({"cmd": "SET_ACTIVITY", "nonce": request["nonce"]});
+                    write_frame(&mut peer, 1, &encode(&reply).unwrap())
+                        .await
+                        .unwrap();
+                }
+                _ => panic!("unexpected opcode {opcode}"),
+            }
+        }
+        frames
+    });
+    (discord, recorder)
 }
 
 #[cfg(test)]

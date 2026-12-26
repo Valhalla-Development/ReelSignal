@@ -2108,7 +2108,15 @@ impl Engine {
                 &self.state.metadata,
                 self.state.settings.presence_visibility,
             );
-            if self.state.discord == Status::Connected || self.discord_due(&id, Instant::now()) {
+            let due = self.discord_due(&id, Instant::now());
+            // Compare against the acknowledged activity on this socket, not
+            // the preview. A clear or reconnect must always publish again.
+            if self.discord.published(&id, &activity) {
+                if due {
+                    let result = self.discord.verify(&id).await;
+                    self.discord_status(&id, result);
+                }
+            } else if self.state.discord == Status::Connected || due {
                 let result = self.discord.publish(&id, activity.clone()).await;
                 self.discord_status(&id, result);
             }
@@ -3109,6 +3117,33 @@ fn demo_snapshot() -> Snapshot {
 #[cfg(test)]
 mod discord_retry_tests {
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn stable_playback_only_probes_on_the_heartbeat_and_changes_publish_immediately() {
+        let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+        let (discord, frames) = discord::recording_session(discord::SERIES_ID);
+        engine.discord = discord;
+        let mut item = demo_snapshot().playback.unwrap();
+        engine.store_report(item.source, Ok(Some(item.clone())));
+        engine.refresh_presence().await;
+        let heartbeat = engine.next_discord;
+        for _ in 0..20 {
+            engine.refresh_presence().await;
+        }
+        let unchanged = engine.next_discord == heartbeat;
+        engine.next_discord = Some(Instant::now());
+        engine.refresh_presence().await;
+        item.paused_at = Some(300);
+        engine.state.settings.show_paused = true;
+        engine.store_report(item.source, Ok(Some(item)));
+        engine.refresh_presence().await;
+        engine.discord.clear().await.unwrap();
+        drop(engine);
+        // Initial activity, one health check, pause, clear.
+        assert_eq!(frames.await.unwrap(), [1, 3, 1, 1]);
+        assert!(unchanged);
+    }
 
     #[tokio::test]
     async fn snoozed_playback_advances_discord_deadline_without_publishing() {
