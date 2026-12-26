@@ -2205,6 +2205,25 @@ fn unreadable_preferences_never_restore_default_sharing() {
     assert!(engine.state.settings.sharing);
     assert!(engine.state.startup_issue.is_none());
 
+    #[cfg(unix)]
+    {
+        // A broken settings link is a read error, not a new profile.
+        let missing = tempfile::tempdir().unwrap();
+        std::fs::create_dir(missing.path().join("config")).unwrap();
+        std::os::unix::fs::symlink(
+            missing.path().join("offline"),
+            missing.path().join("config/settings.json"),
+        )
+        .unwrap();
+        let (mut linked, _) = Engine::new(false, "en-US".into(), String::new());
+        linked.load_settings(Ok(Store::for_test(missing.path())));
+        assert!(!linked.state.settings.sharing);
+        assert!(linked.state.startup_issue.is_some());
+        std::fs::write(missing.path().join("offline"), r#"{"sharing":false}"#).unwrap();
+        let restored = Store::for_test(missing.path()).settings().unwrap();
+        assert!(!restored.sharing);
+    }
+
     engine
         .store()
         .unwrap()

@@ -297,20 +297,35 @@ impl Store {
     }
 
     pub fn settings(&self) -> Result<Settings, Error> {
-        match File::open(self.path.join("settings.json")) {
-            Ok(file) => {
-                let mut bytes = Vec::new();
-                file.take(MAX_BYTES + 1)
-                    .read_to_end(&mut bytes)
-                    .map_err(|_| Error::Settings)?;
-                if bytes.len() as u64 > MAX_BYTES {
-                    return Err(Error::Settings);
-                }
-                serde_json::from_slice(&bytes).map_err(|_| Error::Settings)
+        let path = self.path.join("settings.json");
+        // Only an absent entry is a first launch. A link whose target is
+        // unavailable may hide an explicit opt-out or a device filter.
+        match fs::symlink_metadata(&path) {
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                return Ok(Settings::default());
             }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Settings::default()),
-            Err(_) => Err(Error::Settings),
+            Err(_) => return Err(Error::Settings),
+            Ok(_) => {}
         }
+        let mut options = OpenOptions::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            // A FIFO in place of the settings file must not stall startup.
+            options.custom_flags(libc::O_NONBLOCK);
+        }
+        let file = options.read(true).open(path).map_err(|_| Error::Settings)?;
+        if !file.metadata().map_err(|_| Error::Settings)?.is_file() {
+            return Err(Error::Settings);
+        }
+        let mut bytes = Vec::new();
+        file.take(MAX_BYTES + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|_| Error::Settings)?;
+        if bytes.len() as u64 > MAX_BYTES {
+            return Err(Error::Settings);
+        }
+        serde_json::from_slice(&bytes).map_err(|_| Error::Settings)
     }
 
     pub fn save_settings(&self, settings: &Settings) -> Result<(), Error> {
