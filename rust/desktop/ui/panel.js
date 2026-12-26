@@ -134,10 +134,11 @@ function renderTraktDevice() {
   $("trakt-device-prompt").hidden = !active;
   $("trakt-browser-sign-in").disabled = busy || (snapshot.signing_in && !active);
   $("trakt-qr-sign-in").disabled = busy || active;
+  $("trakt-device-open").disabled = busy;
   text("trakt-browser-sign-in", snapshot.signing_in && !active ? "Waiting for browser…" : "Sign In to Trakt");
   text("trakt-qr-sign-in", active ? "Waiting for approval…" : "Sign In with QR Code");
+  $("trakt-device-code").textContent = prompt?.user_code ?? "";
   if (!active) return;
-  $("trakt-device-code").textContent = prompt.user_code;
   const canvas = $("trakt-device-qr");
   if (canvas.dataset.url === prompt.verification_url) return;
   const size = prompt.qr_size;
@@ -195,7 +196,11 @@ function selectTab(name, focus = false) {
 }
 
 function navigate(view, tab = "general") {
-  if (view === "settings" && page !== "settings") nuvioDetailsOpen = false;
+  if (view === "settings" && page !== "settings") {
+    nuvioDetailsOpen = false;
+    $("nuvio-pairing").hidden = true;
+    $("nuvio-form").hidden = true;
+  }
   page = view;
   $("home").hidden = view !== "home";
   $("settings").hidden = view !== "settings";
@@ -419,7 +424,7 @@ function preferences() {
   $("plex-sign-in").disabled = snapshot.plex_signing_in || pending.has("Plex");
   $("plex-legacy-sign-in").disabled = snapshot.plex_signing_in || pending.has("Plex");
   text("plex-sign-in", snapshot.plex_signing_in ? "Waiting for browser…" : "Sign In to Plex");
-  if (services.Plex.connected) $("plex-setup").hidden = true;
+  if (services.Plex.connected && !$("plex-setup").hidden) closePlexSetup();
   $("quick-instructions").hidden = !quick;
   text("quick-code", quick || "");
   if (quick && !quickWasVisible) $("jellyfin-form").hidden = true;
@@ -442,6 +447,11 @@ function preferences() {
     button.textContent = t(pending.has(name) ? "Connecting…" :
       service.connected ? "Disconnect" : editing || waiting ? "Cancel" : "Connect");
     button.disabled = pending.has(name) || demo;
+    if (name !== "Trakt") {
+      for (const submit of row.parentElement.querySelectorAll('button[type="submit"]')) {
+        submit.disabled = button.disabled;
+      }
+    }
     const issue = name === "Trakt" ? snapshot.trakt_issue : name === "Jellyfin" ? snapshot.jellyfin_issue : null;
     notice(errors[name], localErrors[name] || issue || service.issue);
   }
@@ -533,19 +543,23 @@ function refresh() {
 
 async function readPanelState() {
   try {
+    // Update the controls and their click handlers' state in the same turn.
+    // Receiver status may wait on discovery or a pairing operation.
     snapshot = await invoke("snapshot");
+    applyUiLanguage(snapshot.settings.ui_language);
+    playback();
+    preferences();
     if (!snapshot.demo) {
       const previous = nuvio.phase;
       nuvio = await invoke("nuvio_status");
       if (["waiting_for_install", "waiting_for_playback"].includes(previous) && ["connected", "paired_idle"].includes(nuvio.phase)) nuvioDetailsOpen = false;
+      renderNuvio();
+      if (!snapshot.playback && previous !== nuvio.phase) playback();
     }
-    applyUiLanguage(snapshot.settings.ui_language);
-    playback();
-    preferences();
     const update = await invoke("status");
     $("update-check").disabled = update.checking || update.installing || snapshot.demo;
     $("update-install").hidden = !update.available;
-    $("update-install").disabled = update.installing;
+    $("update-install").disabled = update.checking || update.installing || snapshot.demo;
     text("update-check", update.checking ? "Checking…" : "Check for Updates");
     text("update-install", update.installing ? "Working…" :
       update.manual ? "Download Verified Package" : "Install and Relaunch");
@@ -557,6 +571,7 @@ async function readPanelState() {
 
 async function act(work, provider) {
   if (provider) {
+    if (!snapshot || snapshot.demo || pending.has(provider)) return false;
     pending.add(provider);
     delete localErrors[provider];
     preferences();
@@ -571,9 +586,12 @@ async function act(work, provider) {
     if (provider) localErrors[provider] = String(error);
     else notice(page === "home" ? "home-error" : "settings-error", String(error));
   } finally {
-    pending.delete(provider);
     if (refreshInFlight) await refreshInFlight;
     await refresh();
+    if (provider) {
+      pending.delete(provider);
+      preferences();
+    }
   }
   return succeeded;
 }
@@ -603,22 +621,43 @@ async function discoverMedia(source, form) {
     search.disabled = false;
   }
 }
+for (const source of ["Plex", "Jellyfin", "Emby", "Kodi"]) {
+  const form = $(source.toLowerCase() + "-form");
+  form.elements?.server?.addEventListener("input", () => {
+    // Never reuse a masked credential after editing its destination.
+    form.elements[source === "Plex" ? "token" : "password"].value = "";
+    const picker = form.querySelector("[data-discovery-select]");
+    if (picker && picker.value !== form.elements.server.value) picker.value = "";
+  });
+}
+
 for (const source of ["Jellyfin", "Emby", "Kodi"]) {
   const form = $(source.toLowerCase() + "-form");
   form.querySelector?.("[data-discovery-select]")?.addEventListener?.("change", (event) => {
-    if (event.currentTarget.value) form.elements.server.value = event.currentTarget.value;
+    const address = event.currentTarget.value;
+    if (!address || address === form.elements.server.value) return;
+    form.elements.password.value = "";
+    form.elements.server.value = address;
   });
   form.querySelector?.("[data-discovery-search]")?.addEventListener?.("click", () => void discoverMedia(source, form));
 }
 
+function closePlexSetup() {
+  $("plex-setup").hidden = true;
+  $("plex-manual").open = false;
+  $("plex-form").reset();
+}
+
 for (const [source, row] of rows) {
   row.querySelector(".connection").addEventListener("click", () => {
+    if (!snapshot || snapshot.demo || pending.has(source)) return;
     if (snapshot.services[source].connected) {
       void act(() => send("disconnect", { source }), source);
       return;
     }
     if (source === "Trakt") {
       const form = $("trakt-form");
+      delete localErrors.Trakt;
       form.hidden = !form.hidden;
       if (snapshot.signing_in) void act(() => send("cancel_trakt"), source);
       if (!form.hidden) form.querySelector("button").focus();
@@ -628,12 +667,11 @@ for (const [source, row] of rows) {
     if (source === "Plex") {
       const setup = $("plex-setup");
       delete localErrors.Plex;
-      setup.hidden = !setup.hidden;
-      if (setup.hidden) {
-        $("plex-manual").open = false;
-        $("plex-form").reset();
+      if (!setup.hidden) {
+        closePlexSetup();
         void act(() => send("cancel_plex_pin"), source);
       } else {
+        setup.hidden = false;
         $("plex-sign-in").focus();
       }
       preferences();
@@ -678,9 +716,7 @@ $("plex-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   const form = event.currentTarget;
   if (await act(() => send("plex", values(form)), "Plex")) {
-    form.reset();
-    $("plex-manual").open = false;
-    $("plex-setup").hidden = true;
+    closePlexSetup();
     preferences();
   }
 });
@@ -708,6 +744,7 @@ $("emby-form").addEventListener("submit", async (event) => {
 $("jellyfin-method").addEventListener("change", () => {
   const usePassword = $("jellyfin-method").value === "password";
   $("jellyfin-password").hidden = !usePassword;
+  if (!usePassword) $("jellyfin-form").elements.password.value = "";
   text("jellyfin-submit", usePassword ? "Sign In to Jellyfin" : "Get Quick Connect Code");
 });
 

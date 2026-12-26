@@ -145,7 +145,9 @@ test("a new native presentation resets navigation before reporting the Home size
     } } } },
   });
   runInContext(script, context);
-  runInContext("navigate('settings', 'connections')", context);
+  element("nuvio-pairing").hidden = false;
+  runInContext("nuvioDetailsOpen = true; navigate('settings', 'connections')", context);
+  assert.equal(element("nuvio-pairing").hidden, true);
   assert.equal(element("settings").hidden, false);
   assert.equal(element("connections").hidden, false);
   tabs[1].handlers.keydown({ key: "ArrowRight", preventDefault() {} });
@@ -620,7 +622,7 @@ test("Nuvio can search again without overlapping requests or overwriting manual 
 });
 
 test("automatic server discovery leaves manual address unchanged and is single-flight", async () => {
-  const code = script.match(/const mediaDiscovery = new Map\(\);[\s\S]*?\nfor \(const source of \["Jellyfin"/)[0].replace(/\nfor \(const source of \["Jellyfin"$/, "");
+  const code = script.match(/const mediaDiscovery = new Map\(\);[\s\S]*?\n\}/)[0];
   const elements = new Map();
   const status = { textContent: "" };
   const picker = { hidden: true };
@@ -653,4 +655,91 @@ test("automatic server discovery leaves manual address unchanged and is single-f
   assert.equal(select.children[1].value, "http://192.168.0.10:8096/");
   assert.equal(picker.hidden, false);
   assert.equal(search.disabled, false);
+});
+
+test("connection actions reject duplicate submissions through the final refresh", async () => {
+  const pending = new Set();
+  let release, finish;
+  let attempts = 0;
+  const context = createContext({
+    pending, localErrors: {}, refreshInFlight: null, snapshot: {},
+    preferences() {}, refresh: () => new Promise(resolve => { finish = resolve; }),
+    connect: () => { attempts++; return new Promise(resolve => { release = resolve; }); },
+  });
+  runInContext(script.match(/async function act\([\s\S]*?\n\}/)[0], context);
+  const submit = () => runInContext("act(connect, 'Jellyfin')", context);
+  const first = submit();
+  void submit();
+  assert.equal(attempts, 1);
+  release();
+  await new Promise(resolve => setImmediate(resolve));
+  void submit();
+  assert.equal(attempts, 1);
+  finish();
+  assert.equal(await first, true);
+  assert.equal(pending.size, 0);
+});
+
+test("switching servers or leaving Jellyfin password sign-in clears the old password", () => {
+  const form = {
+    elements: { server: { value: "https://first.example" }, password: { value: "fixture" } },
+    querySelector: () => ({ addEventListener(name, handler) { form[name] = handler; } }),
+  };
+  const method = { value: "quick", addEventListener(name, handler) { this[name] = handler; } };
+  const context = createContext({ $: id => id === "jellyfin-method" ? method : form, text() {} });
+  runInContext(script.slice(script.indexOf('for (const source of ["Jellyfin", "Emby", "Kodi"])'), script.indexOf('for (const [source, row] of rows)')), context);
+  form.change({ currentTarget: { value: "https://second.example" } });
+  assert.equal(form.elements.server.value, "https://second.example");
+  assert.equal(form.elements.password.value, "");
+  form.elements.password.value = "fixture";
+  form.change({ currentTarget: { value: "https://second.example" } });
+  assert.equal(form.elements.password.value, "fixture");
+  runInContext(script.slice(script.indexOf('$("jellyfin-method").addEventListener'), script.indexOf('$("jellyfin-form").addEventListener')), context);
+  method.change();
+  assert.equal(form.elements.password.value, "");
+});
+
+test("editing a server by hand clears masked credentials and outdated discovery selections", () => {
+  const forms = new Map();
+  for (const name of ["plex", "jellyfin", "emby", "kodi"]) {
+    const server = { value: "https://new.example", addEventListener(event, fn) { this[event] = fn; } };
+    const picker = name === "plex" ? null : { value: "https://old.example" };
+    const field = name === "plex" ? "token" : "password";
+    forms.set(name + "-form", {
+      elements: { server, [field]: { value: "fixture" } },
+      querySelector: () => picker,
+    });
+  }
+  const context = createContext({ $: id => forms.get(id) });
+  runInContext(script.slice(script.indexOf('for (const source of ["Plex", "Jellyfin", "Emby", "Kodi"])'),
+    script.indexOf('for (const source of ["Jellyfin", "Emby", "Kodi"])')), context);
+  for (const form of forms.values()) {
+    form.elements.server.input();
+    assert.equal((form.elements.token ?? form.elements.password).value, "");
+    assert.ok(!form.querySelector()?.value);
+  }
+});
+
+test("provider controls agree with the snapshot even while Nuvio status is pending", async () => {
+  let finish;
+  const button = { label: "Cancel" };
+  const context = createContext({
+    snapshot: { services: { Trakt: { connected: false } } },
+    nuvio: { phase: "disconnected" }, button,
+    invoke(command) {
+      if (command === "snapshot") return { services: { Trakt: { connected: true } }, settings: {} };
+      if (command === "nuvio_status") return new Promise(resolve => { finish = resolve; });
+      return { checking: false, installing: false };
+    },
+    applyUiLanguage() {}, playback() {}, renderNuvio() {}, text() {}, $: () => ({}),
+    notice(id, error) { assert.fail(error); }, page: "settings",
+  });
+  runInContext(`function preferences() {
+    button.label = snapshot.services.Trakt.connected ? "Disconnect" : "Cancel";
+  }` + script.match(/async function readPanelState\([\s\S]*?\n\}/)[0], context);
+  const reading = runInContext("readPanelState()", context);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(button.label, "Disconnect");
+  finish({ phase: "disconnected" });
+  await reading;
 });
