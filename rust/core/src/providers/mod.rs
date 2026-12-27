@@ -310,11 +310,39 @@ fn retry_after_accepts_http_dates_and_multihour_deltas() {
     assert!(parse_retry_after("invalid", now).is_none());
 }
 
-fn cache_put<K: Eq + Hash, V>(cache: &mut HashMap<K, V>, key: K, value: V) {
-    if cache.len() >= 64 {
-        cache.clear();
+pub(crate) fn cache_put<K: Eq + Hash + Clone, V, Deadline: Ord + Copy>(
+    cache: &mut HashMap<K, (V, Deadline)>,
+    limit: usize,
+    key: K,
+    value: (V, Deadline),
+) {
+    // Each cache holds at most a few dozen titles. Reclaim the entry nearest
+    // expiry on overflow, retaining unrelated playback and retry deadlines.
+    if cache.len() >= limit
+        && !cache.contains_key(&key)
+        && let Some((oldest, _)) = cache.iter().min_by_key(|(_, (_, expiry))| *expiry)
+    {
+        let oldest = oldest.clone();
+        cache.remove(&oldest);
     }
     cache.insert(key, value);
+}
+
+#[test]
+fn a_full_title_cache_replaces_only_the_closest_expiry() {
+    for limit in [32, 64] {
+        let mut cache = HashMap::new();
+        for i in 0..limit {
+            cache_put(&mut cache, limit, i, ("original", i));
+        }
+        cache_put(&mut cache, limit, 0, ("renewed", limit));
+        assert_eq!(cache.len(), limit);
+        cache_put(&mut cache, limit, limit, ("new", limit));
+        assert_eq!(cache.len(), limit);
+        assert_eq!(cache[&0].0, "renewed");
+        assert!(!cache.contains_key(&1));
+        assert_eq!(cache[&limit].0, "new");
+    }
 }
 
 // Retain just the catalogue IDs used for playback, even when a media server
@@ -391,6 +419,7 @@ impl MediaIdCache {
         };
         cache_put(
             &mut self.0,
+            64,
             key.to_owned(),
             (ids.clone(), Instant::now() + ttl),
         );

@@ -252,6 +252,7 @@ impl Kodi {
         if let Ok(mut shows) = self.shows.lock() {
             cache_put(
                 &mut shows,
+                64,
                 id,
                 (ids.clone(), Instant::now() + Duration::from_secs(ttl)),
             );

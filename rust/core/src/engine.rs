@@ -2092,14 +2092,8 @@ impl Engine {
         if let Some(issue) = &details.metadata.artwork_issue {
             self.record("TMDB", issue);
         }
-        if self.cache.len() >= 32 {
-            self.cache.retain(|_, (_, expiry)| *expiry > Instant::now());
-            if self.cache.len() >= 32 {
-                self.cache.clear();
-            }
-        }
         let deadline = Instant::now() + details.ttl;
-        self.cache.insert(key, (details, deadline));
+        crate::providers::cache_put(&mut self.cache, 32, key, (details, deadline));
     }
 
     async fn publish(&mut self, item: Playback) {
