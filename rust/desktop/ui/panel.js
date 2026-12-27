@@ -194,6 +194,10 @@ function selectTab(name, focus = false) {
   }
   $("settings").scrollTop = 0;
   if (page === "settings" && name === "general") void syncLogin(null);
+  if (page === "settings" && name !== "general" && snapshot && !$("settings").inert) {
+    // Fetch the tab's native status immediately instead of waiting for a poll.
+    void refresh();
+  }
 }
 
 function navigate(view, tab = "general") {
@@ -296,6 +300,12 @@ function playbackConnected(services, selected) {
     : Object.values(services).some((service) => service.connected);
 }
 
+function needsNuvioState({ playback, settings, services }) {
+  if (playback) return false;
+  if (settings.source) return settings.source === "Nuvio";
+  return !Object.entries(services).some(([name, service]) => name !== "Nuvio" && service.connected);
+}
+
 function playback() {
   const { playback: item, metadata, message, services, settings, demo } = snapshot;
   $("playing").hidden = !item;
@@ -303,10 +313,7 @@ function playback() {
   $("idle").hidden = Boolean(item);
   const waiting = ["waiting_for_install", "waiting_for_playback", "paired_idle"].includes(nuvio.phase);
   const hasConnectedService = playbackConnected(services, settings.source);
-  const isSelectedNuvio = settings.source === "Nuvio";
-  const hasOtherConnection = Object.entries(services).some(([name, service]) => name !== "Nuvio" && service.connected);
-  const pendingNuvio = !item && (isSelectedNuvio || (!settings.source && !hasOtherConnection)) &&
-    (waiting || nuvio.phase === "unavailable");
+  const pendingNuvio = needsNuvioState(snapshot) && (waiting || nuvio.phase === "unavailable");
   $("connect-source").hidden = !pendingNuvio && hasConnectedService;
   text("connect-source", pendingNuvio ? "Manage Nuvio" : "Connect a playback service");
   text("idle-text", pendingNuvio ? {
@@ -482,6 +489,16 @@ function preferences() {
 
 let discordTesting = false;
 
+function previewClock(timestamps) {
+  const meter = $("discord-preview-progress");
+  const duration = Math.max(1, timestamps.end - timestamps.start);
+  const elapsed = Math.min(duration, Math.max(0, Date.now() / 1000 - timestamps.start));
+  meter.value = elapsed / duration;
+  const label = timeLabel(elapsed) + " / " + timeLabel(duration);
+  meter.setAttribute("aria-valuetext", label);
+  text("discord-preview-time", label);
+}
+
 function renderPresencePreview() {
   const preview = snapshot.discord_preview;
   $("discord-preview-card").hidden = !preview;
@@ -502,18 +519,10 @@ function renderPresencePreview() {
   text("discord-preview-details", activity.details);
   notice("discord-preview-state", activity.state);
   const timestamps = activity.timestamps;
-  const meter = $("discord-preview-progress");
-  meter.hidden = !timestamps;
-  if (timestamps) {
-    const duration = Math.max(1, timestamps.end - timestamps.start);
-    const elapsed = Math.min(duration, Math.max(0, Date.now() / 1000 - timestamps.start));
-    meter.value = elapsed / duration;
-    const label = timeLabel(elapsed) + " / " + timeLabel(duration);
-    meter.setAttribute("aria-valuetext", label);
-    notice("discord-preview-time", label);
-  } else {
-    notice("discord-preview-time", "");
-  }
+  $("discord-preview-progress").hidden = !timestamps;
+  $("discord-preview-time").hidden = !timestamps;
+  if (timestamps) previewClock(timestamps);
+  else text("discord-preview-time", "");
   const small = $("discord-preview-small-art");
   const smallSource = activity.assets.small_image === "pause" ? "assets/discord-pause.png" :
     activity.assets.small_image?.startsWith("https://image.tmdb.org/") ? activity.assets.small_image : "";
@@ -538,14 +547,15 @@ function renderPresencePreview() {
 }
 
 let refreshInFlight;
-function refresh() {
+let lastUpdate;
+function refresh(poll = false) {
   if (!refreshInFlight) {
-    refreshInFlight = readPanelState().finally(() => { refreshInFlight = undefined; });
+    refreshInFlight = readPanelState(poll).finally(() => { refreshInFlight = undefined; });
   }
   return refreshInFlight;
 }
 
-async function readPanelState() {
+async function readPanelState(poll = false) {
   const opening = lastOpenRequest;
   try {
     // Update the controls and their click handlers' state in the same turn.
@@ -553,25 +563,43 @@ async function readPanelState() {
     const next = await invoke("snapshot");
     if (!next.settings_ready || opening !== lastOpenRequest) return;
     const first = !snapshot || $("settings").inert;
-    snapshot = next;
-    if (first && page === "settings") loadApplicationIds();
-    $("settings").inert = false;
-    applyUiLanguage(snapshot.settings.ui_language);
-    playback();
-    preferences();
-    if (!snapshot.demo) {
+    // Reconcile controls after every action, even a rejected save. An
+    // unchanged background poll only needs to advance visible clocks.
+    const changed = first || !poll || JSON.stringify(snapshot) !== JSON.stringify(next);
+    if (changed) {
+      snapshot = next;
+      if (first && page === "settings") loadApplicationIds();
+      $("settings").inert = false;
+      applyUiLanguage(snapshot.settings.ui_language);
+      playback();
+      preferences();
+    } else {
+      if (page === "home" && snapshot.playback && snapshot.playback.paused_at == null) clock();
+      if (snapshot.discord_retry_at != null || snapshot.settings.snooze?.kind === "timed") renderDiscord();
+      const timestamps = snapshot.discord_preview?.activity.timestamps;
+      if (timestamps && page === "settings" && activeTab === "advanced" && $("discord-preview").open) {
+        previewClock(timestamps);
+      }
+    }
+    const connections = page === "settings" && activeTab === "connections";
+    if (!snapshot.demo && !nuvioBusy && (connections || (page === "home" && needsNuvioState(snapshot)))) {
       const previous = nuvio;
       const receiver = await invoke("nuvio_status");
       // A completed pairing change replaces this object. An older status
       // request must never put a revoked private link back in the panel.
-      if (opening !== lastOpenRequest || previous !== nuvio) return;
-      nuvio = receiver;
-      if (["waiting_for_install", "waiting_for_playback"].includes(previous.phase) && ["connected", "paired_idle"].includes(nuvio.phase)) nuvioDetailsOpen = false;
-      renderNuvio();
-      if (!snapshot.playback && previous.phase !== nuvio.phase) playback();
+      if (opening !== lastOpenRequest || previous !== nuvio || nuvioBusy) return;
+      if (JSON.stringify(previous) !== JSON.stringify(receiver)) {
+        nuvio = receiver;
+        if (["waiting_for_install", "waiting_for_playback"].includes(previous.phase) && ["connected", "paired_idle"].includes(nuvio.phase)) nuvioDetailsOpen = false;
+        renderNuvio();
+        if (!snapshot.playback && previous.phase !== nuvio.phase) playback();
+      }
     }
+    if (page !== "settings" || activeTab !== "advanced") return;
     const update = await invoke("status");
     if (opening !== lastOpenRequest) return;
+    if (!changed && JSON.stringify(lastUpdate) === JSON.stringify(update)) return;
+    lastUpdate = update;
     $("update-check").disabled = update.checking || update.installing || snapshot.demo;
     $("update-install").hidden = !update.available;
     $("update-install").disabled = update.checking || update.installing || snapshot.demo;
@@ -1108,6 +1136,7 @@ $("discord-test").addEventListener("click", async () => {
     feedback("discord-test-result", String(error), "error");
   } finally {
     discordTesting = false;
+    $("discord-test").disabled = snapshot.demo;
     await refresh();
   }
 });
@@ -1240,9 +1269,7 @@ window.reelSignalPanelVisibility = (visible) => {
   if (!visible) return;
   const tick = async () => {
     if (generation !== visibilityGeneration) return;
-    clock();
-    renderDiscord();
-    await refresh();
+    await refresh(true);
     if (generation === visibilityGeneration) refreshTimer = setTimeout(tick, 850);
   };
   refreshTimer = setTimeout(tick, 850);

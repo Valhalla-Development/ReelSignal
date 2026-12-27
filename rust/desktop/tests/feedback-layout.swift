@@ -136,6 +136,46 @@ import WebKit
                 return results.join('\\n');
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(statuses ?? "")
+                let polling = try await view.callAsyncJavaScript("""
+                const calls = [];
+                const service = {status: "SignedOut", connected: false};
+                const state = {
+                  settings_ready: true, settings: {sharing:true, ui_language:"en", movie_id:"", series_id:"", trakt_client:""},
+                  services: Object.fromEntries(["Trakt","Jellyfin","Plex","Emby","Kodi","Nuvio"].map(name => [name, service])),
+                  discord:"Connected", metadata:{}, keys:[false,false], message:"Nothing playing", demo:false
+                };
+                window.fixtureInvoke = async name => {
+                  calls.push(name);
+                  if (name === "snapshot") return JSON.parse(JSON.stringify(state));
+                  if (name === "nuvio_status") return {phase:"disconnected", link:null};
+                  if (name === "status") return {checking:false, installing:false, available:false, message:""};
+                  return false;
+                };
+                navigate("home");
+                const results = [];
+                const measure = async label => {
+                  await refresh();
+                  calls.length = 0;
+                  let changes = 0;
+                  const observer = new MutationObserver(records => { changes += records.length; });
+                  observer.observe(document.documentElement, {attributes:true, childList:true, subtree:true, characterData:true});
+                  for (let i = 0; i < 5; i++) await refresh(true);
+                  changes += observer.takeRecords().length;
+                  observer.disconnect();
+                  results.push(label + " · " + calls.length + " native calls, " + changes + " DOM mutations across five polls");
+                  const expectedCalls = label === "Idle" ? 10 : 5;
+                  if (calls.length !== expectedCalls || changes > (label === "Playing" ? 15 : 0)) throw new Error(results.at(-1));
+                  if (document.getElementById("home-error").textContent) throw new Error(document.getElementById("home-error").textContent);
+                };
+                await measure("Idle");
+                const start = Math.floor(Date.now()/1000) - 120;
+                state.playback = {source:"Plex", content:{kind:"movie"}, title:"Fixture", start, end:start+7200};
+                await measure("Playing");
+                state.playback.paused_at = 120;
+                await measure("Paused");
+                return results.join('\\n');
+                """, arguments: [:], in: nil, contentWorld: .page)
+                print(polling ?? "")
                 exit(0)
             } catch { print(error); exit(1) }
         }
@@ -145,7 +185,7 @@ MainActor.assumeIsolated {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     let config = WKWebViewConfiguration()
-    config.userContentController.addUserScript(WKUserScript(source: "window.__TAURI__={core:{invoke:(name)=>name==='app_version'?Promise.resolve('test'):Promise.resolve(false)}};", injectionTime: .atDocumentStart, forMainFrameOnly: true))
+    config.userContentController.addUserScript(WKUserScript(source: "window.fixtureInvoke=async name=>name==='app_version'?'test':false;window.__TAURI__={core:{invoke:(...args)=>window.fixtureInvoke(...args)}};", injectionTime: .atDocumentStart, forMainFrameOnly: true))
     let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 360, height: 330), configuration: config)
     let check = Check()
     view.navigationDelegate = check

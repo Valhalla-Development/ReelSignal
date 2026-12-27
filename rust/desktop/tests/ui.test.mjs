@@ -805,7 +805,7 @@ test("provider controls agree with the snapshot even while Nuvio status is pendi
   const button = { label: "Cancel" };
   const context = createContext({
     snapshot: { services: { Trakt: { connected: false } } },
-    nuvio: { phase: "disconnected" }, button, lastOpenRequest: 1,
+    nuvio: { phase: "disconnected" }, button, lastOpenRequest: 1, activeTab:"connections", nuvioBusy:false,
     invoke(command) {
       if (command === "snapshot") return { settings_ready: true, services: { Trakt: { connected: true } }, settings: {} };
       if (command === "nuvio_status") return new Promise(resolve => { finish = resolve; });
@@ -829,6 +829,7 @@ test("a delayed receiver status cannot restore a private link after disconnect o
     let finish;
     const context = createContext({
       snapshot: {}, nuvio: { phase: "disconnected", link: null }, lastOpenRequest: 1,
+      activeTab:"connections", nuvioBusy:false,
       invoke(command) {
         if (command === "snapshot") return { settings_ready: true, settings: {} };
         if (command === "nuvio_status") return new Promise(resolve => { finish = resolve; });
@@ -846,4 +847,71 @@ test("a delayed receiver status cannot restore a private link after disconnect o
     await reading;
     assert.equal(context.nuvio.link, null);
   }
+});
+
+test("polls only read visible native state and keep live clocks without resetting controls", async () => {
+  const calls = [];
+  const renders = [];
+  const state = { settings_ready: true, services: {}, settings: {}, playback: null };
+  const nodes = { settings: { inert: true }, "discord-preview": { open: true } };
+  const context = createContext({
+    snapshot: undefined, lastOpenRequest: 1, page: "home", activeTab: "general",
+    nuvio: { phase: "disconnected" }, nuvioBusy: false,
+    $: id => nodes[id] ??= {},
+    invoke(command) {
+      calls.push(command);
+      if (command === "snapshot") return JSON.parse(JSON.stringify(state));
+      if (command === "nuvio_status") return { phase: "disconnected" };
+      if (command === "status") return { message: "Fixture" };
+      assert.fail(command);
+    },
+    preferences: () => renders.push("preferences"), playback: () => renders.push("playback"),
+    clock: () => renders.push("clock"), previewClock: () => renders.push("preview"),
+    renderDiscord: () => renders.push("discord"), renderNuvio: () => renders.push("nuvio"),
+    applyUiLanguage() {}, text() {}, notice(id, error) { assert.fail(error); },
+  });
+  runInContext(script.match(/function needsNuvioState\([\s\S]*?\n\}/)[0] +
+    script.slice(script.indexOf("let refreshInFlight;"), script.indexOf("async function act(")), context);
+  const refresh = async (poll = true) => {
+    calls.length = renders.length = 0;
+    await runInContext("refresh(" + poll + ")", context);
+  };
+  await refresh();
+  assert.equal(nodes.settings.inert, false);
+  assert.deepEqual(calls, ["snapshot", "nuvio_status"]);
+  assert.deepEqual(renders, ["playback", "preferences"]);
+  await refresh();
+  assert.deepEqual(renders, []);
+  state.settings.source = "Plex";
+  await refresh();
+  assert.deepEqual(calls, ["snapshot"]);
+  state.playback = { paused_at: null };
+  await refresh();
+  await refresh();
+  assert.deepEqual(calls, ["snapshot"]);
+  assert.deepEqual(renders, ["clock"]);
+  state.playback.paused_at = 1;
+  state.settings.snooze = {kind:"timed", until:999999};
+  await refresh();
+  await refresh();
+  assert.deepEqual(renders, ["discord"]);
+  await refresh(false);
+  assert.deepEqual(renders, ["playback", "preferences"]);
+  context.page = "settings";
+  context.activeTab = "connections";
+  await refresh();
+  assert.deepEqual(calls, ["snapshot", "nuvio_status"]);
+  context.nuvioBusy = true;
+  await refresh();
+  assert.deepEqual(calls, ["snapshot"]);
+  context.activeTab = "advanced";
+  state.settings.snooze = null;
+  state.discord_preview = {activity: {timestamps: {start: 1, end: 42}}};
+  await refresh();
+  await refresh();
+  assert.deepEqual(calls, ["snapshot", "status"]);
+  assert.deepEqual(renders, ["preview"]);
+  nodes["discord-preview"].open = false;
+  await refresh();
+  assert.deepEqual(renders, []);
 });
