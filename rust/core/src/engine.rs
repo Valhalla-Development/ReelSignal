@@ -883,13 +883,12 @@ impl Engine {
                     .plex_candidates
                     .iter()
                     .find(|candidate| candidate.choice.id == server)
-                    .map(|candidate| candidate.candidates.iter().take(4).cloned())
+                    .map(|candidate| candidate.candidates.as_slice())
                     .ok_or("Select a server returned by Plex.")?;
-                let (credential, client) = Self::verify_plex_addresses(&self.http, options)
-                    .await
-                    .ok_or(
-                    "Could not reach the selected Plex server over a direct secure connection.",
-                )?;
+                let (credential, client) =
+                    plex::Plex::select_server(&self.http, options).await.ok_or(
+                        "Could not reach the selected Plex server over a direct secure connection.",
+                    )?;
                 self.save_plex(credential, client).await?;
             }
             Action::Plex {
@@ -1377,38 +1376,6 @@ impl Engine {
             }
             Err(issue) => self.report(Source::Plex, Status::Unavailable, Some(issue)),
         }
-    }
-
-    async fn verify_plex_addresses(
-        http: &Client,
-        options: impl Iterator<Item = plex::Credentials>,
-    ) -> Option<(plex::Credentials, plex::Plex)> {
-        use futures_util::stream::{FuturesUnordered, StreamExt};
-
-        // Give the preferred route a head start. Only overlap checks when an
-        // address stalls, and drop all other probes as soon as one verifies.
-        let mut options = options.peekable();
-        let mut checks = FuturesUnordered::new();
-        while let Some(credential) = options.next() {
-            let client = plex::Plex::new(http.clone(), credential.clone());
-            checks.push(async move {
-                client.verify_connection().await.ok()?;
-                Some((credential, client))
-            });
-            let next = Instant::now() + Duration::from_millis(350);
-            while !checks.is_empty() {
-                tokio::select! {
-                    biased;
-                    result = checks.next() => {
-                        if let Some(verified) = result.flatten() {
-                            return Some(verified);
-                        }
-                    }
-                    () = sleep_until(next), if options.peek().is_some() => break,
-                }
-            }
-        }
-        None
     }
 
     async fn save_plex(

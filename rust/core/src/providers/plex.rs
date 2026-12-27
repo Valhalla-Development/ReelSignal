@@ -337,23 +337,55 @@ impl Plex {
     }
 
     async fn verify_refresh(&mut self, candidates: Vec<Credentials>) -> Result<Response, Failure> {
-        let mut error = Failure::Network(NAME);
-        for credential in candidates.into_iter().take(4) {
-            // Probe with the resource-scoped token from the official account
-            // response, but do not replace the saved connection until it works.
-            // The verified session list is also the current playback sample.
-            let candidate = Self::new(self.http.clone(), credential);
-            match candidate.fetch(&["status", "sessions"], &[]).await {
-                Ok(response) => {
-                    self.credential = candidate.credential;
-                    self.credential_dirty = true;
-                    self.refresh_retry = None;
-                    return Ok(response);
+        // Only replace credentials after the selected resource verifies. Reuse
+        // its sessions response as the current playback sample.
+        let (candidate, response) = Self::probe_addresses(&self.http, &candidates).await?;
+        self.credential = candidate.credential;
+        self.http = candidate.http;
+        self.credential_dirty = true;
+        self.refresh_retry = None;
+        Ok(response)
+    }
+
+    pub(crate) async fn select_server(
+        http: &Client,
+        options: &[Credentials],
+    ) -> Option<(Credentials, Self)> {
+        let (client, _) = Self::probe_addresses(http, options).await.ok()?;
+        Some((client.credential.clone(), client))
+    }
+
+    async fn probe_addresses(
+        http: &Client,
+        options: &[Credentials],
+    ) -> Result<(Self, Response), Failure> {
+        use futures_util::stream::{FuturesUnordered, StreamExt};
+        use tokio::time::{Duration, Instant, sleep_until};
+
+        // Only direct routes for the same selected resource are candidates.
+        // Give the preferred route a head start and stop at the first success.
+        let mut options = options.iter().take(4).peekable();
+        let mut checks = FuturesUnordered::new();
+        let mut failure = Failure::Network(NAME);
+        while let Some(credential) = options.next() {
+            let client = Self::new(http.clone(), credential.clone());
+            checks.push(async move {
+                let response = client.fetch(&["status", "sessions"], &[]).await?;
+                Ok((client, response))
+            });
+            let next = Instant::now() + Duration::from_millis(350);
+            while !checks.is_empty() {
+                tokio::select! {
+                    biased;
+                    Some(result) = checks.next() => match result {
+                        Ok(verified) => return Ok(verified),
+                        Err(error) => failure = error,
+                    },
+                    () = sleep_until(next), if options.peek().is_some() => break,
                 }
-                Err(failure) => error = failure,
             }
         }
-        Err(error)
+        Err(failure)
     }
 
     pub fn refreshed_credential(&self) -> Option<&Credentials> {
@@ -530,6 +562,41 @@ mod tests {
                 .unwrap()
                 .iter()
                 .all(|request| { request.contains(&format!("x-plex-client-identifier: {id}")) })
+        );
+    }
+
+    #[tokio::test]
+    async fn renewal_drops_stalled_routes_and_leaves_later_backups_uncontacted() {
+        let stalled = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let backup = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let route = |listener: &tokio::net::TcpListener| {
+            Credentials::new(
+                &format!("http://{}", listener.local_addr().unwrap()),
+                "fixture",
+                "viewer",
+            )
+            .unwrap()
+        };
+        let (ready, worker) = serve(&[("200 OK", r#"{"MediaContainer":{}}"#)]);
+        let mut client = Plex::new(http_client(), route(&stalled));
+        let candidates = vec![
+            route(&stalled),
+            Credentials::new(ready.as_str(), "new", "viewer").unwrap(),
+            route(&backup),
+        ];
+        tokio::time::timeout(
+            std::time::Duration::from_secs(2),
+            client.verify_refresh(candidates),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        assert_eq!(client.refreshed_credential().unwrap().server, ready);
+        assert_eq!(worker.join().unwrap().len(), 1);
+        assert!(
+            tokio::time::timeout(std::time::Duration::from_millis(10), backup.accept())
+                .await
+                .is_err()
         );
     }
 
