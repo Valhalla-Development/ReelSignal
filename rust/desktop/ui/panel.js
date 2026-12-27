@@ -193,6 +193,7 @@ function selectTab(name, focus = false) {
     if (selected && focus) tab.focus({ preventScroll: true });
   }
   $("settings").scrollTop = 0;
+  if (page === "settings" && name === "general") void syncLogin(null);
 }
 
 function navigate(view, tab = "general") {
@@ -214,11 +215,7 @@ function navigate(view, tab = "general") {
   if (view === "settings") selectTab(tab, true);
   notice("home-error", "");
   notice("settings-error", "");
-  if (view === "settings") {
-    invoke("autostart", { enabled: null }).then((enabled) => { $("login").checked = enabled; $("login").indeterminate = false; })
-      .catch((error) => notice("settings-error", String(error)));
-    if (snapshot) loadApplicationIds();
-  }
+  if (view === "settings" && snapshot) loadApplicationIds();
 }
 
 function loadApplicationIds() {
@@ -1128,24 +1125,34 @@ $("appearance").addEventListener("change", () => {
 });
 $("show-paused").addEventListener("change", () => void act(() => send("show_paused", { enabled: $("show-paused").checked })));
 $("sharing").addEventListener("change", () => void act(() => send("share", { enabled: $("sharing").checked })));
-$("login").addEventListener("change", async () => {
+async function syncLogin(desired) {
   const toggle = $("login");
-  const desired = toggle.checked;
+  // Returning to General during a registration change must not start a
+  // second read that can overwrite the user's choice when it resolves.
+  if (toggle.disabled) return;
   toggle.disabled = true;
   try {
     toggle.checked = await invoke("autostart", { enabled: desired });
-    notice("settings-error", toggle.checked === desired ? "" : "Launch at Login registration did not change.");
+    toggle.indeterminate = false;
+    if (desired !== null) {
+      notice("settings-error", toggle.checked === desired ? "" : "Launch at Login registration did not change.");
+    }
   } catch (error) {
-    try {
-      toggle.checked = await invoke("autostart", { enabled: null });
-    } catch {
-      toggle.indeterminate = true;
+    toggle.indeterminate = true;
+    if (desired !== null) {
+      try {
+        toggle.checked = await invoke("autostart", { enabled: null });
+        toggle.indeterminate = false;
+      } catch {
+        // The current registration is still unknown.
+      }
     }
     notice("settings-error", String(error));
   } finally {
     toggle.disabled = false;
   }
-});
+}
+$("login").addEventListener("change", () => syncLogin($("login").checked));
 $("update-check").addEventListener("click", () => void act(() => invoke("check")));
 $("update-install").addEventListener("click", () => void act(() => invoke("install")));
 $("clear-playback").addEventListener("click", () => void act(() => send("clear_playback")));

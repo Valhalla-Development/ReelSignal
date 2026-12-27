@@ -231,6 +231,47 @@ test("Appearance follows the system, honors explicit palettes, and supports a so
   }
 });
 
+test("Launch at Login serializes reads and writes and reconciles a failed change", async () => {
+  const requests = [];
+  const messages = [];
+  const toggle = { addEventListener(event, fn) { this[event] = fn; } };
+  const context = createContext({
+    $: () => toggle, notice: (_, message) => messages.push(message),
+    invoke(command, { enabled }) {
+      assert.equal(command, "autostart");
+      return new Promise((resolve, reject) => requests.push({enabled, resolve, reject}));
+    },
+  });
+  runInContext(script.slice(script.indexOf("async function syncLogin"), script.indexOf('$("update-check").addEventListener')), context);
+  const read = () => runInContext("syncLogin(null)", context);
+  const loading = read();
+  assert.equal(toggle.disabled, true);
+  await read();
+  assert.equal(requests.length, 1);
+  requests[0].resolve(false);
+  await loading;
+  assert.equal(toggle.disabled, false);
+  toggle.checked = true;
+  const writing = toggle.change();
+  await read();
+  assert.deepEqual(requests.map(item => item.enabled), [null, true]);
+  requests[1].reject("Registration failed");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(toggle.disabled, true);
+  assert.equal(requests[2].enabled, null);
+  requests[2].resolve(false);
+  await writing;
+  assert.equal(toggle.checked, false);
+  assert.equal(toggle.indeterminate, false);
+  assert.equal(toggle.disabled, false);
+  assert.deepEqual(messages, ["Registration failed"]);
+  const unavailable = read();
+  requests[3].reject("Read failed");
+  await unavailable;
+  assert.equal(toggle.indeterminate, true);
+  assert.equal(toggle.disabled, false);
+});
+
 test("Discord countdown follows the real deadline and clears on recovery", () => {
   const detail = script.match(/function discordDetail\([\s\S]*?\n}/)[0];
   const context = createContext({
