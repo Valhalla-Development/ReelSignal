@@ -7,6 +7,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::time::Duration;
 use url::Url;
 
+const CACHE_LIFETIME: Duration = Duration::from_secs(6 * 60 * 60);
+
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Credentials {
@@ -101,7 +103,18 @@ impl Lookup {
     pub async fn get(&self, playback: &Playback) -> Details {
         let mut metadata = Metadata::default();
         let (imdb, tmdb) = tokio::join!(self.imdb(playback), self.tmdb(playback, &mut metadata));
-        let transient = imdb.is_err() || tmdb.as_ref().is_err_and(retry_tmdb);
+        // The engine retries both lookups together. Respect either service's
+        // backoff, bounded by the usual lifetime of one cached title.
+        let ttl = if imdb.is_err() || tmdb.as_ref().is_err_and(retry_tmdb) {
+            [imdb.as_ref().err(), tmdb.as_ref().err()]
+                .into_iter()
+                .flatten()
+                .map(retry_after)
+                .fold(Duration::from_secs(60), Duration::max)
+                .min(CACHE_LIFETIME)
+        } else {
+            CACHE_LIFETIME
+        };
         if let Err(error) = tmdb
             && metadata.poster.is_none()
             && metadata.still.is_none()
@@ -137,7 +150,7 @@ impl Lookup {
         };
         Details {
             metadata,
-            ttl: Duration::from_secs(if transient { 60 } else { 6 * 60 * 60 }),
+            ttl,
             rating_log,
         }
     }
@@ -243,7 +256,7 @@ impl Lookup {
                 if let Some(error) = [show.err(), season.err()]
                     .into_iter()
                     .flatten()
-                    .max_by_key(retry_tmdb)
+                    .max_by_key(|error| (retry_tmdb(error), retry_after(error)))
                 {
                     return Err(error);
                 }
@@ -371,6 +384,13 @@ fn retry_tmdb(error: &Failure) -> bool {
                 ..
             }
     )
+}
+
+fn retry_after(error: &Failure) -> Duration {
+    match error {
+        Failure::Http { retry_after, .. } => retry_after.unwrap_or_default(),
+        _ => Duration::ZERO,
+    }
 }
 
 fn artwork_error(error: &Failure) -> String {
@@ -523,6 +543,74 @@ mod tests {
         assert_eq!(movie.title.as_deref(), Some("Fixture"));
         let requests = worker.join().unwrap();
         assert!(requests[0].starts_with("GET /proxy/find/tt1234567?"));
+    }
+
+    #[tokio::test]
+    async fn shared_metadata_retries_wait_for_the_longest_provider_delay() {
+        let mut item = Playback {
+            source: Source::Plex,
+            title: "Fixture".into(),
+            year: None,
+            imdb: Some("tt1234567".into()),
+            tmdb: Some(42),
+            content: Content::Movie,
+            link: Url::parse("https://example.test/title").unwrap(),
+            start: 0,
+            end: 200,
+            paused_at: None,
+            item_id: None,
+        };
+        let mut lookup = Lookup::new(
+            http_client(),
+            Credentials {
+                omdb_key: "fixture".into(),
+                tmdb_key: "fixture".into(),
+            },
+            "en".into(),
+            "",
+        );
+        let (omdb, ratings) = serve(&[("429 Too Many Requests\r\nRetry-After: 180", "{}")]);
+        let (tmdb, art) = serve(&[(
+            "200 OK",
+            r#"{"title":"Film","vote_average":8.5,"vote_count":10}"#,
+        )]);
+        lookup.omdb = omdb;
+        lookup.tmdb = tmdb;
+        let details = lookup.get(&item).await;
+        assert_eq!(details.ttl, Duration::from_secs(180));
+        assert_eq!(details.metadata.rating.unwrap().value, 8.5);
+        ratings.join().unwrap();
+        art.join().unwrap();
+
+        item.content = Content::Episode {
+            season: 1,
+            number: 2,
+            title: None,
+        };
+        let (tmdb, art) = serve(&[
+            ("429 Too Many Requests\r\nRetry-After: 300", "{}"),
+            ("503 Service Unavailable\r\nRetry-After: 90", "{}"),
+        ]);
+        lookup.tmdb = tmdb;
+        let details = lookup.get(&item).await;
+        assert_eq!(details.ttl, Duration::from_secs(300));
+        assert!(
+            details
+                .metadata
+                .artwork_issue
+                .unwrap()
+                .contains("rate limiting")
+        );
+        art.join().unwrap();
+        let (tmdb, art) = serve(
+            &[(
+                "429 Too Many Requests\r\nRetry-After: 18446744073709551615",
+                "{}",
+            ); 2],
+        );
+        lookup.tmdb = tmdb;
+        assert_eq!(lookup.get(&item).await.ttl, CACHE_LIFETIME);
+        art.join().unwrap();
     }
 
     #[tokio::test]
