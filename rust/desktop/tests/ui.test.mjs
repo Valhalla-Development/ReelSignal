@@ -678,7 +678,8 @@ test("Clear Playback is first in General and disabled without active playback", 
   runInContext(script.match(/\$\("clear-playback"\)\.addEventListener\([^\n]+/)[0], fixture);
   button.click();
   assert.deepEqual(played, ["clear_playback"]);
-  assert.match(html, /id="general"[^>]*>\s*<button id="clear-playback"[^>]*disabled[^>]*>Clear Playback<\/button>/);
+  const general = html.split('id="general"')[1].split('id="connections"')[0];
+  assert.match(general.match(/<(button|input|select)\b[^>]*>/)[0], /id="clear-playback"[^>]*disabled/);
   assert.doesNotMatch(html.split('id="playing"')[1].split('id="idle"')[0], /clear-playback/);
   runInContext(script.match(/\$\("clear-playback"\)\.disabled = [^;]+;/)[0], Object.assign(fixture, { item: null, demo: false }));
   assert.equal(button.disabled, true);

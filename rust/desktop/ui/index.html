@@ -25,6 +25,11 @@
     <symbol id="photo" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="9" cy="10" r="1"/><path d="m4 17 5-4 3 2 3-4 6 5"/></symbol>
     <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 12h10m4 0h4M3 18h5m4 0h9"/><circle cx="10" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></symbol>
     <symbol id="file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6ZM14 3v5h4M9 12h6m-6 4h6"/></symbol>
+    <symbol id="guide-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m16 8-2.6 5.4L8 16l2.6-5.4Z"/></symbol>
+    <symbol id="help-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9 9a3 3 0 1 1 4 2.8c-.9.4-1 1-1 1.7M12 17h.01"/></symbol>
+    <symbol id="order-icon" viewBox="0 0 24 24"><path d="M4 6h10M4 12h7M4 18h4M18 6v12m-3-3 3 3 3-3"/></symbol>
+    <symbol id="update-icon" viewBox="0 0 24 24"><path d="M20 10a8 8 0 0 0-14-3L4 9m0-5v5h5m-5 5a8 8 0 0 0 14 3l2-2m0 5v-5h-5"/></symbol>
+    <symbol id="info-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-5m0-3h.01"/></symbol>
   </svg>
   <main id="shell" tabindex="-1">
     <header class="toolbar">
@@ -85,17 +90,40 @@
         <button id="tab-advanced" role="tab" aria-selected="false" aria-controls="advanced" tabindex="-1">Advanced</button>
       </div>
       <div id="general" class="tab-content" role="tabpanel" aria-labelledby="tab-general">
-        <button id="clear-playback" type="button" disabled title="Clear cached playback. Active playback can return automatically.">Clear Playback</button>
+        <div class="group-title">
+          <h2 id="playback-heading">Playback</h2>
+          <button id="clear-playback" class="text-button" type="button" disabled title="Clear cached playback. Active playback can return automatically.">Clear Playback</button>
+        </div>
+        <div class="setting-card rows" role="group" aria-labelledby="playback-heading">
+          <label class="check-row"><span>Share on Discord</span><input id="sharing" class="switch" type="checkbox"></label>
+          <label class="check-row"><span>Show paused playback on Discord</span><input id="show-paused" class="switch" type="checkbox"></label>
+        </div>
         <details id="setup-guide" class="setting-card">
-          <summary>Setup Guide</summary>
+          <summary><svg aria-hidden="true"><use href="#guide-icon"/></svg>Setup Guide</summary>
           <div class="stack">
-            <small id="setup-discord-state"></small>
+            <div class="setup-step">
+              <span id="setup-playback-step" aria-hidden="true">1</span>
+              <div><strong>Playback</strong><small id="setup-playback-state"></small></div>
+            </div>
+            <button id="setup-connect" class="primary" type="button">Choose Playback Source</button>
+            <div class="setup-step">
+              <span id="setup-discord-step" aria-hidden="true">2</span>
+              <div><strong>Discord</strong><small id="setup-discord-state"></small></div>
+            </div>
             <button id="setup-test-discord" type="button">Check Discord</button>
-            <small id="setup-playback-state"></small>
-            <button id="setup-connect" type="button">Choose Playback Source</button>
             <button id="setup-finish" class="text-button" type="button" hidden>Finish Setup</button>
           </div>
         </details>
+        <h2 id="preferences-heading">Preferences</h2>
+        <div class="setting-card rows" role="group" aria-labelledby="preferences-heading">
+          <label>Appearance
+            <select id="appearance"><option value="system">System</option><option value="midnight">Midnight</option><option value="daylight">Daylight</option><option value="glass">Glass</option></select>
+          </label>
+          <label>Language
+            <select id="ui-language"><option value="system">System</option><option value="en">English</option><option value="es">Español</option><option value="fr">Français</option><option value="vi">Tiếng Việt</option></select>
+          </label>
+          <label class="check-row"><span>Launch at Login</span><input id="login" class="switch" type="checkbox"></label>
+        </div>
         <details id="artwork" class="setting-card">
           <summary><svg><use href="#photo"/></svg>Artwork and Ratings</summary>
           <form id="metadata-form">
@@ -109,22 +137,11 @@
             <small id="artwork-issue" role="status" hidden></small>
           </form>
         </details>
-        <label class="setting-card">Language
-          <select id="ui-language"><option value="system">System</option><option value="en">English</option><option value="es">Español</option><option value="fr">Français</option><option value="vi">Tiếng Việt</option></select>
-        </label>
-        <label class="setting-card">Appearance
-          <select id="appearance"><option value="system">System</option><option value="midnight">Midnight</option><option value="daylight">Daylight</option><option value="glass">Glass</option></select>
-        </label>
-        <div class="setting-card toggle-list">
-          <label class="check-row"><span>Share on Discord</span><input id="sharing" class="switch" type="checkbox"></label>
-          <label class="check-row"><span>Show paused playback on Discord</span><input id="show-paused" class="switch" type="checkbox"></label>
-          <label class="check-row"><span>Launch at Login</span><input id="login" class="switch" type="checkbox"></label>
-        </div>
       </div>
       <div id="connections" class="tab-content" role="tabpanel" aria-labelledby="tab-connections" hidden>
         <div class="stack">
           <details id="playback-help" class="setting-card">
-            <summary>Playback help</summary>
+            <summary><svg aria-hidden="true"><use href="#help-icon"/></svg>Playback help</summary>
             <div class="stack">
               <small>Uses local status only. Checking a service here leaves your settings unchanged.</small>
               <div class="stack">
@@ -293,7 +310,7 @@
             <select id="select-source"><option value="">Automatic</option><option>Trakt</option><option>Nuvio</option><option>Jellyfin</option><option>Plex</option><option>Emby</option><option>Kodi</option></select>
           </label>
           <details id="priority-editor" class="setting-card">
-            <summary>Automatic priority</summary>
+            <summary><svg aria-hidden="true"><use href="#order-icon"/></svg>Automatic priority</summary>
             <div class="stack">
               <small id="priority-hint"></small>
               <ol id="priority-list" aria-label="Automatic priority"></ol>
@@ -326,8 +343,9 @@
         </div>
       </div>
       <div id="advanced" class="tab-content" role="tabpanel" aria-labelledby="tab-advanced" hidden>
+        <h2>Discord</h2>
         <details id="discord-preview" class="setting-card">
-          <summary>Discord Presence</summary>
+          <summary><svg aria-hidden="true"><use href="#tv-outline"/></svg>Discord Presence</summary>
           <div class="stack">
             <label class="check-row"><span>Hide episode names</span><input id="discord-hide-episode" class="switch" type="checkbox" disabled></label>
             <label class="check-row"><span>Hide ratings</span><input id="discord-hide-rating" class="switch" type="checkbox" disabled></label>
@@ -360,19 +378,18 @@
             <button type="submit">Save Application IDs</button>
           </form>
         </details>
-        <div class="setting-card stack">
-          <strong>Updates</strong>
+        <h2>ReelSignal</h2>
+        <div class="setting-card" id="updates">
+          <strong class="row-label"><svg aria-hidden="true"><use href="#update-icon"/></svg>Updates</strong>
           <div class="action-row">
             <button id="update-check">Check for Updates</button>
             <button id="update-install" class="text-button" hidden>Update available</button>
           </div>
           <small id="update-message"></small>
         </div>
-        <div class="setting-card">
-          <button id="view-log" class="button-with-icon"><svg aria-hidden="true"><use href="#file"/></svg>Diagnostic Log</button>
-        </div>
+        <button id="view-log" class="row-label"><svg aria-hidden="true"><use href="#file"/></svg>Diagnostic Log</button>
         <details id="credits" class="setting-card">
-          <summary>Credits</summary>
+          <summary><svg aria-hidden="true"><use href="#info-icon"/></svg>Credits</summary>
           <div class="stack">
             <img src="assets/tmdb.svg" width="92" alt="The Movie Database">
             <small>This product uses the TMDB API but is not endorsed or certified by TMDB.</small>
@@ -383,17 +400,19 @@
     </section>
 
     <section id="log-viewer" hidden>
-      <div class="action-row">
+      <div id="log-controls" class="action-row">
         <select id="log-file" aria-label="Log file"><option value="current">Current log</option><option value="previous">Previous log</option></select>
         <button id="reload-log">Reload</button>
       </div>
-      <div class="action-row diagnostics-actions">
-        <button id="open-log-directory" type="button">Open Log Folder</button>
-        <button id="copy-diagnostics" type="button">Copy Diagnostics</button>
+      <div class="setting-card" id="log-options">
+        <label class="check-row"><span>Include titles and IDs when copying</span><input id="diagnostics-include-media" class="switch" type="checkbox" aria-describedby="log-privacy"></label>
+        <small id="log-privacy">Copy Diagnostics excludes viewing history unless enabled. Review before sharing. Raw logs may contain private information.</small>
+        <div class="action-row diagnostics-actions">
+          <button id="open-log-directory" type="button">Open Log Folder</button>
+          <button id="copy-diagnostics" type="button" class="primary">Copy Diagnostics</button>
+        </div>
+        <small id="diagnostics-result" role="status" class="inline-feedback" data-button="copy-diagnostics" data-default-label="Copy Diagnostics" data-success-label="✓ Copied"></small>
       </div>
-      <label class="check-row"><span>Include titles and IDs when copying</span><input id="diagnostics-include-media" class="switch" type="checkbox"></label>
-      <small>Copy Diagnostics excludes viewing history unless enabled. Review before sharing. Raw logs may contain private information.</small>
-      <small id="diagnostics-result" role="status" class="inline-feedback" data-button="copy-diagnostics" data-default-label="Copy Diagnostics" data-success-label="✓ Copied"></small>
       <pre id="log-text" tabindex="0"></pre>
     </section>
     <footer id="panel-footer">

@@ -443,6 +443,17 @@ function preferences() {
   const playerConnected = playbackConnected(services, settings.source);
   $("first-run-setup").hidden = demo || settings.setup_dismissed !== false;
   $("setup-finish").hidden = demo || settings.setup_dismissed !== false;
+  text("open-setup", playerConnected ? "Setup Guide" : "Set Up ReelSignal");
+  text("skip-setup", playerConnected ? "Finish Setup" : "Skip");
+  const received = Boolean(snapshot.playback);
+  const linked = snapshot.discord === "Connected";
+  text("setup-playback-step", received ? "✓" : "1");
+  text("setup-discord-step", linked ? "✓" : "2");
+  $("setup-playback-step").classList.toggle("complete", received);
+  $("setup-discord-step").classList.toggle("complete", linked);
+  $("setup-connect").classList.toggle("primary", !playerConnected);
+  $("setup-finish").classList.toggle("primary", playerConnected && linked);
+  $("setup-finish").classList.toggle("text-button", !playerConnected || !linked);
   text("setup-discord-state", snapshot.discord === "Connected"
     ? "Discord desktop connected." : "Open Discord desktop in this session.");
   text("setup-playback-state", snapshot.playback
@@ -1168,6 +1179,7 @@ $("skip-setup").addEventListener("click", () => void act(() => send("dismiss_set
 $("setup-finish").addEventListener("click", () => void act(async () => {
   await send("dismiss_setup");
   $("setup-guide").open = false;
+  if (page === "settings" && activeTab === "general") $("setup-guide").querySelector("summary").focus();
 }));
 $("setup-connect").addEventListener("click", () => navigate("settings", "connections"));
 $("setup-test-discord").addEventListener("click", () => {

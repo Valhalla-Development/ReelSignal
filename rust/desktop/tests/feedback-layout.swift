@@ -413,6 +413,28 @@ import WebKit
                 return results.join('\\n');
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(guidance ?? "")
+                let onboarding = try await view.callAsyncJavaScript("""
+                const state = JSON.parse(JSON.stringify(snapshot));
+                Object.assign(state.settings, {setup_dismissed:false, sharing:false, source:"Plex", ui_language:"en"});
+                state.services.Plex = {connected:false, status:"SignedOut"};
+                Object.assign(state, {playback:null, demo:false, discord:"Unavailable"});
+                window.fixtureInvoke = async name => name === "snapshot" ? JSON.parse(JSON.stringify(state)) : name === "nuvio_status" ? {phase:"disconnected"} : false;
+                navigate("home");
+                await refresh();
+                if ($("first-run-setup").hidden || !$("connect-source").hidden || !$("idle-hint").textContent.includes("off")) throw new Error("First run must respect privacy");
+                $("open-setup").click();
+                if (!$("setup-guide").open || document.activeElement !== $("setup-guide").querySelector("summary") || $("sharing").checked) throw new Error("Setup entry point");
+                $("setup-connect").click();
+                if (activeTab !== "connections") throw new Error("Guide connection target");
+                await refresh();
+                state.services.Plex = {connected:true, status:"Connected"};
+                state.discord = "Connected";
+                await refresh();
+                back();
+                if ($("skip-setup").textContent !== "Finish Setup" || $("setup-playback-step").classList.contains("complete") || !$("setup-discord-step").classList.contains("complete")) throw new Error("Setup marked ready before playback");
+                return "Setup shows current progress, honors privacy and opens Connections OK";
+                """, arguments: [:], in: nil, contentWorld: .page)
+                print(onboarding ?? "")
                 exit(0)
             } catch { print(error); exit(1) }
         }
