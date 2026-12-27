@@ -2,7 +2,7 @@ use crate::{
     Content, Metadata, Playback, PresenceVisibility, Source,
     discord::{self, Discord},
     metadata::{self, Lookup},
-    now, preferred_playback,
+    now, preferred_playback_in_order,
     providers::{Failure, http_client, jellyfin, kodi, plex, trakt},
     storage::{self, Snooze, Store},
 };
@@ -183,6 +183,10 @@ pub enum Action {
     },
     Source {
         source: Option<Source>,
+    },
+    SourcePriority {
+        order: Vec<Source>,
+        prefer_playing: bool,
     },
     PlaybackDevice {
         source: Source,
@@ -844,6 +848,12 @@ impl Engine {
     }
 
     async fn apply(&mut self, action: Action) -> Reply {
+        if let Action::SourcePriority { order, .. } = &action
+            && (order.len() != Source::PRIORITY.len()
+                || !Source::PRIORITY.iter().all(|source| order.contains(source)))
+        {
+            return Err("Include every playback service exactly once.".into());
+        }
         if self.state.demo {
             match action {
                 Action::ReadLog { .. } => {
@@ -853,6 +863,13 @@ impl Engine {
                     ));
                 }
                 Action::Share { enabled } => self.state.settings.sharing = enabled,
+                Action::SourcePriority {
+                    order,
+                    prefer_playing,
+                } => {
+                    self.state.settings.source_priority = order;
+                    self.state.settings.prefer_playing = prefer_playing;
+                }
                 Action::Appearance { appearance } => self.state.settings.appearance = appearance,
                 _ => {}
             }
@@ -1053,6 +1070,18 @@ impl Engine {
                 // Reports and pending polls belong to their provider, not the
                 // presentation choice. Re-evaluate priority and expiry in place.
                 self.refresh_presence().await;
+            }
+            Action::SourcePriority {
+                order,
+                prefer_playing,
+            } => {
+                self.preferences(|prefs| {
+                    prefs.source_priority = order;
+                    prefs.prefer_playing = prefer_playing;
+                })?;
+                if self.state.settings.source.is_none() {
+                    self.refresh_presence().await;
+                }
             }
             Action::Snooze { duration } => {
                 let state = match duration {
@@ -1879,7 +1908,12 @@ impl Engine {
         let current = now();
         self.expire_tracking(Instant::now(), current);
         let selected = self.state.settings.source;
-        let mut item = preferred_playback(
+        let priority = if selected.is_some() {
+            Source::PRIORITY.as_slice()
+        } else {
+            self.state.settings.source_priority.as_slice()
+        };
+        let mut item = preferred_playback_in_order(
             |source| {
                 self.reports
                     .get(&source)
@@ -1887,11 +1921,13 @@ impl Engine {
                     .cloned()
             },
             selected,
+            priority,
+            self.state.settings.prefer_playing,
         );
         if let Some(item) = &mut item {
             // Deduplicate metadata across independently reporting providers,
             // but never override the preferred source's link or playback clock.
-            for source in Source::PRIORITY {
+            for &source in priority {
                 if source != item.source
                     && let Some(report) = self
                         .reports
@@ -1966,7 +2002,10 @@ impl Engine {
             self.state.metadata = Metadata::default();
             let issue = match selected {
                 Some(source) => self.state.services[&source].issue.clone(),
-                None => Source::PRIORITY
+                None => self
+                    .state
+                    .settings
+                    .source_priority
                     .iter()
                     .find_map(|source| self.state.services[source].issue.clone()),
             };
@@ -2797,6 +2836,16 @@ async fn changing_presence_settings_keeps_provider_streams_and_selects_live_repo
             expected
         );
     }
+    let mut order = Source::PRIORITY.to_vec();
+    order.reverse();
+    engine
+        .apply(Action::SourcePriority {
+            order,
+            prefer_playing: true,
+        })
+        .await
+        .unwrap();
+    assert_eq!(engine.state.playback.as_ref().unwrap().source, Source::Kodi);
     engine
         .apply(Action::DiscordIds {
             movie: "1234".into(),
@@ -2804,10 +2853,150 @@ async fn changing_presence_settings_keeps_provider_streams_and_selects_live_repo
         })
         .await
         .unwrap();
-    assert_eq!(engine.state.playback.unwrap().source, Source::Plex);
+    assert_eq!(engine.state.playback.unwrap().source, Source::Kodi);
     assert_eq!(engine.plex_events.as_ref().unwrap().0.id(), stream_id);
     assert!(engine.local_tasks.contains_key(&task.id()));
     assert_eq!(engine.local_schedule[&Source::Plex].next, deadline);
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn source_priority_is_validated_and_saved_together_without_overriding_manual_selection() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    engine.update_quiescent = true;
+    let action = || {
+        serde_json::from_str::<Action>(
+            r#"{
+        "action":"source_priority","order":["Kodi","Plex","Jellyfin","Emby","Nuvio","Trakt"],
+        "prefer_playing":true
+    }"#,
+        )
+        .unwrap()
+    };
+    // A failed write cannot leave half a preference applied.
+    assert!(engine.apply(action()).await.is_err());
+    assert!(!engine.state.settings.prefer_playing);
+    assert_eq!(engine.state.settings.source_priority, Source::PRIORITY);
+    engine.store = Some(Store::for_test(dir.path()));
+    engine.state.settings.source = Some(Source::Plex);
+    let mut item = demo_snapshot().playback.unwrap();
+    item.source = Source::Plex;
+    item.paused_at = Some(30);
+    engine.store_report(Source::Plex, Ok(Some(item.clone())));
+    item.source = Source::Kodi;
+    item.paused_at = None;
+    engine.store_report(Source::Kodi, Ok(Some(item)));
+    engine.refresh_presence().await;
+    engine.apply(action()).await.unwrap();
+    assert_eq!(engine.state.playback.as_ref().unwrap().source, Source::Plex);
+    let mut repeated = Source::PRIORITY.to_vec();
+    repeated[0] = Source::Plex;
+    for order in [vec![Source::Plex], repeated] {
+        assert!(
+            engine
+                .apply(Action::SourcePriority {
+                    order,
+                    prefer_playing: false
+                })
+                .await
+                .is_err()
+        );
+    }
+    let saved = engine.store().unwrap().settings().unwrap();
+    assert_eq!(saved.source, Some(Source::Plex));
+    assert_eq!(saved.source_priority[0], Source::Kodi);
+    assert!(saved.prefer_playing);
+    engine.apply(Action::Source { source: None }).await.unwrap();
+    assert_eq!(engine.state.playback.unwrap().source, Source::Kodi);
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn source_priority_preserves_same_title_snooze_and_retires_stale_metadata() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    engine.store = Some(Store::for_test(dir.path()));
+    engine.update_quiescent = true;
+    let mut item = demo_snapshot().playback.unwrap();
+    item.imdb = Some("tt1234567".into());
+    for source in [Source::Plex, Source::Trakt] {
+        item.source = source;
+        engine.store_report(source, Ok(Some(item.clone())));
+    }
+    engine.refresh_presence().await;
+    engine
+        .apply(Action::Snooze {
+            duration: SnoozeDuration::UntilNextTitle,
+        })
+        .await
+        .unwrap();
+    let mut order = Source::PRIORITY.to_vec();
+    order.reverse();
+    engine
+        .apply(Action::SourcePriority {
+            order,
+            prefer_playing: false,
+        })
+        .await
+        .unwrap();
+    assert_eq!(
+        engine.state.playback.as_ref().unwrap().source,
+        Source::Trakt
+    );
+    assert!(engine.state.settings.snooze.is_some());
+
+    let task = tokio::spawn(std::future::pending::<metadata::Details>());
+    let stale = task.abort_handle();
+    engine.pending_metadata = Some(PendingMetadata {
+        key: item.metadata_key(),
+        task,
+    });
+    engine.state.metadata.title = Some("Old metadata".into());
+    item.source = Source::Kodi;
+    item.imdb = Some("tt7654321".into());
+    let new_key = item.metadata_key();
+    engine.store_report(Source::Kodi, Ok(Some(item)));
+    let mut order = Source::PRIORITY.to_vec();
+    order.swap(0, 4);
+    engine
+        .apply(Action::SourcePriority {
+            order,
+            prefer_playing: false,
+        })
+        .await
+        .unwrap();
+    tokio::task::yield_now().await;
+    assert!(stale.is_finished());
+    assert_eq!(engine.pending_metadata.as_ref().unwrap().key, new_key);
+    assert!(engine.state.metadata.title.is_none());
+    assert_eq!(engine.state.playback.unwrap().source, Source::Kodi);
+    assert!(engine.state.settings.snooze.is_none());
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn source_priority_ignores_expired_playback_and_orders_idle_issues() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    engine.store = Some(Store::for_test(dir.path()));
+    engine.update_quiescent = true;
+    let mut expired = demo_snapshot().playback.unwrap();
+    expired.end = now() - 1;
+    engine.store_report(Source::Trakt, Ok(Some(expired)));
+    engine.store_report(Source::Plex, Err(Failure::Network("Plex")));
+    engine.store_report(Source::Kodi, Err(Failure::Network("Kodi")));
+    let mut order = Source::PRIORITY.to_vec();
+    order.reverse();
+    engine
+        .apply(Action::SourcePriority {
+            order,
+            prefer_playing: true,
+        })
+        .await
+        .unwrap();
+    assert!(engine.state.playback.is_none());
+    assert_eq!(engine.state.message, Failure::Network("Kodi").to_string());
 }
 
 #[cfg(test)]

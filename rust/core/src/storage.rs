@@ -43,6 +43,10 @@ pub enum Error {
 pub struct Settings {
     #[serde(deserialize_with = "saved_source")]
     pub source: Option<Source>,
+    #[serde(deserialize_with = "saved_source_priority")]
+    pub source_priority: Vec<Source>,
+    #[serde(deserialize_with = "saved_prefer_playing")]
+    pub prefer_playing: bool,
     #[serde(deserialize_with = "saved_device_filters")]
     pub device_filters: std::collections::HashMap<Source, String>,
     pub appearance: Appearance,
@@ -68,6 +72,36 @@ fn saved_source<'de, D: serde::Deserializer<'de>>(
     Ok(value.and_then(|name| serde_json::from_value(name.into()).ok()))
 }
 
+// Keep the user's ordering of known services. Ignore retired or repeated
+// entries and append missing providers in their original priority order.
+fn saved_source_priority<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<Source>, D::Error> {
+    let entries = match serde_json::Value::deserialize(deserializer)? {
+        serde_json::Value::Array(values) => values,
+        _ => Vec::new(),
+    };
+    let mut order = Vec::with_capacity(Source::PRIORITY.len());
+    for source in entries
+        .into_iter()
+        .filter_map(|entry| serde_json::from_value::<Source>(entry).ok())
+        .chain(Source::PRIORITY)
+    {
+        if !order.contains(&source) {
+            order.push(source);
+        }
+    }
+    Ok(order)
+}
+
+fn saved_prefer_playing<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<bool, D::Error> {
+    Ok(serde_json::Value::deserialize(deserializer)?
+        .as_bool()
+        .unwrap_or_default())
+}
+
 fn saved_device_filters<'de, D: serde::Deserializer<'de>>(
     deserializer: D,
 ) -> Result<std::collections::HashMap<Source, String>, D::Error> {
@@ -90,6 +124,8 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             source: None,
+            source_priority: Source::PRIORITY.to_vec(),
+            prefer_playing: false,
             device_filters: std::collections::HashMap::new(),
             appearance: Appearance::System,
             ui_language: UiLanguage::System,
@@ -167,6 +203,41 @@ fn fresh_settings_show_paused_and_existing_preferences_are_preserved() {
             expected
         );
     }
+}
+
+#[cfg(test)]
+#[test]
+fn saved_priority_migrates_without_changing_manual_selection_or_privacy() {
+    for document in [
+        "{}",
+        r#"{"source_priority":null}"#,
+        r#"{"source_priority":"Plex","prefer_playing":"yes"}"#,
+    ] {
+        let settings = serde_json::from_str::<Settings>(document).unwrap();
+        assert_eq!(settings.source_priority, Source::PRIORITY);
+        assert!(!settings.prefer_playing);
+    }
+    let settings: Settings = serde_json::from_str(
+        r#"{
+        "source":"Kodi", "sharing":false, "prefer_playing":true,
+        "source_priority":["Trakt","Retired","Plex","Trakt",false,null]
+    }"#,
+    )
+    .unwrap();
+    assert_eq!(settings.source, Some(Source::Kodi));
+    assert!(!settings.sharing);
+    assert!(settings.prefer_playing);
+    assert_eq!(
+        settings.source_priority,
+        [
+            Source::Trakt,
+            Source::Plex,
+            Source::Nuvio,
+            Source::Jellyfin,
+            Source::Emby,
+            Source::Kodi
+        ]
+    );
 }
 
 #[cfg(test)]

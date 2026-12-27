@@ -273,10 +273,27 @@ pub fn preferred_playback(
     playback: impl Fn(Source) -> Option<Playback>,
     selected: Option<Source>,
 ) -> Option<Playback> {
-    match selected {
-        Some(source) => playback(source),
-        None => Source::PRIORITY.into_iter().find_map(playback),
+    preferred_playback_in_order(playback, selected, &Source::PRIORITY, false)
+}
+
+pub(crate) fn preferred_playback_in_order(
+    playback: impl Fn(Source) -> Option<Playback>,
+    selected: Option<Source>,
+    order: &[Source],
+    prefer_playing: bool,
+) -> Option<Playback> {
+    if let Some(source) = selected {
+        return playback(source);
     }
+    // Retain the highest-priority pause if no service reports active playback.
+    let mut paused = None;
+    for item in order.iter().copied().filter_map(playback) {
+        if !prefer_playing || item.paused_at.is_none() {
+            return Some(item);
+        }
+        paused.get_or_insert(item);
+    }
+    paused
 }
 
 pub fn now() -> i64 {
@@ -433,6 +450,32 @@ mod tests {
             Source::Trakt
         );
         assert!(preferred_playback(playing, Some(Source::Plex)).is_none());
+    }
+
+    #[test]
+    fn prefer_playing_is_opt_in_and_keeps_priority_within_each_state() {
+        let order = [Source::Trakt, Source::Kodi, Source::Plex];
+        let choose = |paused: &[Source], manual, prefer| {
+            preferred_playback_in_order(
+                |source| {
+                    let mut item = movie(source);
+                    item.paused_at = paused.contains(&source).then_some(20);
+                    Some(item)
+                },
+                manual,
+                &order,
+                prefer,
+            )
+            .unwrap()
+            .source
+        };
+        assert_eq!(choose(&[Source::Trakt], None, false), Source::Trakt);
+        assert_eq!(choose(&[Source::Trakt], None, true), Source::Kodi);
+        assert_eq!(choose(&order, None, true), Source::Trakt);
+        assert_eq!(
+            choose(&[Source::Trakt], Some(Source::Trakt), true),
+            Source::Trakt
+        );
     }
 
     #[test]
