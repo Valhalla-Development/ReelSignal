@@ -306,6 +306,7 @@ h2 { font-size: .85rem; font-weight: 650; margin: 0 2px; color: var(--secondary)
 .provider-card form :is(input, select), #nuvio-link { width: 100%; min-height: 32px; font-weight: 400; }
 .provider-card form button, #plex-legacy-sign-in { justify-self: stretch; }
 .provider-card form :is([data-discovery-search], #nuvio-search-again) { justify-self: start; }
+#nuvio-discovery:empty { display: none; }
 .provider-card .advanced > :not(summary) { margin-top: 7px; }
 #jellyfin-password, #plex-server-form { margin-top: 0; }
 #quick-instructions { text-align: center; border-radius: 8px; background: var(--soft); padding: 10px; }

@@ -788,6 +788,7 @@ function closeDisconnect(restoreFocus = false) {
 
 function askDisconnect(source) {
   if (disconnectSource === source) return closeDisconnect(true);
+  if (source === "Nuvio") showNuvioLink(false);
   disconnectSource = source;
   const button = disconnectButton(source);
   const group = $("disconnect-confirm");
@@ -1609,15 +1610,27 @@ $("poster-image").addEventListener("load", refreshPoster);
 $("poster-image").addEventListener("error", refreshPoster);
 new ResizeObserver(refreshPoster).observe($("poster-image").parentElement);
 $("settings-button").addEventListener("click", () => navigate("settings"));
-// Keep the start of an expanded group and its first action together. Only
-// user-initiated opens should move the scroll position during polling.
+// Keep the start of an expanded group and its first action together. A
+// background status change must never pull the user away from another form.
+function revealGroup(group) {
+  const bounds = group.getBoundingClientRect();
+  const viewport = $("settings").getBoundingClientRect();
+  const tabsBottom = document.querySelector(".settings-tabs").getBoundingClientRect().bottom;
+  if (bounds.top < Math.max(tabsBottom, viewport.top) || bounds.bottom > viewport.bottom) {
+    group.scrollIntoView({ block: "start" });
+  }
+}
 $("settings").addEventListener("click", (event) => {
+  const connection = event.target.closest('.connection[aria-expanded="true"]');
+  if (connection) {
+    revealGroup(connection.closest("article"));
+    return;
+  }
   const details = event.target.closest("summary")?.parentElement;
   if (!details || details.open) return;
   requestAnimationFrame(() => {
     if (!details.open || !details.getClientRects().length) return;
-    const tall = details.offsetHeight > $("settings").clientHeight - 54;
-    details.scrollIntoView({ block: tall ? "start" : "nearest" });
+    revealGroup(details);
   });
 });
 function back() {

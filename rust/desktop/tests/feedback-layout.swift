@@ -451,6 +451,11 @@ import WebKit
                 const cards = [...document.querySelectorAll(".provider-card")];
                 const visible = node => node.getBoundingClientRect().bottom <= $("panel-footer").getBoundingClientRect().top;
                 if (!visible($("source-picker")) || cards.length !== 6 || !cards.every(visible)) throw new Error("Connection choices do not fit a standard panel");
+                const kodi = rows.get("Kodi").querySelector(".connection");
+                kodi.click();
+                await Promise.resolve();
+                if (!visible($("kodi-form")) || kodi.getBoundingClientRect().top < document.querySelector(".settings-tabs").getBoundingClientRect().bottom) throw new Error("Opening the last provider clipped its form or Cancel");
+                kodi.click();
                 const button = rows.get("Jellyfin").querySelector(".connection");
                 button.click();
                 await Promise.resolve();
@@ -523,7 +528,10 @@ import WebKit
                 button.click();
                 results.push("Provider submission protects the active form and retains input for retry OK");
                 $("nuvio-connect").click();
+                $("nuvio-reveal").click();
+                if (!$("nuvio-link").value) throw new Error("Expected visible fixture pairing");
                 $("nuvio-stop").click();
+                if ($("nuvio-link").value) throw new Error("Confirmation left pairing visible");
                 if (!$("disconnect-detail").textContent.includes("private link") || $("disconnect-detail").textContent.includes("fixture")) throw new Error("Revocation disclosure");
                 receiver.link = "https://fixture.invalid/changed";
                 await refresh();
