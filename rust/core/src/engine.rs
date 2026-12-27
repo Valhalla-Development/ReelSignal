@@ -47,6 +47,22 @@ pub enum Status {
     Unavailable,
 }
 
+#[derive(Clone, Copy, Serialize)]
+pub enum PlaybackState {
+    Playing,
+    Paused,
+}
+
+impl PlaybackState {
+    fn current(item: &Playback, seconds: i64) -> Option<Self> {
+        if item.paused_at.is_some() {
+            Some(Self::Paused)
+        } else {
+            (item.end > seconds).then_some(Self::Playing)
+        }
+    }
+}
+
 #[derive(Clone, Default, Serialize)]
 pub struct Service {
     pub connected: bool,
@@ -80,6 +96,7 @@ pub struct Snapshot {
     pub discord_preview: Option<DiscordPreview>,
     pub snooze_needs_resume: bool,
     pub playback: Option<Playback>,
+    pub active_sources: HashMap<Source, PlaybackState>,
     pub nuvio_playback_active: bool,
     pub metadata: Metadata,
     pub message: String,
@@ -113,6 +130,7 @@ impl Default for Snapshot {
             discord_preview: None,
             snooze_needs_resume: false,
             playback: None,
+            active_sources: HashMap::new(),
             nuvio_playback_active: false,
             metadata: Metadata::default(),
             message: "No playback service connected".into(),
@@ -754,16 +772,29 @@ impl Engine {
 
     fn emit(&self) {
         let mut snapshot = self.state.clone();
-        // Pairing is independent of playback and the selected source. Keep
-        // the receiver's status accurate even when another source takes priority.
-        snapshot.nuvio_playback_active = self
-            .reports
-            .get(&Source::Nuvio)
-            .is_some_and(|item| item.paused_at.is_some() || item.end > now())
-            && self
-                .tracking_expiry
-                .get(&Source::Nuvio)
-                .is_some_and(|expiry| expiry.active(Instant::now(), now()));
+        // Other sources contribute only their state, never a second title or
+        // device. Some commands emit before the next expiry timer has run.
+        let instant = Instant::now();
+        let seconds = now();
+        for (&source, item) in &self.reports {
+            if self
+                .outage_deadlines
+                .get(&source)
+                .is_some_and(|end| *end <= instant)
+                || (source == Source::Nuvio
+                    && !self
+                        .tracking_expiry
+                        .get(&source)
+                        .is_some_and(|expiry| expiry.active(instant, seconds)))
+            {
+                continue;
+            }
+            if let Some(state) = PlaybackState::current(item, seconds) {
+                snapshot.active_sources.insert(source, state);
+            }
+        }
+        // Pairing is independent of playback and the selected source.
+        snapshot.nuvio_playback_active = snapshot.active_sources.contains_key(&Source::Nuvio);
         self.output.send_replace(snapshot);
     }
 
@@ -1917,7 +1948,7 @@ impl Engine {
             |source| {
                 self.reports
                     .get(&source)
-                    .filter(|item| item.paused_at.is_some() || item.end > current)
+                    .filter(|item| PlaybackState::current(item, current).is_some())
                     .cloned()
             },
             selected,
@@ -1932,7 +1963,7 @@ impl Engine {
                     && let Some(report) = self
                         .reports
                         .get(&source)
-                        .filter(|report| report.paused_at.is_some() || report.end > current)
+                        .filter(|report| PlaybackState::current(report, current).is_some())
                 {
                     item.enrich_identity(report);
                 }
@@ -3363,6 +3394,7 @@ fn demo_snapshot() -> Snapshot {
     let mut state = Snapshot {
         demo: true,
         settings_ready: true,
+        active_sources: HashMap::from([(Source::Trakt, PlaybackState::Playing)]),
         discord: Status::Connected,
         message: "Supernatural".into(),
         ..Default::default()
@@ -3690,6 +3722,67 @@ fn nuvio_heartbeat_expiry_and_paused_recovery_follow_client_signal() {
 
 #[cfg(test)]
 #[tokio::test]
+async fn active_sources_only_exposes_live_provider_states_in_manual_mode() {
+    let (mut engine, handle) = Engine::new(false, "en-US".into(), String::new());
+    engine.update_quiescent = true;
+    engine.state.settings.source = Some(Source::Plex);
+    engine.state.settings.sharing = false;
+    let mut item = demo_snapshot().playback.unwrap();
+    for source in [Source::Plex, Source::Kodi, Source::Jellyfin, Source::Trakt] {
+        item.source = source;
+        item.title = format!("Private {}", source.name());
+        item.paused_at = (source == Source::Kodi).then_some(0);
+        item.end = if source == Source::Trakt {
+            now() - 1
+        } else {
+            now() + 300
+        };
+        engine.store_report(source, Ok(Some(item.clone())));
+    }
+    engine.refresh_presence().await;
+    // An unrelated command can emit a snapshot before the outage timer runs.
+    engine
+        .outage_deadlines
+        .insert(Source::Jellyfin, Instant::now());
+    engine.emit();
+    let snapshot = handle.snapshot();
+    assert_eq!(snapshot.playback.unwrap().source, Source::Plex);
+    assert_eq!(
+        serde_json::to_value(snapshot.active_sources).unwrap(),
+        serde_json::json!({"Plex":"Playing", "Kodi":"Paused"})
+    );
+    engine.apply(Action::ClearPlayback).await.unwrap();
+    engine.emit();
+    assert!(handle.snapshot().active_sources.is_empty());
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn demo_priority_changes_remain_in_memory_and_keep_the_fixture_report() {
+    let (engine, handle) = Engine::new(true, "en-US".into(), String::new());
+    let worker = tokio::spawn(engine.run());
+    let mut order = Source::PRIORITY.to_vec();
+    order.reverse();
+    handle
+        .action(Action::SourcePriority {
+            order: order.clone(),
+            prefer_playing: true,
+        })
+        .await
+        .unwrap();
+    let snapshot = handle.snapshot();
+    assert_eq!(snapshot.settings.source_priority, order);
+    assert!(snapshot.settings.prefer_playing);
+    assert_eq!(
+        serde_json::to_value(snapshot.active_sources).unwrap(),
+        serde_json::json!({"Trakt":"Playing"})
+    );
+    drop(handle);
+    worker.await.unwrap();
+}
+
+#[cfg(test)]
+#[tokio::test]
 async fn suspended_receiver_expires_stale_activity_before_the_next_heartbeat() {
     let (mut engine, handle) = Engine::new(false, "en-US".into(), String::new());
     engine.update_quiescent = true;
@@ -3717,6 +3810,7 @@ async fn suspended_receiver_expires_stale_activity_before_the_next_heartbeat() {
         );
         engine.emit();
         assert!(!handle.snapshot().nuvio_playback_active);
+        assert!(!handle.snapshot().active_sources.contains_key(&source));
         engine.refresh_presence().await;
         assert!(engine.state.playback.is_none());
     }
@@ -3834,6 +3928,10 @@ async fn clear_playback_discards_stale_reports_without_disconnecting() {
     assert!(engine.state.playback.is_some());
     engine.emit();
     assert!(handle.snapshot().nuvio_playback_active);
+    assert_eq!(
+        serde_json::to_value(handle.snapshot().active_sources).unwrap(),
+        serde_json::json!({"Nuvio":"Paused","Trakt":"Paused"})
+    );
     engine.apply(Action::ClearPlayback).await.unwrap();
     assert!(engine.state.playback.is_none());
     engine.emit();
