@@ -331,6 +331,11 @@ import WebKit
                 await save();
                 if (editor.open || state.settings.source_priority.join(",") !== initial.join(",") || state.settings.prefer_playing) throw new Error("Reset retry failed");
                 results.push("Snooze warning, failed priority save and retry OK");
+                $("playback-help").open = true;
+                $("help-source").click();
+                if (!editor.open || $("priority-reset").disabled || $("priority-cancel").disabled) throw new Error("Priority controls still busy after reopening");
+                $("priority-cancel").click();
+                results.push("Priority shortcut immediately usable after saving OK");
                 return results.join('\\n');
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(priority ?? "")

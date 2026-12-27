@@ -1235,6 +1235,9 @@ function focusHelpTarget(tab, target) {
   if (activeTab !== tab) selectTab(tab);
   if (target.tagName === "DETAILS") {
     target.open = true;
+    // The toggle event is deferred. A shortcut can return focus to the
+    // editor before WebKit has cleared the preceding save's busy state.
+    if (target.id === "priority-editor") renderPriority();
     target = target.querySelector("summary");
   }
   target.focus();
