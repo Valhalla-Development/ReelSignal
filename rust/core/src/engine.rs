@@ -23,6 +23,9 @@ use url::Url;
 const WAIT: Duration = Duration::from_secs(3600);
 const DISCORD_INTERVAL: Duration = Duration::from_secs(10);
 const NUVIO_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(90);
+// The receiver coalesces repeated failures for one minute. Keep a current
+// failure visible between reports, but let an abandoned attempt fade out.
+const NUVIO_REJECTION_LIFETIME: Duration = Duration::from_secs(120);
 
 struct TrackingExpiry {
     deadline: Instant,
@@ -63,6 +66,12 @@ impl PlaybackState {
     }
 }
 
+#[derive(Clone, Copy, Serialize)]
+pub enum NuvioRejection {
+    MissingEpisode,
+    InvalidEvent,
+}
+
 #[derive(Clone, Default, Serialize)]
 pub struct Service {
     pub connected: bool,
@@ -98,6 +107,7 @@ pub struct Snapshot {
     pub playback: Option<Playback>,
     pub active_sources: HashMap<Source, PlaybackState>,
     pub nuvio_playback_active: bool,
+    pub nuvio_rejection: Option<NuvioRejection>,
     pub metadata: Metadata,
     pub message: String,
     pub settings: storage::Settings,
@@ -132,6 +142,7 @@ impl Default for Snapshot {
             playback: None,
             active_sources: HashMap::new(),
             nuvio_playback_active: false,
+            nuvio_rejection: None,
             metadata: Metadata::default(),
             message: "No playback service connected".into(),
             settings: storage::Settings::default(),
@@ -516,6 +527,7 @@ pub struct Engine {
     tracking_enabled: HashSet<Source>,
     tracking_expiry: HashMap<Source, TrackingExpiry>,
     nuvio_heartbeat_mode: Option<bool>,
+    nuvio_rejection: Option<(NuvioRejection, TrackingExpiry)>,
     next_trakt: Instant,
     next_discord: Option<Instant>,
     discord_id: String,
@@ -583,6 +595,7 @@ impl Engine {
                 tracking_enabled: HashSet::new(),
                 tracking_expiry: HashMap::new(),
                 nuvio_heartbeat_mode: None,
+                nuvio_rejection: None,
                 next_trakt: time,
                 next_discord: Some(time),
                 discord_id: String::new(),
@@ -624,6 +637,10 @@ impl Engine {
                         .map(|flow| Instant::from_std(flow.deadline()))
                         .unwrap_or_else(|| Instant::now() + WAIT),
                     outage.unwrap_or_else(|| Instant::now() + WAIT),
+                    self.nuvio_rejection
+                        .as_ref()
+                        .map(|(_, expiry)| expiry.deadline)
+                        .unwrap_or_else(|| Instant::now() + WAIT),
                     snooze_deadline,
                     self.tracking_expiry
                         .values()
@@ -770,12 +787,20 @@ impl Engine {
         let _ = self.discord.clear().await;
     }
 
-    fn emit(&self) {
+    fn emit(&mut self) {
         let mut snapshot = self.state.clone();
         // Other sources contribute only their state, never a second title or
         // device. Some commands emit before the next expiry timer has run.
         let instant = Instant::now();
         let seconds = now();
+        if self
+            .nuvio_rejection
+            .as_ref()
+            .is_some_and(|(_, expiry)| !expiry.active(instant, seconds))
+        {
+            self.nuvio_rejection = None;
+        }
+        snapshot.nuvio_rejection = self.nuvio_rejection.as_ref().map(|(reason, _)| *reason);
         for (&source, item) in &self.reports {
             if self
                 .outage_deadlines
@@ -1149,6 +1174,7 @@ impl Engine {
                     self.cleared_polls.insert(Source::Trakt);
                 }
                 self.tracking_cleared_at = Some(Instant::now());
+                self.nuvio_rejection = None;
                 self.reports.clear();
                 self.tracking_expiry.clear();
                 self.outage_deadlines.clear();
@@ -1833,11 +1859,26 @@ impl Engine {
             self.tracking_expiry.remove(&source);
             if source == Source::Nuvio {
                 self.nuvio_heartbeat_mode = None;
+                self.nuvio_rejection = None;
             }
         }
     }
 
-    fn record_tracking_rejection(&self, imdb: Option<String>) {
+    fn record_tracking_rejection(&mut self, imdb: Option<String>) {
+        // Only the authenticated receiver can submit this command. Keep the
+        // optional catalogue identifier confined to the existing log policy.
+        let reason = if imdb.is_some() {
+            NuvioRejection::MissingEpisode
+        } else {
+            NuvioRejection::InvalidEvent
+        };
+        self.nuvio_rejection = Some((
+            reason,
+            TrackingExpiry {
+                deadline: Instant::now() + NUVIO_REJECTION_LIFETIME,
+                wall_seconds: now() + NUVIO_REJECTION_LIFETIME.as_secs() as i64,
+            },
+        ));
         if let Some(store) = &self.store {
             if let Some(id) = imdb {
                 store.record_media(
@@ -1863,6 +1904,9 @@ impl Engine {
     ) {
         if self.tracking_cleared_at.is_some_and(|at| received_at < at) {
             return;
+        }
+        if source == Source::Nuvio {
+            self.nuvio_rejection = None;
         }
         // A new paused heartbeat can arrive before the first timer after wake.
         self.expire_tracking(received_at, seconds);
@@ -3581,6 +3625,86 @@ fn tracking_report_expires_queued_start() {
     assert_eq!(engine.reports[&Source::Nuvio].source, Source::Nuvio);
     engine.expire_tracking(received_at + Duration::from_secs(2), 102);
     assert!(!engine.reports.contains_key(&Source::Nuvio));
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn nuvio_rejection_is_transient_and_only_available_with_an_enabled_receiver() {
+    for demo in [true, false] {
+        let (mut engine, handle) = Engine::new(demo, "en-US".into(), String::new());
+        engine.update_quiescent = true;
+        let worker = tokio::spawn(engine.run_commands());
+        assert!(handle.tracking_rejected(None).await.is_err());
+        assert!(handle.snapshot().nuvio_rejection.is_none());
+        let enabled = handle.tracking_receiver(Source::Nuvio, true).await;
+        if demo {
+            assert!(enabled.is_err());
+            assert!(
+                handle
+                    .tracking_rejected(Some("tt1234567".into()))
+                    .await
+                    .is_err()
+            );
+            assert!(handle.snapshot().nuvio_rejection.is_none());
+        } else {
+            enabled.unwrap();
+            handle
+                .tracking_rejected(Some("tt1234567".into()))
+                .await
+                .unwrap();
+            let snapshot = serde_json::to_value(handle.snapshot()).unwrap();
+            assert_eq!(snapshot["nuvio_rejection"], "MissingEpisode");
+            assert!(!snapshot.to_string().contains("tt1234567"));
+            assert!(snapshot["settings"].get("nuvio_rejection").is_none());
+            let event = crate::nuvio::Event::parse(
+                "movie",
+                "tt7654321",
+                "action=start&currentTime=1000&duration=60000.json",
+            )
+            .unwrap();
+            handle
+                .tracking_event(Source::Nuvio, event, Instant::now(), now())
+                .await
+                .unwrap();
+            assert!(handle.snapshot().nuvio_rejection.is_none());
+            handle.tracking_rejected(None).await.unwrap();
+            assert_eq!(
+                serde_json::to_value(handle.snapshot()).unwrap()["nuvio_rejection"],
+                "InvalidEvent"
+            );
+            handle.action(Action::ClearPlayback).await.unwrap();
+            assert!(handle.snapshot().nuvio_rejection.is_none());
+            handle.tracking_rejected(None).await.unwrap();
+            handle
+                .tracking_receiver(Source::Nuvio, false)
+                .await
+                .unwrap();
+            assert!(handle.snapshot().nuvio_rejection.is_none());
+        }
+        drop(handle);
+        worker.await.unwrap();
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn nuvio_rejection_expires_on_either_clock_without_affecting_the_receiver() {
+    let (mut engine, handle) = Engine::new(false, "en-US".into(), String::new());
+    engine.set_tracking_receiver(Source::Nuvio, true);
+    for suspended in [false, true] {
+        engine.record_tracking_rejection(None);
+        engine.emit();
+        assert!(handle.snapshot().nuvio_rejection.is_some());
+        let (_, expiry) = engine.nuvio_rejection.as_mut().unwrap();
+        if suspended {
+            expiry.wall_seconds = now();
+        } else {
+            expiry.deadline = Instant::now();
+        }
+        engine.emit();
+        assert!(handle.snapshot().nuvio_rejection.is_none());
+        assert!(engine.tracking_enabled.contains(&Source::Nuvio));
+    }
 }
 
 #[cfg(test)]
