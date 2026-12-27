@@ -199,6 +199,8 @@ function selectTab(name, focus = false) {
 
 function navigate(view, tab = "general") {
   closeDisconnect();
+  if (page === "log" && view !== "log") clearLog();
+  const enteringSettings = page === "home" && view === "settings";
   if (view !== "settings") showNuvioLink(false);
   if (view === "settings" && page !== "settings") {
     nuvioDetailsOpen = false;
@@ -218,7 +220,7 @@ function navigate(view, tab = "general") {
   if (view === "settings") selectTab(tab, true);
   notice("home-error", "");
   notice("settings-error", "");
-  if (view === "settings" && snapshot) loadApplicationIds();
+  if (enteringSettings && snapshot) loadApplicationIds();
 }
 
 function loadApplicationIds() {
@@ -1235,12 +1237,35 @@ $("ids-form").addEventListener("submit", (event) => {
   void act(() => send("discord_ids", values(event.currentTarget)));
 });
 
+let logRevision = 0;
+let copyRevision = 0;
+let selectedReport = false;
+
+function resetCopy() {
+  copyRevision++;
+  $("copy-diagnostics").disabled = false;
+  feedback("diagnostics-result");
+}
+
+function clearLog() {
+  logRevision++;
+  selectedReport = false;
+  resetCopy();
+  $("diagnostics-include-media").checked = false;
+  text("log-text", "");
+}
+
 async function loadLog() {
+  const request = ++logRevision;
+  selectedReport = false;
+  resetCopy();
+  $("log-viewer").scrollTop = 0;
+  text("log-text", t("Loading log…"));
   try {
     const log = await send("read_log", { previous: $("log-file").value === "previous" });
-    text("log-text", log || "No entries");
+    if (request === logRevision) text("log-text", log || t("No entries"));
   } catch (error) {
-    text("log-text", String(error));
+    if (request === logRevision) text("log-text", String(error));
   }
 }
 $("open-setup").addEventListener("click", () => {
@@ -1263,26 +1288,39 @@ $("setup-test-discord").addEventListener("click", () => {
 $("view-log").addEventListener("click", () => {
   $("diagnostics-include-media").checked = false;
   navigate("log");
+  $("log-file").focus({ preventScroll: true });
   void loadLog();
 });
 $("log-file").addEventListener("change", loadLog);
 $("reload-log").addEventListener("click", loadLog);
 $("open-log-directory").addEventListener("click", async () => {
+  const revision = logRevision;
   try {
     await invoke("open_log_directory");
   } catch (error) {
-    feedback("diagnostics-result", String(error), "error");
+    if (revision === logRevision) feedback("diagnostics-result", String(error), "error");
   }
 });
+$("diagnostics-include-media").addEventListener("change", () => {
+  // Invalidate pending exports and clear any previously selected fallback.
+  if (selectedReport) void loadLog();
+  else resetCopy();
+});
 $("copy-diagnostics").addEventListener("click", async () => {
+  const revision = ++copyRevision;
+  $("copy-diagnostics").disabled = true;
   try {
     const includeMedia = $("diagnostics-include-media").checked;
     const report = await send("export_diagnostics", { include_media: includeMedia });
-    if (!report) return;
+    if (!report || revision !== copyRevision) return;
     try {
       await navigator.clipboard.writeText(report);
+      if (revision !== copyRevision) return;
       feedback("diagnostics-result", includeMedia ? "Diagnostics with viewing history copied." : "Redacted diagnostics copied.", "success");
     } catch {
+      if (revision !== copyRevision) return;
+      logRevision++;
+      selectedReport = true;
       const log = $("log-text");
       log.textContent = report;
       const range = document.createRange();
@@ -1293,7 +1331,9 @@ $("copy-diagnostics").addEventListener("click", async () => {
       feedback("diagnostics-result", includeMedia ? "Diagnostics with viewing history selected. Use your system Copy command." : "Redacted diagnostics selected. Use your system Copy command.");
     }
   } catch (error) {
-    feedback("diagnostics-result", String(error), "error");
+    if (revision === copyRevision) feedback("diagnostics-result", String(error), "error");
+  } finally {
+    if (revision === copyRevision) $("copy-diagnostics").disabled = false;
   }
 });
 const defaultPriority = ["Nuvio", "Plex", "Jellyfin", "Emby", "Kodi", "Trakt"];
@@ -1626,6 +1666,7 @@ document.addEventListener("keydown", (event) => {
 for (const [index, tab] of tabs.entries()) {
   tab.addEventListener("click", () => selectTab(tab.getAttribute("aria-controls")));
   tab.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing) return;
     const target = {
       ArrowLeft: (index + tabs.length - 1) % tabs.length,
       ArrowRight: (index + 1) % tabs.length,
@@ -1683,9 +1724,11 @@ window.reelSignalPanelVisibility = (visible) => {
   if (refreshTimer !== undefined) clearTimeout(refreshTimer);
   refreshTimer = undefined;
   if (!visible) {
+    if (page === "log") clearLog();
     showNuvioLink(false);
     return;
   }
+  if (!macos && page === "home") $("shell").focus({ preventScroll: true });
   const tick = async () => {
     if (generation !== visibilityGeneration) return;
     await refresh(true);

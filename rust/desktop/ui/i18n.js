@@ -5,6 +5,7 @@
 const ReelI18n = (() => {
   const languages = ["es", "fr", "vi"];
   const entries = {
+    "Loading log…": ["Cargando registro…", "Chargement du journal…", "Đang tải nhật ký…"],
     "ReelSignal will forget this connection. You’ll need to set it up again to reconnect.": ["ReelSignal olvidará esta conexión. Para volver a conectarte tendrás que configurarla de nuevo.", "ReelSignal oubliera cette connexion. Pour vous reconnecter, vous devrez la configurer à nouveau.", "ReelSignal sẽ quên kết nối này. Bạn sẽ cần thiết lập lại để kết nối lại."],
     "This revokes the private link. To reconnect, install a new link in Nuvio.": ["Se revocará el enlace privado. Para volver a conectarte, instala un enlace nuevo en Nuvio.", "Le lien privé sera révoqué. Pour vous reconnecter, installez un nouveau lien dans Nuvio.", "Liên kết riêng tư sẽ bị thu hồi. Để kết nối lại, hãy cài liên kết mới trong Nuvio."],
     "Discord · Private": ["Discord · Privado", "Discord · Privé", "Discord · Riêng tư"],

@@ -239,6 +239,7 @@ test("a new native presentation resets navigation before reporting the Home size
     return elements.get(id);
   };
   element("metadata-form").elements = { omdb: element("omdb"), tmdb: element("tmdb") };
+  element("diagnostics-result").dataset = {button:"copy-diagnostics", defaultLabel:"Copy Diagnostics"};
   const tabs = ["general", "connections", "advanced"].map((id) => {
     const tab = element("tab-" + id);
     tab.setAttribute("aria-controls", id);
@@ -258,6 +259,7 @@ test("a new native presentation resets navigation before reporting the Home size
     },
     navigator: { userAgent: "Linux" },
     ResizeObserver: class { observe() {} },
+    clearTimeout,
     setInterval() {},
     window: { matchMedia: () => ({ matches: false, addEventListener() {} }), __TAURI__: { core: { async invoke(command, args) {
       if (command === "snapshot") return new Promise(() => {});
@@ -307,6 +309,7 @@ test("hidden panel has no refresh timer and a closed in-flight tick cannot resch
   let finish;
   const context = createContext({
     window: {},
+    page: "home", macos: false, $: () => ({ focus() {} }),
     showNuvioLink(show) { assert.equal(show, false); },
     setTimeout(fn) { timers.set(++next, fn); return next; },
     clearTimeout(id) { timers.delete(id); },

@@ -537,6 +537,68 @@ import WebKit
                 return results.join('\\n');
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(safety ?? "")
+                let navigation = try await view.callAsyncJavaScript("""
+                const state = structuredClone(snapshot);
+                const reads = [], exports = [], copies = [], checks = [];
+                Object.defineProperty(navigator,"clipboard",{configurable:true, value:{writeText:async value => {copies.push(value); throw new Error("Fixture clipboard unavailable");}}});
+                window.fixtureInvoke = async (name, args) => {
+                  if (name === "snapshot") return structuredClone(state);
+                  if (name === "status") return {message:"Fixture", checking:false, installing:false};
+                  if (name === "perform" && args.action.action === "read_log") return new Promise(resolve=>reads.push(resolve));
+                  if (name === "perform" && args.action.action === "export_diagnostics") return new Promise(resolve=>exports.push(resolve));
+                };
+                const wait = () => new Promise(resolve=>setTimeout(resolve, 0));
+                selectTab("advanced", true);
+                await refresh();
+                const draft = $("ids-form").elements.movie;
+                $("application-ids").open = true;
+                draft.value = "123456";
+                draft.focus();
+                const key = (key, options={}) => document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key,cancelable:true,bubbles:true,...options}));
+                key("Escape",{isComposing:true});
+                if (page !== "settings" || document.activeElement !== draft) throw new Error("IME Escape navigated away");
+                key(",",{ctrlKey:true});
+                if (draft.value !== "123456" || document.activeElement !== $("tab-advanced")) throw new Error("Settings shortcut lost edits");
+                key("ArrowLeft");
+                if (document.activeElement !== $("tab-connections")) throw new Error("Tab navigation");
+                key("End");
+                await refresh();
+                $("view-log").click();
+                if (document.activeElement !== $("log-file") || $("diagnostics-include-media").checked) throw new Error("Diagnostic entry focus or opt-in");
+                $("log-file").value = "previous";
+                $("log-file").dispatchEvent(new Event("change"));
+                reads[1]("Previous");
+                await wait();
+                reads[0]("Current");
+                await wait();
+                if ($("log-text").textContent !== "Previous") throw new Error("Older log replaced the user's selection");
+                checks.push("Log selection ignores out-of-order responses OK");
+                $("diagnostics-include-media").click();
+                $("copy-diagnostics").click();
+                $("diagnostics-include-media").click();
+                exports[0]("Cancelled");
+                await wait();
+                if (copies.length || $("log-text").textContent !== "Previous") throw new Error("Cancelled report reached clipboard");
+                $("diagnostics-include-media").click();
+                $("copy-diagnostics").click();
+                exports[1]("Selected");
+                await wait();
+                if (copies.join() !== "Selected" || getSelection().toString() !== "Selected") throw new Error("Report fallback missing");
+                $("diagnostics-include-media").click();
+                if ($("log-text").textContent === "Selected") throw new Error("Stale report after opt-out");
+                $("copy-diagnostics").click();
+                key("Escape");
+                reads[2]("Do not show");
+                exports[2]("Do not copy");
+                await wait();
+                if ($("log-text").textContent || copies.length !== 1 || $("diagnostics-include-media").checked) throw new Error("Log retained stale report on exit");
+                checks.push("Revoking history or leaving diagnostics cancels pending exports and clears the fallback OK");
+                if (draft.value !== "123456" || document.activeElement !== $("view-log")) throw new Error("Log return lost draft or focus");
+                checks.push("Composing, Settings shortcut, tab navigation and log return preserve drafts and focus OK");
+                delete navigator.clipboard;
+                return checks.join('\\n');
+                """, arguments: [:], in: nil, contentWorld: .page)
+                print(navigation ?? "")
                 exit(0)
             } catch { print(error); exit(1) }
         }

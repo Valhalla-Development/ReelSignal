@@ -209,6 +209,11 @@ label input:not([type=checkbox]), label select { width: 56%; }
 .action-row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .error { color: var(--red); font-size: .93rem; margin: 0; line-height: 1.4; overflow-wrap: anywhere; }
 .home-error { margin: 0 13px 8px; }
+#settings[hidden] + #settings-error { display: none; }
+#settings-error {
+  flex: none; max-height: min(20vh, 85px); margin: 0 13px 8px; padding: 6px 9px;
+  overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--surface);
+}
 #quick-code { font-size: 20px; letter-spacing: .12em; }
 .trakt-device-prompt { text-align: center; justify-items: center; background: var(--panel); }
 #trakt-device-qr { display: block; max-width: 100%; height: auto; image-rendering: pixelated; border-radius: 4px; }
