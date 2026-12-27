@@ -407,26 +407,50 @@ impl LocalSchedule {
     }
 
     fn complete(&mut self, now: Instant, result: &ProviderResult) {
-        let retry = match result {
+        let hinted = std::mem::take(&mut self.hinted);
+        let delay = match result {
             Err(Failure::Http {
                 retry_after: Some(delay),
                 ..
-            }) => *delay,
-            _ => Duration::ZERO,
-        };
-        self.retry_until = (!retry.is_zero()).then(|| now.checked_add(retry)).flatten();
-        let interval = match result {
+            }) => (*delay).max(Duration::from_secs(20)),
+            // A single dropped request should recover before the 20-second
+            // playback grace expires. Repeated failures keep the normal backoff.
+            Err(Failure::Network(_)) if self.retry_until.is_none() => Duration::from_secs(3),
             Ok(Some(_)) => Duration::from_secs(3),
             Ok(None) => Duration::from_secs(8),
             Err(_) => Duration::from_secs(20),
         };
-        self.next = now.checked_add(interval.max(retry)).unwrap_or(now + WAIT);
-        if std::mem::take(&mut self.hinted) && retry.is_zero() {
-            self.next = self
-                .next
-                .min((self.last_started + Duration::from_secs(1)).max(now));
+        self.next = now.checked_add(delay).unwrap_or(now + WAIT);
+        // Playback hints are not proof that an unavailable or rate-limited
+        // sessions endpoint is ready to accept requests again.
+        self.retry_until = result.is_err().then_some(self.next);
+        if hinted && result.is_ok() {
+            self.hint(now, false);
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn transient_local_outages_retry_once_early_and_hints_cannot_flood_a_failed_server() {
+    let now = Instant::now();
+    let mut schedule = LocalSchedule::new(now);
+    let lost = Err(Failure::Network("Jellyfin"));
+    schedule.complete(now, &lost);
+    assert_eq!(schedule.next, now + Duration::from_secs(3));
+    let retry = schedule.next;
+    schedule.hint(retry, true);
+    schedule.complete(retry, &lost);
+    for i in 1..20 {
+        schedule.hint(retry + Duration::from_secs(i), false);
+    }
+    assert_eq!(schedule.next, retry + Duration::from_secs(20));
+    let recovered = schedule.next;
+    schedule.complete(recovered, &Ok(None));
+    schedule.hint(recovered, false);
+    assert_eq!(schedule.next, recovered);
+    schedule.complete(recovered, &lost);
+    assert_eq!(schedule.next, recovered + Duration::from_secs(3));
 }
 
 pub struct Engine {
