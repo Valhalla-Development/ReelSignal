@@ -263,6 +263,77 @@ import WebKit
                 return results.join('\\n');
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(connections ?? "")
+                let priority = try await view.callAsyncJavaScript("""
+                const state = JSON.parse(JSON.stringify(snapshot));
+                const initial = ["Nuvio", "Plex", "Jellyfin", "Emby", "Kodi", "Trakt"];
+                Object.assign(state.settings, {source:"Kodi", source_priority:initial, prefer_playing:false});
+                const writes = [], results = [];
+                let fail = false;
+                window.fixtureInvoke = async (name, args) => {
+                  if (name === "snapshot") return JSON.parse(JSON.stringify(state));
+                  if (name === "nuvio_status") return {phase:"disconnected"};
+                  if (name === "perform") {
+                    const change = args.action;
+                    if (change.action !== "source_priority") throw new Error("Unexpected change");
+                    writes.push(change);
+                    if (fail) throw new Error("Fixture save failed");
+                    state.settings.source_priority = change.order;
+                    state.settings.prefer_playing = change.prefer_playing;
+                  }
+                  return {};
+                };
+                navigate("settings","connections");
+                await refresh();
+                const editor = $("priority-editor"), list = $("priority-list");
+                const names = () => [...list.querySelectorAll("span")].map(node => node.textContent).join(",");
+                const open = () => { editor.open = true; editor.dispatchEvent(new Event("toggle")); };
+                const save = async () => {
+                  $("priority-save").click();
+                  for (let i = 0; savingPriority && i < 20; i++) await new Promise(done => setTimeout(done, 0));
+                  if (savingPriority) throw new Error("Save did not finish");
+                };
+                open();
+                for (const language of ["en","es","fr","vi"]) {
+                  state.settings.ui_language = language;
+                  await refresh();
+                  if (list.children.length !== 6 || names() !== initial.join(",")) throw new Error("Unexpected priority order");
+                  const moves = list.querySelectorAll("button");
+                  if (!moves[0].disabled || !moves[11].disabled || moves[2].getAttribute("aria-label") !== "Plex · " + t("Move up")) throw new Error("Incorrect accessible names or boundaries");
+                  if ($("settings").scrollWidth > $("settings").clientWidth + 1) throw new Error("Priority overflow "+language);
+                  results.push(language+" priority labels, boundaries and width OK");
+                }
+                const up = list.querySelectorAll("button")[2];
+                up.focus();
+                up.click();
+                $("prefer-playing").click();
+                const moved = document.activeElement;
+                if (moved !== list.querySelectorAll("button")[1]) throw new Error("Focus lost moving to the top");
+                await refresh();
+                if (document.activeElement !== moved || !names().startsWith("Plex,Nuvio") || writes.length || !$("prefer-playing").checked) throw new Error("Draft lost on refresh");
+                results.push("Keyboard focus and unsaved priorities survive a poll OK");
+                await save();
+                if (editor.open || document.activeElement !== editor.querySelector("summary") || state.settings.source !== "Kodi" || writes.length !== 1 || !state.settings.prefer_playing) throw new Error("Save affected manual source or lost focus");
+                open();
+                $("priority-reset").click();
+                if (names() !== initial.join(",") || $("prefer-playing").checked) throw new Error("Reset did not restore defaults");
+                $("priority-cancel").click();
+                open();
+                if (writes.length !== 1 || !names().startsWith("Plex,Nuvio") || !$("prefer-playing").checked) throw new Error("Cancel saved a reset");
+                results.push("Priority save, reset, cancel and manual source isolation OK");
+                Object.assign(state.settings, {source:null, snooze:{kind:"until_next_title"}});
+                await refresh();
+                if ($("priority-warning").hidden) throw new Error("Missing title snooze warning");
+                $("priority-reset").click();
+                fail = true;
+                await save();
+                if (!editor.open || $("priority-save").disabled || names() !== initial.join(",") || !$("priority-result").textContent) throw new Error("Lost draft after failure");
+                fail = false;
+                await save();
+                if (editor.open || state.settings.source_priority.join(",") !== initial.join(",") || state.settings.prefer_playing) throw new Error("Reset retry failed");
+                results.push("Snooze warning, failed priority save and retry OK");
+                return results.join('\\n');
+                """, arguments: [:], in: nil, contentWorld: .page)
+                print(priority ?? "")
                 exit(0)
             } catch { print(error); exit(1) }
         }

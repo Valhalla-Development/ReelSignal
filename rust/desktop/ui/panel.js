@@ -310,7 +310,8 @@ function needsNuvioState({ playback, settings, services }) {
 
 function displayedSource({playback, settings, services}) {
   return playback?.source ?? settings.source ??
-    ["Plex", "Jellyfin", "Emby", "Kodi", "Trakt"].find(service => services[service]?.connected) ??
+    settings.source_priority?.find(source => services[source]?.issue) ??
+    (settings.source_priority || ["Plex", "Jellyfin", "Emby", "Kodi", "Trakt"]).find(service => services[service]?.connected) ??
     Object.keys(services).find(service => services[service].connected) ??
     (nuvio.phase !== "disconnected" ? "Nuvio" : undefined);
 }
@@ -423,6 +424,7 @@ function preferences() {
   const { services, settings, keys, quick_code: quick, startup_issue: issue, demo } = snapshot;
   $("source-picker").hidden = false;
   $("select-source").value = settings.source || "";
+  renderPriority();
   renderVisibility();
   $("discord-test").disabled = demo || discordTesting;
   renderPresencePreview();
@@ -1188,6 +1190,112 @@ $("copy-diagnostics").addEventListener("click", async () => {
     feedback("diagnostics-result", String(error), "error");
   }
 });
+const defaultPriority = ["Nuvio", "Plex", "Jellyfin", "Emby", "Kodi", "Trakt"];
+let priorityDraft;
+let savingPriority = false;
+
+function savedPriority() {
+  return {
+    order: snapshot.settings.source_priority ?? defaultPriority,
+    prefer_playing: Boolean(snapshot.settings.prefer_playing),
+  };
+}
+
+function renderPriority() {
+  if (!snapshot || !$("priority-editor").open) return;
+  const saved = savedPriority();
+  const current = priorityDraft ?? saved;
+  const list = $("priority-list");
+  const signature = JSON.stringify([current.order, uiLanguage, savingPriority]);
+  // A provider update must not replace the button under a keyboard user's focus.
+  if (list.dataset.signature !== signature) {
+    list.dataset.signature = signature;
+    list.replaceChildren(...current.order.map((name, index) => {
+      const row = document.createElement("li");
+      const controls = document.createElement("div");
+      controls.className = "action-row";
+      const provider = document.createElement("span");
+      provider.textContent = name;
+      controls.append(provider);
+      for (const step of [-1, 1]) {
+        const move = document.createElement("button");
+        const direction = t(step < 0 ? "Move up" : "Move down");
+        move.type = "button";
+        move.textContent = step < 0 ? "↑" : "↓";
+        move.title = direction;
+        move.setAttribute("aria-label", name + " · " + direction);
+        move.disabled = savingPriority || !current.order[index + step];
+        move.addEventListener("click", () => movePriority(index, step));
+        controls.append(move);
+      }
+      row.append(controls);
+      return row;
+    }));
+  }
+  text("priority-hint", snapshot.settings.source
+    ? "This order only applies when Presence Source is Automatic."
+    : "Move your preferred services to the top. Save to apply.");
+  $("prefer-playing").checked = current.prefer_playing;
+  text("priority-rule", current.prefer_playing
+    ? "Use the highest playing service, then the highest paused service."
+    : "Use the first service with playback, even if paused.");
+  $("priority-warning").hidden = Boolean(snapshot.settings.source) ||
+    snapshot.settings.snooze?.kind !== "until_next_title" || snapshot.snooze_needs_resume;
+  for (const id of ["prefer-playing", "priority-reset", "priority-cancel"]) $(id).disabled = savingPriority;
+  $("priority-save").disabled = savingPriority || JSON.stringify(current) === JSON.stringify(saved);
+}
+
+// Reordering is a draft. Publishing every intermediate move could switch
+// titles on Discord or end an until-next-title snooze before the user saves.
+function movePriority(index, step) {
+  if (savingPriority) return;
+  const current = priorityDraft ?? savedPriority();
+  const order = [...current.order];
+  const next = index + step;
+  if (!order[next]) return;
+  [order[index], order[next]] = [order[next], order[index]];
+  priorityDraft = { ...current, order };
+  renderPriority();
+  const buttons = $("priority-list").children[next].querySelectorAll("button");
+  const preferred = buttons[step < 0 ? 0 : 1];
+  (preferred.disabled ? buttons[step < 0 ? 1 : 0] : preferred).focus();
+  text("priority-result", order[next] + " · " + t("Position") + " " + (next + 1) + " / " + order.length);
+}
+
+$("priority-editor").addEventListener("toggle", renderPriority);
+$("prefer-playing").addEventListener("change", event => {
+  priorityDraft = { ...(priorityDraft ?? savedPriority()), prefer_playing: event.target.checked };
+  text("priority-result", "");
+  renderPriority();
+});
+$("priority-reset").addEventListener("click", () => {
+  priorityDraft = { order: defaultPriority, prefer_playing: false };
+  text("priority-result", "Default order restored in the editor.");
+  renderPriority();
+});
+function closePriority() {
+  priorityDraft = undefined;
+  text("priority-result", "");
+  const editor = $("priority-editor");
+  const returnFocus = editor.open && page === "settings" && activeTab === "connections";
+  editor.open = false;
+  if (returnFocus) editor.querySelector("summary").focus();
+}
+$("priority-cancel").addEventListener("click", closePriority);
+$("priority-save").addEventListener("click", async () => {
+  if (!priorityDraft || savingPriority) return;
+  const draft = priorityDraft;
+  savingPriority = true;
+  renderPriority();
+  const saved = await act(() => send("source_priority", draft));
+  savingPriority = false;
+  if (draft === priorityDraft) {
+    if (saved) closePriority();
+    else text("priority-result", "Could not save priority. Your edits are still here.");
+  }
+  renderPriority();
+});
+
 $("select-source").addEventListener("change", () => void act(() => send("source", { source: $("select-source").value || null })));
 for (const source of ["Plex", "Jellyfin", "Emby"]) {
   const select = $(source.toLowerCase() + "-device");
@@ -1346,6 +1454,8 @@ let lastOpenRequest;
 window.reelSignalPrepareOpen = (request) => {
   if (request === lastOpenRequest) return;
   lastOpenRequest = request;
+  priorityDraft = undefined;
+  text("priority-result", "");
   refreshNativeGlass();
   // Finish the view change while hidden. Native code waits for this measured height before showing.
   if (document.body.dataset.os === "linux") window.scrollTo?.(0, 0);

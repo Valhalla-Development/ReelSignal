@@ -5,6 +5,21 @@
 const ReelI18n = (() => {
   const languages = ["es", "fr", "vi"];
   const entries = {
+    "Automatic priority": ["Prioridad automática", "Priorité automatique", "Thứ tự ưu tiên tự động"],
+    "Prefer playing over paused": ["Priorizar la reproducción sobre la pausa", "Privilégier la lecture à la pause", "Ưu tiên đang phát hơn tạm dừng"],
+    "Reset to defaults": ["Restablecer valores predeterminados", "Rétablir les valeurs par défaut", "Khôi phục mặc định"],
+    "Save": ["Guardar", "Enregistrer", "Lưu"],
+    "Move up": ["Subir", "Monter", "Di chuyển lên"],
+    "Move down": ["Bajar", "Descendre", "Di chuyển xuống"],
+    "Position": ["Posición", "Position", "Vị trí"],
+    "A different title can end your current snooze.": ["Otro título puede poner fin a la suspensión actual.", "Un autre titre peut mettre fin à la suspension en cours.", "Việc chuyển sang phim khác có thể kết thúc thời gian tạm ngưng chia sẻ."],
+    "This order only applies when Presence Source is Automatic.": ["Este orden solo se aplica si la fuente de presencia es automática.", "Cet ordre ne s’applique que si la source de présence est automatique.", "Thứ tự này chỉ áp dụng khi nguồn trạng thái được đặt thành Tự động."],
+    "Move your preferred services to the top. Save to apply.": ["Sube tus servicios preferidos. Guarda para aplicar los cambios.", "Placez vos services préférés en tête. Enregistrez pour appliquer.", "Đưa dịch vụ ưu tiên lên đầu. Lưu để áp dụng."],
+    "Use the highest playing service, then the highest paused service.": ["Usa el primer servicio en reproducción o, en su defecto, el primero en pausa.", "Utiliser le premier service en lecture, sinon le premier en pause.", "Chọn dịch vụ đang phát đầu tiên, nếu không có thì chọn dịch vụ tạm dừng đầu tiên."],
+    "Use the first service with playback, even if paused.": ["Usa el primer servicio con reproducción, aunque esté en pausa.", "Utiliser le premier service en lecture, même en pause.", "Dùng dịch vụ phát đầu tiên, ngay cả khi đang tạm dừng."],
+    "Default order restored in the editor.": ["Se ha restablecido el orden predeterminado en el editor.", "Ordre par défaut rétabli dans l’éditeur.", "Đã khôi phục thứ tự mặc định trong trình chỉnh sửa."],
+    "Could not save priority. Your edits are still here.": ["No se pudo guardar la prioridad. Tus cambios siguen aquí.", "Enregistrement impossible. Vos modifications sont conservées ici.", "Không thể lưu thứ tự ưu tiên. Các thay đổi vẫn còn ở đây."],
+    "Include every playback service exactly once.": ["Incluye cada servicio de reproducción una sola vez.", "Incluez chaque service de lecture une seule fois.", "Mỗi dịch vụ phát phải xuất hiện đúng một lần."],
     "Show Link": ["Mostrar enlace", "Afficher le lien", "Hiện liên kết"],
     "Hide Link": ["Ocultar enlace", "Masquer le lien", "Ẩn liên kết"],
     "Choose Show Link and copy the link manually.": ["Selecciona Mostrar enlace y cópialo manualmente.", "Sélectionnez Afficher le lien et copiez-le manuellement.", "Chọn Hiện liên kết và sao chép thủ công."],

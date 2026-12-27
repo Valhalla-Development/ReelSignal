@@ -162,6 +162,14 @@ footer[data-page]:not([data-page=home]) .status { display: none; }
 .tab-content { display: grid; gap: 8px; min-width: 0; padding: 6px 0; }
 .tab-content > .stack { margin-top: 0; }
 #clear-playback { min-height: 30px; }
+#priority-list { display: grid; gap: 4px; padding-inline-start: 21px; margin: 0; }
+#priority-list li::marker { color: var(--secondary); font-variant-numeric: tabular-nums; }
+#priority-list span { flex: 1; font-weight: 600; }
+#priority-list button { min-inline-size: 34px; font-size: 14px; }
+#priority-reset { justify-self: start; }
+#priority-warning { color: var(--amber); }
+#priority-save { background: var(--accent); color: var(--accent-text); }
+#priority-result:empty { display: none; }
 .setting-card, .connection-card {
   min-width: 0; background: var(--surface); border: 1px solid var(--line);
   border-radius: 8px; padding: 9px;

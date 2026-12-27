@@ -263,6 +263,22 @@
           <label id="source-picker">Presence Source
             <select id="select-source"><option value="">Automatic</option><option>Trakt</option><option>Nuvio</option><option>Jellyfin</option><option>Plex</option><option>Emby</option><option>Kodi</option></select>
           </label>
+          <details id="priority-editor" class="setting-card">
+            <summary>Automatic priority</summary>
+            <div class="stack">
+              <small id="priority-hint"></small>
+              <ol id="priority-list" aria-label="Automatic priority"></ol>
+              <label class="check-row"><span>Prefer playing over paused</span><input id="prefer-playing" class="switch" type="checkbox" aria-describedby="priority-rule"></label>
+              <small id="priority-rule"></small>
+              <small id="priority-warning" hidden>A different title can end your current snooze.</small>
+              <button type="button" id="priority-reset" class="text-button">Reset to defaults</button>
+              <div class="action-row">
+                <button type="button" id="priority-cancel">Cancel</button>
+                <button type="button" id="priority-save" disabled>Save</button>
+              </div>
+              <small id="priority-result" role="status" aria-atomic="true"></small>
+            </div>
+          </details>
           <div id="discord-connection-card" class="connection-card" data-status="Checking" tabindex="-1">
             <strong>Discord</strong>
             <small id="discord-connection-state">Checking</small>

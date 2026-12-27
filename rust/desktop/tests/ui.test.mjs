@@ -422,6 +422,49 @@ test("active source wins on macOS for Nuvio alone or alongside other providers",
   assert.deepEqual(badge, { state: "Checking", label: "Nuvio" });
 });
 
+test("idle shortcut follows custom priority while playback and manual choices take precedence", () => {
+  const context = createContext({
+    nuvio: {phase:"disconnected"},
+    state: {settings:{source_priority:["Kodi", "Plex"]}, services:{Plex:{connected:true}, Kodi:{connected:true}}},
+  });
+  runInContext(script.match(/function displayedSource\([\s\S]*?\n\}/)[0], context);
+  const selected = () => runInContext("displayedSource(state)", context);
+  assert.equal(selected(), "Kodi");
+  context.state.services.Plex.issue = "unavailable";
+  assert.equal(selected(), "Plex");
+  context.state.settings.source = "Kodi";
+  assert.equal(selected(), "Kodi");
+  context.state.settings.source = null;
+  context.state.playback = {source:"Plex"};
+  assert.equal(selected(), "Plex");
+});
+
+test("priority save serializes one complete draft and does not close a reopened editor", async () => {
+  const nodes = {};
+  const writes = [];
+  let finish;
+  const context = createContext({
+    $: id => nodes[id] ??= {addEventListener(event, fn) { this[event] = fn; }},
+    snapshot: {settings:{source:"Plex"}}, text() {},
+    act: work => work(), send(action, payload) {
+      writes.push(JSON.parse(JSON.stringify({action, ...payload})));
+      return new Promise(resolve => { finish = resolve; });
+    },
+  });
+  runInContext(script.slice(script.indexOf("const defaultPriority ="), script.indexOf('$("select-source").addEventListener')), context);
+  nodes["priority-reset"].click();
+  nodes["prefer-playing"].change({target:{checked:true}});
+  assert.equal(writes.length, 0);
+  const first = nodes["priority-save"].click();
+  await nodes["priority-save"].click();
+  assert.deepEqual(writes, [{action:"source_priority", order:["Nuvio","Plex","Jellyfin","Emby","Kodi","Trakt"], prefer_playing:true}]);
+  runInContext("priorityDraft = undefined", context);
+  finish(true);
+  await first;
+  assert.equal(context.snapshot.settings.source, "Plex");
+  assert.equal(runInContext("savingPriority", context), false);
+});
+
 test("Nuvio presents a Connect button and keeps the bundled official icon", async () => {
   assert.match(html, /id="nuvio-row">\s*<img src="assets\/nuvio\.png" alt=""><div><strong>Nuvio<\/strong>/);
   assert.match(html, /id="nuvio-connect"[^>]*>Connect<\/button>/);
