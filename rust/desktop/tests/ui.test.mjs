@@ -658,7 +658,7 @@ test("Nuvio can search again without overlapping requests or overwriting manual 
   };
   let resolve, calls = 0;
   const context = createContext({
-    $: id => nodes[id], nuvioScanning: false,
+    $: id => nodes[id], nuvioScanning: false, nuvioBusy: false,
     text: (id, value) => { nodes[id].textContent = value; },
     invoke: () => { calls++; return new Promise(r => { resolve = r; }); },
     Option: class { constructor(label, value) { this.label = label; this.value = value; } },
@@ -680,6 +680,47 @@ test("Nuvio can search again without overlapping requests or overwriting manual 
   assert.equal(nodes["nuvio-device"].value, "10.42.0.20");
   assert.equal(nodes["nuvio-start"].disabled, false);
   assert.equal(tv.value, "10.42.0.33");
+  const replacement = { name: "Den", address: "10.42.0.20", interface: network.address };
+  for (const devices of [[replacement], [replacement], [replacement, {...replacement, address: "10.42.0.21"}]]) {
+    const scan = runInContext("discoverNuvio()", context);
+    resolve({interfaces:[network], devices});
+    await scan;
+    assert.equal(nodes["nuvio-device"].value, "");
+    assert.equal(nodes["nuvio-start"].disabled, true);
+  }
+  const labels = nodes["nuvio-device"].options.map(item => item.label);
+  assert.deepEqual(labels, ["Choose a playback device", "Den (10.42.0.20)", "Den (10.42.0.21)"]);
+  for (const node of Object.values(nodes)) {
+    node.addEventListener = function (name, handler) { this[name] = handler; };
+  }
+  runInContext(script.slice(script.indexOf('$("nuvio-interface").addEventListener'), script.indexOf('$("nuvio-copy").addEventListener')), context);
+  nodes["nuvio-device"].value = replacement.address;
+  nodes["nuvio-device"].change();
+  assert.equal(nodes["nuvio-start"].disabled, false);
+  const scan = runInContext("discoverNuvio()", context);
+  nodes["nuvio-manual"].open = true;
+  tv.value = "";
+  tv.name = "tv";
+  nodes["nuvio-form"].input({ target: tv });
+  resolve({interfaces:[network], devices:[replacement]});
+  await scan;
+  assert.equal(nodes["nuvio-device"].value, replacement.address);
+  assert.equal(tv.value, "");
+  assert.equal(nodes["nuvio-start"].disabled, true);
+  tv.value = "playback.local";
+  nodes["nuvio-form"].input({ target: tv });
+  assert.equal(nodes["nuvio-start"].disabled, false);
+  const pending = runInContext("discoverNuvio()", context);
+  assert.equal(nodes["nuvio-start"].disabled, true, "An old interface suggestion must wait for the rescan");
+  local.name = "local";
+  local.value = "computer.local";
+  nodes["nuvio-form"].input({ target: local });
+  assert.equal(nodes["nuvio-start"].disabled, false, "Fully manual addresses do not depend on discovery");
+  resolve({ interfaces: [], devices: [] });
+  await pending;
+  assert.equal(local.value, "computer.local");
+  assert.equal(tv.value, "playback.local");
+  assert.equal(nodes["nuvio-start"].disabled, false);
 });
 
 test("automatic server discovery leaves manual address unchanged and is single-flight", async () => {

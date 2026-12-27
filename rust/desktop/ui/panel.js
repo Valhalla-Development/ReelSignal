@@ -854,16 +854,22 @@ function renderNuvio() {
     "An IP address is in use. If it changes, reconnect Nuvio." : "");
   const link = $("nuvio-link");
   if (link.value !== (nuvio.link ?? "")) link.value = nuvio.link ?? "";
+  $("nuvio-copy").disabled = !nuvio.link || nuvioBusy;
 }
 
 function fillOptions(select, choices, emptyLabel) {
   select.replaceChildren();
   if (emptyLabel) select.add(new Option(t(emptyLabel), ""));
+  const counts = new Map();
+  for (const { name } of choices) counts.set(name, (counts.get(name) ?? 0) + 1);
   for (const choice of choices) {
-    const label = choice.kind ? choice.name + " (" + choice.kind + ")" : choice.name;
+    const detail = counts.get(choice.name) > 1 ? choice.address : choice.kind;
+    const label = detail ? choice.name + " (" + detail + ")" : choice.name;
     select.add(new Option(label, choice.address));
   }
 }
+
+let nuvioChoice;
 
 function selectedNuvioSettings() {
   const localFallback = $("nuvio-interface").value;
@@ -882,7 +888,7 @@ function suggestNuvioAddresses() {
   for (const [input, suggestion] of [[form.elements.local, local], [form.elements.tv, tv]]) {
     // Prefill Advanced with the same verified suggestions used by Connect,
     // without overwriting an intentionally edited address.
-    if (!input.value || input.value === input.dataset.suggested) {
+    if (!input.dataset.edited && (!input.value || input.value === input.dataset.suggested)) {
       input.value = suggestion;
       input.dataset.suggested = suggestion;
     }
@@ -890,18 +896,27 @@ function suggestNuvioAddresses() {
 }
 
 function syncNuvioStart() {
-  $("nuvio-start").disabled = nuvioScanning ||
-    (!$("nuvio-device").value && !$("nuvio-manual").open);
+  const { local, tv } = $("nuvio-form").elements;
+  const manual = $("nuvio-manual").open;
+  const ready = manual ? local.value.trim() && tv.value.trim() : $("nuvio-device").value;
+  // While discovery is pending, only a fully manual pair is independent of
+  // the previous scan's suggestions.
+  const independent = manual && local.dataset.edited && tv.dataset.edited;
+  $("nuvio-start").disabled = nuvioBusy || !ready || (nuvioScanning && !independent);
 }
 
 function selectNuvioInterface() {
   if (!nuvioNetworks) return;
   const address = $("nuvio-interface").value;
   const device = $("nuvio-device");
-  const previous = device.value;
   const devices = nuvioNetworks.devices.filter(item => item.interface === address);
-  fillOptions(device, devices, devices.length === 1 ? "" : "Choose a playback device");
-  if (devices.some(item => item.address === previous)) device.value = previous;
+  // Suggest a sole device initially. If a rescan replaces it, require an
+  // explicit selection even when only one device remains on the network.
+  if (nuvioChoice === undefined && devices.length === 1) nuvioChoice = devices[0];
+  const previous = nuvioChoice && devices.find(item => item.interface === nuvioChoice.interface &&
+    item.address === nuvioChoice.address && item.name === nuvioChoice.name && item.hostname === nuvioChoice.hostname);
+  fillOptions(device, devices, devices.length === 1 && previous ? "" : "Choose a playback device");
+  if (previous) device.value = previous.address;
   $("nuvio-device-choice").hidden = devices.length === 0;
   suggestNuvioAddresses();
   syncNuvioStart();
@@ -948,12 +963,24 @@ $("nuvio-connect").addEventListener("click", (event) => {
   if (nuvioDetailsOpen && nuvio.phase === "disconnected" && event.isTrusted) void discoverNuvio();
 });
 $("nuvio-search-again").addEventListener("click", () => void discoverNuvio());
-$("nuvio-interface").addEventListener("change", selectNuvioInterface);
+$("nuvio-interface").addEventListener("change", () => {
+  nuvioChoice = undefined;
+  selectNuvioInterface();
+});
 $("nuvio-device").addEventListener("change", () => {
+  nuvioChoice = nuvioNetworks.devices.find(item => item.interface === $("nuvio-interface").value &&
+    item.address === $("nuvio-device").value) ?? null;
   suggestNuvioAddresses();
   syncNuvioStart();
 });
 $("nuvio-manual").addEventListener("toggle", syncNuvioStart);
+$("nuvio-form").addEventListener("input", ({ target }) => {
+  if (target.name !== "local" && target.name !== "tv") return;
+  // Clearing a suggestion is also a manual edit. A pending scan should
+  // leave it empty until the user decides to enter another address.
+  target.dataset.edited = "true";
+  syncNuvioStart();
+});
 
 $("nuvio-copy").addEventListener("click", async () => {
   const link = $("nuvio-link");
@@ -991,15 +1018,20 @@ async function changeReceiver(button, work) {
 
 $("nuvio-form").addEventListener("submit", (event) => {
   event.preventDefault();
+  syncNuvioStart();
+  if ($("nuvio-start").disabled) return;
   const form = event.currentTarget;
   const settings = $("nuvio-manual").open ? values(form) : selectedNuvioSettings();
-  if (!nuvioScanning) void changeReceiver($("nuvio-start"), () => invoke("start_nuvio", settings));
+  void changeReceiver($("nuvio-start"), () => invoke("start_nuvio", settings));
 });
 $("nuvio-stop").addEventListener("click", (event) => {
   void changeReceiver(event.currentTarget, async () => {
     await invoke("stop_nuvio");
     feedback("nuvio-copy-result", "");
-    $("nuvio-form").reset();
+    const form = $("nuvio-form");
+    form.reset();
+    nuvioChoice = undefined;
+    for (const field of [form.elements.local, form.elements.tv]) delete field.dataset.edited;
     nuvioDetailsOpen = false;
     $("nuvio-connect").focus();
   });

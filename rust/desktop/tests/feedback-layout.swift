@@ -219,6 +219,37 @@ import WebKit
                   if (!form.hidden || button.getAttribute("aria-expanded") !== "false") throw new Error("Form did not collapse");
                   results.push(provider+" discovery preserves keyboard focus and explicit choice OK");
                 }
+                const network = {name:"Ethernet",address:"10.42.0.10"};
+                const device = {name:"Den",address:"10.42.0.20",interface:network.address};
+                let devices = [device];
+                window.fixtureInvoke = async name => {
+                  if (name !== "nuvio_network") throw new Error("Unexpected setup call "+name);
+                  return {interfaces:[network], devices};
+                };
+                document.getElementById("nuvio-connect").click();
+                const picker = document.getElementById("nuvio-device");
+                const start = document.getElementById("nuvio-start");
+                await discoverNuvio();
+                if (start.disabled || picker.value !== device.address) throw new Error("Sole Nuvio suggestion missing");
+                results.push("Nuvio suggests a single device without pairing OK");
+                devices = [{...device, name:"Living room"}];
+                await discoverNuvio();
+                if (!start.disabled || picker.value) throw new Error("Nuvio silently chose a replacement");
+                devices.push({...devices[0],address:"10.42.0.21"});
+                await discoverNuvio();
+                if (picker.options[1].text === picker.options[2].text) throw new Error("Nuvio duplicate devices indistinguishable");
+                picker.value = devices[1].address;
+                picker.dispatchEvent(new Event("change"));
+                await discoverNuvio();
+                if (start.disabled || picker.value !== devices[1].address) throw new Error("Lost explicit Nuvio selection");
+                results.push("Nuvio replacement and duplicate device selection OK");
+                document.getElementById("nuvio-manual").open = true;
+                const field = document.getElementById("nuvio-form").elements.tv;
+                field.value = "";
+                field.dispatchEvent(new Event("input", {bubbles:true}));
+                await discoverNuvio();
+                if (!start.disabled || field.value) throw new Error("Nuvio restored an intentionally cleared field");
+                results.push("Nuvio manual edits survive rescan OK");
                 return results.join('\\n');
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(connections ?? "")
