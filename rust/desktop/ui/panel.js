@@ -308,9 +308,13 @@ function needsNuvioState({ playback, settings, services }) {
   return !Object.entries(services).some(([name, service]) => name !== "Nuvio" && service.connected);
 }
 
-function displayedSource({playback, settings, services}) {
-  return playback?.source ?? settings.source ??
-    settings.source_priority?.find(source => services[source]?.issue) ??
+function displayedSource(state) {
+  const { playback, settings, services } = state;
+  if (playback || settings.source) return playback?.source ?? settings.source;
+  // The idle prompt and its shortcut must describe the same provider, even
+  // if a previous sign-in attempt left another service with an error.
+  if (needsNuvioState(state) && nuvio.phase !== "disconnected") return "Nuvio";
+  return settings.source_priority?.find(source => services[source]?.issue) ??
     (settings.source_priority || ["Plex", "Jellyfin", "Emby", "Kodi", "Trakt"]).find(service => services[service]?.connected) ??
     Object.keys(services).find(service => services[service].connected) ??
     (nuvio.phase !== "disconnected" ? "Nuvio" : undefined);

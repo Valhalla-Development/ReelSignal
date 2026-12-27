@@ -402,8 +402,12 @@ test("active source wins on macOS for Nuvio alone or alongside other providers",
   runInContext("playback()", fixture);
   assert.deepEqual(badge, { state: "SignedOut", label: "Playback" });
   fixture.nuvio.phase = "waiting_for_playback";
+  fixture.snapshot.services.Plex = {status:"Unavailable", connected:false, issue:"Sign-in failed"};
+  fixture.snapshot.settings.source_priority = ["Plex", "Nuvio", "Trakt"];
   runInContext("playback()", fixture);
   assert.deepEqual(badge, { state: "Checking", label: "Nuvio" });
+  assert.equal(runInContext("displayedSource(snapshot)", fixture), "Nuvio");
+  delete fixture.snapshot.settings.source_priority;
   fixture.nuvio.phase = "paired_idle";
   fixture.snapshot.services = { Nuvio: nuvio };
   runInContext("playback()", fixture);
@@ -427,7 +431,7 @@ test("idle shortcut follows custom priority while playback and manual choices ta
     nuvio: {phase:"disconnected"},
     state: {settings:{source_priority:["Kodi", "Plex"]}, services:{Plex:{connected:true}, Kodi:{connected:true}}},
   });
-  runInContext(script.match(/function displayedSource\([\s\S]*?\n\}/)[0], context);
+  runInContext(script.slice(script.indexOf("function needsNuvioState"), script.indexOf("function playback()")), context);
   const selected = () => runInContext("displayedSource(state)", context);
   assert.equal(selected(), "Kodi");
   context.state.services.Plex.issue = "unavailable";
