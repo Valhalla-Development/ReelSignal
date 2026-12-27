@@ -49,6 +49,7 @@ The Linux app needs WebKitGTK 4.1, a compatible desktop tray with a StatusNotifi
 1. Launch ReelSignal and Discord desktop on the same computer. Click the ReelSignal icon in the menu bar or system tray.
 2. Select **Set Up ReelSignal → Choose Playback Source**, or open **Settings → Connections**. To check playback privately first, turn off **Settings → General → Share on Discord** before connecting.
 3. Click **Connect** beside your service. Start a movie or episode and check that the title appears in ReelSignal.
+4. Open **Setup Guide** to check playback and Discord separately. Choose **Finish Setup** to dismiss the prompt. You can reopen the guide in **Settings → General**.
 
 | Service | Setup |
 | --- | --- |
@@ -60,6 +61,8 @@ The Linux app needs WebKitGTK 4.1, a compatible desktop tray with a StatusNotifi
 | Kodi | Connect to the web interface on a Kodi installation you control. ReelSignal only reads playback. |
 
 For Jellyfin, Emby and Kodi, choose a server you recognise under **Discovered servers**. If it is missing, use **Search Again** or enter its **Server URL**. Use HTTPS for remote servers. For local HTTP, enter the private IP address and port, such as `http://192.168.1.20:8096`.
+
+To remove a saved connection, choose **Disconnect** and confirm beside the service. Press **Esc** or choose **Cancel** to keep it. For Nuvio, open **Manage** first. Confirming revokes the private link.
 
 ### Which playback appears on Discord?
 
@@ -76,7 +79,8 @@ If the wrong title appears or Discord shows nothing, expand **Playback help** at
 ## Discord appearance and privacy
 
 - Choose System, Midnight, Daylight or Glass in **Settings → General**. Glass is available on supported macOS setups. The app supports English, Spanish, French and Vietnamese, with system-language detection.
-- Use **Share on Discord** to switch sharing off, or snooze for 30 minutes, an hour, or until the next title.
+- Use **Share on Discord** to switch sharing off. Click the Discord status at the bottom of the playback panel to snooze for 30 minutes, an hour, or until the next title.
+- The panel shows **Paused** when playback stops temporarily. If you hide paused playback, the lock and **Discord · Private** indicate that ReelSignal is withholding the paused activity.
 - **Settings → Advanced → Discord Presence** lets you preview the outgoing activity, test the connection and hide episode names, ratings or playback time. Discord controls the rendering of your profile.
 - Release builds include a TMDB credential for titles, artwork, episode information and ratings. An optional [OMDb API key](https://www.omdbapi.com/apikey.aspx) prefers IMDb movie ratings where available. See [artwork and ratings setup](https://reelsignal.valhalladev.org/#setup).
 - Want your own Discord application names and icons? Follow the [custom Discord applications guide](docs/custom-discord-apps.md).

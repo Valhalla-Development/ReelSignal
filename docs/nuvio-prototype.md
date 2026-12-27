@@ -17,7 +17,9 @@ Automatic discovery uses local network services and may not list every type of p
 
 ReelSignal prefers a verified system `.local` hostname, then a dedicated hostname it advertises on the network, then a private IP address if neither hostname is available. The saved port, pairing token and URL are retained across normal restarts and app updates. The receiver resolves saved hostnames again when network addresses change; it does not silently replace the installed link. A hostname requires working local network name resolution, and an IP-only connection may require a DHCP reservation. If discovery is blocked by guest Wi-Fi, network isolation, a VPN or a firewall, use a reachable local connection.
 
-The link is private. It uses HTTP within your LAN, only accepts requests from the paired playback device and includes a random pairing token. Never port-forward it or share the link publicly. **Disconnect** closes the receiver, revokes the pairing and clears playback. Reconnecting after intentionally disconnecting generates a new link that needs to be installed in Nuvio.
+The link is private. It uses HTTP within your LAN, only accepts requests from the paired playback device and includes a random pairing token. Never port-forward it or share the link publicly.
+
+To remove a pairing, open **Nuvio → Manage → Disconnect**. Confirming closes the receiver, revokes the pairing and clears playback. Choose **Cancel** or press **Esc** to keep the existing pairing. If you reconnect after disconnecting, install the new link in Nuvio.
 
 ## Playback and troubleshooting
 
