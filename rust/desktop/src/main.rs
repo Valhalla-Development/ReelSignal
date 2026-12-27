@@ -28,6 +28,15 @@ use url::Url;
 struct Presentation {
     generation: u32,
     pending: Option<u32>,
+    visible: bool,
+}
+
+impl Presentation {
+    fn set_visible(&mut self, visible: bool) -> bool {
+        // Native focus changes and close callbacks can both dismiss the same
+        // panel. Only start or stop webview polling on a real transition.
+        std::mem::replace(&mut self.visible, visible) != visible
+    }
 }
 
 fn prepare_panel(window: &tauri::WebviewWindow, toggle: bool) {
@@ -57,7 +66,21 @@ fn send_open_request(window: &tauri::WebviewWindow) {
 }
 
 fn notify_panel_visibility(window: &tauri::WebviewWindow, visible: bool) {
-    let _ = window.eval(format!("window.reelSignalPanelVisibility?.({visible})"));
+    let state = window.state::<std::sync::Mutex<Presentation>>();
+    if state.lock().unwrap().set_visible(visible) {
+        let _ = window.eval(format!("window.reelSignalPanelVisibility?.({visible})"));
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn hidden_tray_events_never_restart_webview_polling() {
+    let mut panel = Presentation::default();
+    let delivered: Vec<_> = [false, false, true, true, false, false, false, true]
+        .into_iter()
+        .filter(|visible| panel.set_visible(*visible))
+        .collect();
+    assert_eq!(delivered, [true, false, true]);
 }
 
 fn cancel_open(window: &tauri::WebviewWindow) {
@@ -118,20 +141,23 @@ fn present_panel(window: tauri::WebviewWindow, request: u32, height: u32) {
         macos::present(height);
         #[cfg(target_os = "linux")]
         {
+            use gtk::prelude::WidgetExt;
             let panel = window.state::<Panel>();
             if let Ok(gtk) = window.gtk_window() {
                 let anchor = *panel.anchor.lock().unwrap();
                 linux::panel::present(&gtk, linux_point(anchor), height as i32);
+                notify_panel_visibility(&window, gtk.is_visible());
             }
         }
         #[cfg(windows)]
         {
             let anchor = *window.state::<Panel>().anchor.lock().unwrap();
             windows_panel::place(&window, anchor, height);
-            let _ = window.show();
-            let _ = window.set_focus();
+            if window.show().is_ok() {
+                let _ = window.set_focus();
+                notify_panel_visibility(&window, window.is_visible().unwrap_or(true));
+            }
         }
-        notify_panel_visibility(&window, true);
     });
 }
 
@@ -334,13 +360,11 @@ fn open_presence_link(
 
 #[tauri::command]
 fn hide_panel(app: AppHandle) {
-    if let Some(window) = app.get_webview_window(PANEL) {
-        cancel_open(&window);
-    }
     #[cfg(target_os = "macos")]
     macos::hide(&app);
     #[cfg(not(target_os = "macos"))]
     if let Some(window) = app.get_webview_window(PANEL) {
+        cancel_open(&window);
         let _ = window.hide();
     }
 }

@@ -59,6 +59,7 @@ define_class!(
     unsafe impl NSPopoverDelegate for PopoverController {
         #[unsafe(method(popoverDidShow:))]
         fn popover_did_show(&self, _notification: &NSNotification) {
+            crate::notify_panel_visibility(&self.ivars().webview, true);
             // Enter the document at its root. Tab can still reach the first real control.
             let _ = self.ivars().webview.eval("document.getElementById('shell')?.focus({ preventScroll: true })");
         }
