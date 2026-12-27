@@ -82,6 +82,59 @@ test('a complete release routes Mac visitors to the exact universal installer',a
   assert.equal(elements['recommended-assets'].children.length,1);
   assert.equal(timers.size,0);
 });
+test('late CPU detection keeps the open chooser stable until keyboard dismissal',async()=>{
+  const release=make('v1.0.1');
+  let resolve;
+  const {elements,document}=page(async()=>({ok:true,json:async()=>[release]}),{
+    platform:'Win32',userAgentData:{getHighEntropyValues:()=>new Promise(done=>{resolve=done})},
+  });
+  await rendered();
+  const trigger=elements['hero-download'],menu=elements['download-menu'];
+  const rows=elements['recommended-assets'];
+  elements['quick-download'].handlers.click({preventDefault(){}});
+  assert.equal(menu.hidden,false);
+  const choices=[...rows.children];
+  assert.equal(choices.length,2);
+  resolve({architecture:'arm',bitness:'64',platform:'Windows'});
+  await rendered();
+  assert.equal(rows.children[0],choices[0]);
+  assert.equal(rows.children[1],choices[1]);
+  document.handlers.keydown({key:'Escape'});
+  assert.equal(trigger.focused,true);
+  assert.equal(trigger['aria-expanded'],'false');
+  assert.equal(menu.hidden,true);
+  assert.equal(elements['quick-download'].href,assetURL(release,ASSETS[2]));
+  trigger.handlers.click();
+  document.handlers.focusin({target:{closest:()=>null}});
+  assert.equal(menu.hidden,true);
+});
+test('universal and mobile downloads avoid unnecessary CPU identification',async()=>{
+  let requests=0;
+  for(const platform of ['MacIntel','iPhone']) {
+    const {elements}=page(async()=>({ok:true,json:async()=>[make('v1.0.1')]}),{
+      platform,userAgentData:{getHighEntropyValues:async()=>{requests++;return {}}},
+    });
+    await rendered();
+    assert.equal(elements['all-downloads'].open===true,platform==='iPhone');
+  }
+  assert.equal(requests,0);
+});
+test('each Linux package link names its CPU even outside its disclosure group',async()=>{
+  const {elements}=page(async()=>({ok:true,json:async()=>[make('v1.0.1')]}),{platform:'Linux'});
+  await rendered();
+  const links=[];
+  function visit(node) {
+    if(node.href) links.push(node);
+    node.children.forEach(visit);
+  }
+  visit(elements['recommended-assets']);
+  assert.equal(links.length,6);
+  for(const link of links) {
+    const [,detail]=link.children[0].children;
+    assert.match(detail.textContent,link.href.includes('aarch64')?/ARM64/:/x64/);
+    assert.equal(link.children[1]['aria-hidden'],'true');
+  }
+});
 test('Safari does not misidentify Apple Silicon as Intel',()=>{
   assert.deepEqual(detectPlatform('Mozilla Macintosh; Intel Mac OS X','MacIntel'),{os:'mac',arch:''});
 });

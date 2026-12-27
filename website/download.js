@@ -71,12 +71,12 @@ if (typeof module !== 'undefined') module.exports={ASSETS,detectPlatform,chooseA
 if (typeof document !== 'undefined') {
   const $=id=>document.getElementById(id);
   let detected=detectPlatform(navigator.userAgent,navigator.platform,navigator.userAgentData||{},navigator.maxTouchPoints);
+  let pendingPlatform=null;
   let currentRelease=null;
   let releaseState='loading';
   const previewOrigin=location.hostname==='127.0.0.1'?location.origin:null;
   const trigger=$('hero-download'), quick=$('quick-download'), menu=$('download-menu'), all=$('all-downloads');
   const recommended=$('recommended-assets'), other=$('asset-list');
-  const assetLabels={mac:'macOS',windows:'Windows',linux:'Linux'};
 
   function makeRow(asset) {
     const url=assetURL(currentRelease,asset,previewOrigin);
@@ -86,9 +86,13 @@ if (typeof document !== 'undefined') {
     else row.setAttribute('aria-disabled','true');
     const copy=document.createElement('span'); copy.className='entry-copy';
     const strong=document.createElement('strong'); strong.textContent=asset.os==='linux'?({deb:'Debian / Ubuntu',rpm:'Fedora',appimage:'Portable AppImage'}[asset.format]):asset.name;
-    const small=document.createElement('small'); small.textContent=asset.os==='linux'?({deb:'DEB package',rpm:'RPM package',appimage:'AppImage'}[asset.format]):asset.detail;
+    const small=document.createElement('small');
+    small.textContent=asset.os==='linux'
+      ? ({deb:'DEB package',rpm:'RPM package',appimage:'AppImage'}[asset.format])+' · '+(asset.arch==='aarch64'?'ARM64':'x64')
+      : asset.detail;
     copy.append(strong,small);
     const arrow=document.createElement('span');arrow.className='entry-arrow';arrow.textContent=url?'↓':'';
+    arrow.setAttribute('aria-hidden','true');
     row.append(copy,arrow);
     return row;
   }
@@ -113,7 +117,7 @@ if (typeof document !== 'undefined') {
   }
 
   function render() {
-    const detectedLabel=assetLabels[detected.os];
+    const detectedLabel=LABELS[detected.os];
     $('download-label').textContent=detectedLabel?'Download for '+detectedLabel:'Download ReelSignal';
     $('hero-platform').textContent='macOS · Windows · Linux';
     $('release-fallback').hidden=Boolean(currentRelease);
@@ -144,7 +148,7 @@ if (typeof document !== 'undefined') {
     other.replaceChildren();
     for(const os of ['mac','windows','linux']) {
       const rows=rest.filter(a=>a.os===os);
-      if(rows.length)other.append(makeGroup(assetLabels[os],rows));
+      if(rows.length)other.append(makeGroup(LABELS[os],rows));
     }
     if(!rec.length)all.open=true;
     $('release-note').textContent=currentRelease.local_preview&&!assetURL(currentRelease,ASSETS[0],previewOrigin)&&detected.os==='mac'?'Universal Mac installer will be available shortly.':'';
@@ -161,6 +165,11 @@ if (typeof document !== 'undefined') {
   function setOpen(open) {
     menu.hidden=!open; trigger.setAttribute('aria-expanded',String(open));
     if(open){positionMenu();menu.scrollTop=0;}
+    else if(pendingPlatform){
+      detected=pendingPlatform;
+      pendingPlatform=null;
+      render();
+    }
   }
   window.addEventListener('resize',()=>{if(!menu.hidden)positionMenu()});
   trigger.addEventListener('click',()=>setOpen(menu.hidden));
@@ -168,14 +177,28 @@ if (typeof document !== 'undefined') {
     if(quick.getAttribute('href')==='#download'){event.preventDefault();setOpen(true);}
   });
   $('nav-download').addEventListener('click',event=>{
-    event.preventDefault(); trigger.scrollIntoView({block:'center'}); setOpen(true); trigger.focus({preventScroll:true});
+    event.preventDefault(); trigger.scrollIntoView({block:'center',behavior:'instant'}); setOpen(true); trigger.focus({preventScroll:true});
   });
-  document.addEventListener('click',event=>{if(!event.target.closest('.download-control')&&!event.target.closest('#nav-download'))setOpen(false)});
+  function dismissOutside(event) {
+    if(!menu.hidden && !event.target.closest('.download-control, #nav-download')) setOpen(false);
+  }
+  document.addEventListener('click',dismissOutside);
+  document.addEventListener('focusin',dismissOutside);
   document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!menu.hidden){setOpen(false);trigger.focus()}});
   trigger.hidden=false;
   render();
-  if(navigator.userAgentData?.getHighEntropyValues) navigator.userAgentData.getHighEntropyValues(['architecture','bitness','platform'])
-    .then(hints=>{detected=detectPlatform(navigator.userAgent,navigator.platform,{...hints,mobile:navigator.userAgentData.mobile},navigator.maxTouchPoints);render()}).catch(()=>{});
+  if((detected.os==='windows' || detected.os==='linux') && navigator.userAgentData?.getHighEntropyValues) {
+    navigator.userAgentData.getHighEntropyValues(['architecture','bitness','platform']).then(hints=>{
+      const platform=detectPlatform(navigator.userAgent,navigator.platform,{...hints,mobile:navigator.userAgentData.mobile},navigator.maxTouchPoints);
+      if(platform.os===detected.os && platform.arch===detected.arch) return;
+      // Keep links and keyboard focus in place if detection finishes during a selection.
+      if(currentRelease && !menu.hidden) pendingPlatform=platform;
+      else {
+        detected=platform;
+        if(currentRelease) render();
+      }
+    }).catch(()=>{});
+  }
   async function fetchRelease(url) {
     const controller=new AbortController();
     const timeout=setTimeout(()=>controller.abort(),10000);
