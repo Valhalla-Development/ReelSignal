@@ -465,6 +465,78 @@ import WebKit
                 return "All six providers and source controls fit. Localized Jellyfin form retains method OK";
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(connectionLayout ?? "")
+                let safety = try await view.callAsyncJavaScript("""
+                const results = [], actions = [];
+                const state = structuredClone(snapshot);
+                state.services.Emby = {connected:true, status:"Connected"};
+                state.settings.ui_language = "en";
+                let receiver = { phase:"connected", link:"https://fixture.invalid/" };
+                let finish;
+                window.fixtureInvoke = async (name, args) => {
+                  if (name === "snapshot") return structuredClone(state);
+                  if (name === "nuvio_status") return structuredClone(receiver);
+                  if (name === "stop_nuvio") {
+                    actions.push("revoke");
+                    receiver = {phase:"disconnected"};
+                  }
+                  if (name === "perform") {
+                    actions.push(args.action.action);
+                    if (args.action.action === "disconnect") state.services[args.action.source] = {connected:false, status:"SignedOut"};
+                    if (args.action.action === "emby") {
+                      if (args.action.server !== "https://fixture.invalid") throw new Error("Missing destination");
+                      await new Promise(resolve => { finish = resolve; });
+                      throw "Try again";
+                    }
+                  }
+                  if (name === "discover_media_servers") return [];
+                };
+                const settle = async () => {
+                  for (let n = 0; n < 20 && (pending.size || nuvioBusy); n++) await new Promise(resolve=>setTimeout(resolve, 1));
+                  if (pending.size || nuvioBusy) throw new Error("Action did not settle");
+                };
+                await refresh();
+                const button = rows.get("Emby").querySelector(".connection");
+                button.click();
+                if (document.activeElement !== $("disconnect-cancel") || $("disconnect-confirm").hidden || actions.length) throw new Error("Unsafe disconnect default");
+                document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"}));
+                if (!$("disconnect-confirm").hidden || document.activeElement !== button || page !== "settings" || actions.length) throw new Error("Disconnect Escape");
+                button.click();
+                selectTab("general");
+                $("disconnect-accept").click();
+                if (actions.length || !$("disconnect-confirm").hidden) throw new Error("Stale confirmation");
+                selectTab("connections");
+                await refresh();
+                button.click();
+                $("disconnect-accept").click();
+                $("disconnect-accept").click();
+                await settle();
+                if (actions.join() !== "disconnect" || document.activeElement !== button || button.textContent !== "Connect") throw new Error("Disconnect was repeated or focus lost");
+                results.push("Disconnect requires confirmation, cancels on Escape and restores keyboard focus OK");
+                button.click();
+                const form = $("emby-form");
+                form.elements.server.value = "https://fixture.invalid";
+                form.dispatchEvent(new Event("submit", {cancelable:true}));
+                if (!finish || !form.inert || !button.disabled || $("plex-setup").inert) throw new Error("Busy form allowed edits or lost server");
+                finish();
+                await settle();
+                if (form.inert || button.disabled || form.hidden || $("emby-error").textContent !== "Try again" || actions.join() !== "disconnect,emby") throw new Error("Failed sign-in did not restore the form");
+                button.click();
+                results.push("Provider submission protects the active form and retains input for retry OK");
+                $("nuvio-connect").click();
+                $("nuvio-stop").click();
+                if (!$("disconnect-detail").textContent.includes("private link") || $("disconnect-detail").textContent.includes("fixture")) throw new Error("Revocation disclosure");
+                receiver.link = "https://fixture.invalid/changed";
+                await refresh();
+                $("disconnect-accept").click();
+                if (!$("disconnect-confirm").hidden || actions.includes("revoke")) throw new Error("Revoked different pairing");
+                $("nuvio-stop").click();
+                $("disconnect-accept").click();
+                await settle();
+                if (actions.join() !== "disconnect,emby,revoke" || document.activeElement !== $("nuvio-connect")) throw new Error("Receiver focus or revocation failed "+actions.join()+" "+document.activeElement.tagName+" "+document.activeElement.id+" "+nuvio.phase);
+                results.push("Nuvio confirms only the current link and restores focus after revocation OK");
+                return results.join('\\n');
+                """, arguments: [:], in: nil, contentWorld: .page)
+                print(safety ?? "")
                 exit(0)
             } catch { print(error); exit(1) }
         }

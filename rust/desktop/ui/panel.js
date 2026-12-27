@@ -43,6 +43,7 @@ function applyUiLanguage(choice) {
   const preferred = [snapshot?.system_locale, ...(navigator.languages || [navigator.language || "en"])].filter(Boolean);
   const language = localizer?.resolve(choice, preferred) || "en";
   if (uiLanguage === language) return;
+  closeDisconnect();
   uiLanguage = language;
   document.documentElement.lang = language;
   localizer?.apply(staticStrings, language);
@@ -177,6 +178,7 @@ function sizePanel() {
 }
 
 function selectTab(name, focus = false) {
+  closeDisconnect();
   if (name !== "connections") showNuvioLink(false);
   activeTab = name;
   for (const tab of tabs) {
@@ -196,6 +198,7 @@ function selectTab(name, focus = false) {
 }
 
 function navigate(view, tab = "general") {
+  closeDisconnect();
   if (view !== "settings") showNuvioLink(false);
   if (view === "settings" && page !== "settings") {
     nuvioDetailsOpen = false;
@@ -467,6 +470,7 @@ function preferences() {
   $("show-paused").checked = settings.show_paused;
   refreshMetadataFields(keys);
   renderNuvio();
+  if (disconnectSource && (demo || (disconnectSource !== "Nuvio" && !services[disconnectSource].connected))) closeDisconnect();
   if (services.Trakt.connected) $("trakt-form").hidden = true;
   renderTraktDevice();
   const discovered = snapshot.plex_servers || [];
@@ -497,17 +501,21 @@ function preferences() {
     const editing = name === "Plex" && !$("plex-setup").hidden ||
       name === "Trakt" && !$("trakt-form").hidden || name === "Jellyfin" && quick ||
       name === "Jellyfin" && !$("jellyfin-form").hidden || name === "Emby" && !$("emby-form").hidden || name === "Kodi" && !$("kodi-form").hidden;
-    button.textContent = t(pending.has(name) ? "Connecting…" :
+    button.textContent = t(pending.has(name) ? "Working…" :
       service.connected ? "Disconnect" : editing || waiting ? "Cancel" : "Connect");
     button.setAttribute("aria-label", button.textContent + " · " + name);
-    if (service.connected) button.removeAttribute("aria-expanded");
-    else button.setAttribute("aria-expanded", String(Boolean(editing)));
+    if (service.connected) {
+      // A browser approval can complete after a previous attempt failed.
+      if (button.hasAttribute("aria-expanded")) delete localErrors[name];
+      button.removeAttribute("aria-expanded");
+    } else button.setAttribute("aria-expanded", String(Boolean(editing)));
     button.disabled = pending.has(name) || demo;
-    if (name !== "Trakt") {
-      for (const submit of row.parentElement.querySelectorAll('button[type="submit"]')) {
-        submit.disabled = button.disabled;
-      }
-    }
+    // Inert keeps the submitted destination and credentials together without
+    // excluding any of the controls from FormData.
+    const setup = $(name === "Plex" ? "plex-setup" : name.toLowerCase() + "-form");
+    setup.inert = button.disabled;
+    if (pending.has(name)) setup.setAttribute("aria-busy", "true");
+    else setup.removeAttribute("aria-busy");
     const issue = name === "Trakt" ? snapshot.trakt_issue : name === "Jellyfin" ? snapshot.jellyfin_issue : null;
     notice(errors[name], localErrors[name] || issue || service.issue);
   }
@@ -528,7 +536,7 @@ function preferences() {
       select.replaceChildren(...options.map((choice) => new Option(choice.localize ? t(choice.name) : choice.name, choice.id)));
     }
     if (select.value !== selected) select.value = selected;
-    select.disabled = demo;
+    select.disabled = demo || pending.has(name);
   }
 }
 
@@ -636,6 +644,7 @@ async function readPanelState(poll = false) {
       if (JSON.stringify(previous) !== JSON.stringify(receiver)) {
         nuvio = receiver;
         if (["waiting_for_install", "waiting_for_playback"].includes(previous.phase) && ["connected", "paired_idle"].includes(nuvio.phase)) nuvioDetailsOpen = false;
+        if (disconnectSource === "Nuvio" && (!nuvioDetailsOpen || previous.link !== nuvio.link || nuvio.phase === "disconnected")) closeDisconnect();
         renderNuvio();
         if (!snapshot.playback && previous.phase !== nuvio.phase) playback();
       }
@@ -658,9 +667,28 @@ async function readPanelState(poll = false) {
   }
 }
 
+// Disabling an active form can leave keyboard focus on the document. Restore
+// it only if the user has stayed with this card in this panel presentation.
+function providerFocus(row, errorId) {
+  const opening = lastOpenRequest;
+  const card = row.closest("article");
+  const hadFocus = card.contains(document.activeElement);
+  return () => {
+    if (opening !== lastOpenRequest || page !== "settings" || activeTab !== "connections") return;
+    const lostFocus = document.activeElement === document.body;
+    if (!lostFocus && !card.contains(document.activeElement)) return;
+    if (hadFocus && (lostFocus || !document.activeElement.getClientRects().length)) {
+      row.querySelector(".connection").focus();
+    }
+    if (!$(errorId).hidden) $(errorId).scrollIntoView({ block: "nearest" });
+  };
+}
+
 async function act(work, provider) {
+  let restoreFocus;
   if (provider) {
     if (!snapshot || snapshot.demo || pending.has(provider)) return false;
+    restoreFocus = providerFocus(rows.get(provider), errors[provider]);
     pending.add(provider);
     delete localErrors[provider];
     preferences();
@@ -680,6 +708,7 @@ async function act(work, provider) {
     if (provider) {
       pending.delete(provider);
       preferences();
+      restoreFocus();
     }
   }
   return succeeded;
@@ -742,17 +771,46 @@ function closePlexSetup() {
   $("plex-form").reset();
 }
 
+let disconnectSource;
+function disconnectButton(source) {
+  return source === "Nuvio" ? $("nuvio-stop") : rows.get(source).querySelector(".connection");
+}
+
+function closeDisconnect(restoreFocus = false) {
+  if (!disconnectSource) return;
+  const button = disconnectButton(disconnectSource);
+  disconnectSource = undefined;
+  $("disconnect-confirm").hidden = true;
+  if (restoreFocus) button.focus();
+}
+
+function askDisconnect(source) {
+  if (disconnectSource === source) return closeDisconnect(true);
+  disconnectSource = source;
+  const button = disconnectButton(source);
+  const group = $("disconnect-confirm");
+  text("disconnect-title", t("Disconnect") + " · " + source);
+  text("disconnect-detail", source === "Nuvio"
+    ? "This revokes the private link. To reconnect, install a new link in Nuvio."
+    : "ReelSignal will forget this connection. You’ll need to set it up again to reconnect.");
+  button.closest("article").append(group);
+  group.hidden = false;
+  $("disconnect-cancel").focus();
+  group.scrollIntoView({ block: "nearest" });
+}
+
 for (const [source, row] of rows) {
   row.querySelector(".connection").addEventListener("click", () => {
     if (!snapshot || snapshot.demo || pending.has(source)) return;
     if (snapshot.services[source].connected) {
-      void act(() => send("disconnect", { source }), source);
+      askDisconnect(source);
       return;
     }
+    closeDisconnect();
     if (source === "Trakt") {
       const form = $("trakt-form");
       delete localErrors.Trakt;
-      form.hidden = !form.hidden;
+      form.hidden = snapshot.signing_in || !form.hidden;
       if (snapshot.signing_in) void act(() => send("cancel_trakt"), source);
       if (!form.hidden) form.querySelector("button").focus();
       preferences();
@@ -761,12 +819,12 @@ for (const [source, row] of rows) {
     if (source === "Plex") {
       const setup = $("plex-setup");
       delete localErrors.Plex;
-      if (!setup.hidden) {
+      if (!setup.hidden || snapshot.plex_signing_in) {
         closePlexSetup();
         void act(() => send("cancel_plex_pin"), source);
       } else {
         setup.hidden = false;
-        $("plex-sign-in").focus();
+        $($("plex-sign-in").hidden ? "plex-server" : "plex-sign-in").focus();
       }
       preferences();
       return;
@@ -892,6 +950,7 @@ function renderNuvio() {
   button.setAttribute("aria-expanded", String(nuvioDetailsOpen));
   button.disabled = nuvioBusy || snapshot.demo;
   $("nuvio-form").hidden = !nuvioDetailsOpen || running;
+  $("nuvio-form").inert = nuvioBusy;
   $("nuvio-pairing").hidden = !nuvioDetailsOpen || !running;
   $("nuvio-state").dataset.status = nuvio.phase === "connected" ? "Connected" :
     nuvio.phase === "unavailable" ? "Unavailable" : "Checking";
@@ -1015,6 +1074,7 @@ async function discoverNuvio() {
 }
 
 $("nuvio-connect").addEventListener("click", (event) => {
+  closeDisconnect();
   nuvioDetailsOpen = !nuvioDetailsOpen;
   notice("nuvio-error", "");
   renderNuvio();
@@ -1080,6 +1140,7 @@ $("nuvio-reveal").addEventListener("click", () => {
 
 async function changeReceiver(button, work) {
   if (nuvioBusy) return;
+  const restoreFocus = providerFocus($("nuvio-row"), "nuvio-error");
   nuvioBusy = true;
   button.disabled = true;
   notice("nuvio-error", "");
@@ -1096,6 +1157,7 @@ async function changeReceiver(button, work) {
     button.disabled = false;
     renderNuvio();
     syncNuvioStart();
+    restoreFocus();
   }
 }
 
@@ -1107,8 +1169,18 @@ $("nuvio-form").addEventListener("submit", (event) => {
   const settings = $("nuvio-manual").open ? values(form) : selectedNuvioSettings();
   void changeReceiver($("nuvio-start"), () => invoke("start_nuvio", settings));
 });
-$("nuvio-stop").addEventListener("click", (event) => {
-  void changeReceiver(event.currentTarget, async () => {
+$("nuvio-stop").addEventListener("click", () => askDisconnect("Nuvio"));
+$("disconnect-cancel").addEventListener("click", () => closeDisconnect(true));
+$("disconnect-accept").addEventListener("click", () => {
+  const source = disconnectSource;
+  if (!source || !snapshot || snapshot.demo) return;
+  closeDisconnect(true);
+  if (source !== "Nuvio") {
+    if (snapshot.services[source].connected) void act(() => send("disconnect", { source }), source);
+    return;
+  }
+  if (!nuvioDetailsOpen || nuvio.phase === "disconnected") return;
+  void changeReceiver($("nuvio-stop"), async () => {
     await invoke("stop_nuvio");
     feedback("nuvio-copy-result", "");
     const form = $("nuvio-form");
@@ -1116,7 +1188,6 @@ $("nuvio-stop").addEventListener("click", (event) => {
     nuvioChoice = undefined;
     for (const field of [form.elements.local, form.elements.tv]) delete field.dataset.edited;
     nuvioDetailsOpen = false;
-    $("nuvio-connect").focus();
   });
 });
 
@@ -1541,8 +1612,10 @@ $("discord-status").addEventListener("click", () => {
 });
 $("quit").addEventListener("click", () => void invoke("quit"));
 document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.isComposing) return;
   if (event.key === "Escape") {
-    if (page === "home") void invoke("hide_panel");
+    if (disconnectSource) closeDisconnect(true);
+    else if (page === "home") void invoke("hide_panel");
     else back();
   }
   if (event.key === "," && (event.metaKey || event.ctrlKey)) {

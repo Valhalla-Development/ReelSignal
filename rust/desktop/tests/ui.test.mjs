@@ -1010,6 +1010,7 @@ test("connection actions reject duplicate submissions through the final refresh"
   let attempts = 0;
   const context = createContext({
     pending, localErrors: {}, refreshInFlight: null, snapshot: {},
+    rows: new Map(), errors: {}, providerFocus: () => () => {},
     preferences() {}, refresh: () => new Promise(resolve => { finish = resolve; }),
     connect: () => { attempts++; return new Promise(resolve => { release = resolve; }); },
   });

@@ -306,6 +306,11 @@ h2 { font-size: .85rem; font-weight: 650; margin: 0 2px; color: var(--secondary)
 #quick-code { color: var(--accent); }
 #nuvio-pairing .action-row button { flex: 1; }
 #nuvio-stop { color: var(--red); }
+#disconnect-confirm {
+  display: grid; gap: 7px; padding: 10px; border-radius: 9px;
+  background: var(--panel); border: 1px solid var(--line);
+}
+#disconnect-accept { background: var(--red); color: var(--surface); border-color: transparent; }
 #snooze-form { margin-top: 0; padding-top: 8px; border-top: 1px solid var(--line); }
 #snooze-form button { justify-self: stretch; }
 .provider-card > :is(form, .stack) { margin-top: 0; }

@@ -189,6 +189,14 @@
           </details>
         </div>
         <div class="setting-card providers">
+          <div id="disconnect-confirm" role="group" aria-labelledby="disconnect-title" aria-describedby="disconnect-detail" hidden>
+            <strong id="disconnect-title"></strong>
+            <small id="disconnect-detail"></small>
+            <div class="action-row">
+              <button id="disconnect-cancel" type="button">Cancel</button>
+              <button id="disconnect-accept" type="button" aria-describedby="disconnect-title disconnect-detail">Disconnect</button>
+            </div>
+          </div>
           <article class="provider-card" aria-label="Trakt">
             <div class="service" data-service="Trakt">
               <img src="assets/trakt.svg" alt=""><div><strong>Trakt</strong><small id="trakt-state" class="provider-status">Signed out</small></div>
