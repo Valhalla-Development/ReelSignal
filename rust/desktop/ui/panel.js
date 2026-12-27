@@ -1016,31 +1016,35 @@ $("nuvio-form").addEventListener("input", ({ target }) => {
 
 $("nuvio-copy").addEventListener("click", async () => {
   const link = nuvio.link;
-  if (!link || nuvioBusy || $("nuvio-pairing").hidden) return;
+  const generation = visibilityGeneration;
+  const current = () => link && link === nuvio.link && generation === visibilityGeneration &&
+    !nuvioBusy && !$("nuvio-pairing").hidden && page === "settings" && activeTab === "connections";
+  if (!current()) return;
   let copied = false;
   try {
     await navigator.clipboard.writeText(link);
     copied = true;
   } catch {
-    if (link !== nuvio.link || nuvioBusy || $("nuvio-pairing").hidden || page !== "settings" || activeTab !== "connections") return;
-    // WebViews without Clipboard API support still need a selectable field.
-    // Keep it outside the visible layout and remove it before returning.
-    const field = document.createElement("input");
-    field.readOnly = true;
-    field.value = link;
-    field.className = "inline-feedback";
-    document.body.append(field);
+    if (!current()) return;
+    // Supply the value only to this copy command. Even a visually hidden
+    // input can announce the private link through assistive technology.
+    const onCopy = event => {
+      event.preventDefault();
+      if (event.clipboardData) {
+        event.clipboardData.setData("text/plain", link);
+        copied = true;
+      }
+    };
+    document.addEventListener("copy", onCopy, { once: true });
     try {
-      field.select();
-      copied = document.execCommand("copy");
+      copied = document.execCommand("copy") && copied;
     } catch {
       copied = false;
     } finally {
-      field.remove();
-      $("nuvio-copy").focus({ preventScroll: true });
+      document.removeEventListener("copy", onCopy);
     }
   }
-  if (link === nuvio.link && !nuvioBusy) feedback("nuvio-copy-result",
+  if (current()) feedback("nuvio-copy-result",
     copied ? "Private link copied." : "Choose Show Link and copy the link manually.", copied ? "success" : "");
 });
 $("nuvio-reveal").addEventListener("click", () => {

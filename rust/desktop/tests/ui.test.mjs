@@ -520,18 +520,38 @@ test("Nuvio explains each phase and only reveals the current private link on req
 test("copying a Nuvio link works while hidden and never exposes a revoked link on fallback", async () => {
   const copied = [];
   const hooks = {};
+  let copyHandler;
   const ctx = createContext({
+    visibilityGeneration: 1,
     page: "settings", activeTab: "connections", nuvioBusy: false, nuvio: {link: "fixture"},
     $: id => ({hidden:false, addEventListener(event, fn) { hooks[id] = fn; }}),
     navigator: {clipboard: { async writeText(link) { copied.push(link); }}},
+    document: {
+      addEventListener(name, handler) { assert.equal(name, "copy"); copyHandler = handler; },
+      removeEventListener(name, handler) { assert.equal(copyHandler, handler); copyHandler = undefined; },
+      execCommand(name) {
+        assert.equal(name, "copy");
+        copyHandler({preventDefault() {}, clipboardData:{setData(type, link) {
+          assert.equal(type, "text/plain");
+          copied.push(link);
+        }}});
+        return true;
+      },
+    },
     feedback() {},
   });
   runInContext(script.slice(script.indexOf('$("nuvio-copy").addEventListener'), script.indexOf("async function changeReceiver")), ctx);
   await hooks["nuvio-copy"]();
   assert.deepEqual(copied, ["fixture"]);
+  ctx.navigator.clipboard = undefined;
+  await hooks["nuvio-copy"]();
+  assert.deepEqual(copied, ["fixture", "fixture"]);
+  assert.equal(copyHandler, undefined);
+  ctx.navigator.clipboard = {async writeText() { ctx.visibilityGeneration++; throw new Error("panel hidden"); }};
+  await hooks["nuvio-copy"]();
   ctx.navigator.clipboard.writeText = async () => { ctx.nuvio.link = null; throw new Error("clipboard unavailable"); };
   await hooks["nuvio-copy"]();
-  assert.deepEqual(copied, ["fixture"]);
+  assert.deepEqual(copied, ["fixture", "fixture"]);
 });
 
 test("Clear Playback is first in General and disabled without active playback", () => {
