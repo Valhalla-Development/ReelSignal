@@ -245,6 +245,9 @@ test("a new native presentation resets navigation before reporting the Home size
     return tab;
   });
   element("shell").getBoundingClientRect = () => ({ height: element("home").hidden ? 470 : 243 });
+  for (const id of ["home", "settings", "log-viewer"]) {
+    element(id).scrollHeight = element(id).clientHeight = 120;
+  }
   const context = createContext({
     document: {
       body: { dataset: {} },

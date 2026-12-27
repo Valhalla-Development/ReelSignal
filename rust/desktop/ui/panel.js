@@ -84,10 +84,6 @@ for (const preference of [systemDark, reduceTransparency, highContrast]) {
 appearance();
 refreshNativeGlass();
 
-if (macos) {
-  $("shell").tabIndex = -1;
-}
-
 void invoke("app_version").then((version) => {
   displayedVersion = version;
   text("footer-version", t("Version") + " " + version);
@@ -165,13 +161,11 @@ function values(form) {
 
 function panelHeight() {
   const bounds = $("shell").getBoundingClientRect();
-  if (document.body.dataset.os === "linux") return Math.ceil(bounds.height + 1);
-  if (macos) {
-    const scroller = $(page === "settings" ? "settings" : page === "log" ? "log-viewer" : "home");
-    const overflow = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-    return Math.min(560, Math.ceil(bounds.bottom + overflow));
-  }
-  return Math.ceil(bounds.bottom + 1);
+  // The OS may cap the viewport at the work area. Measure the active page's
+  // natural height too, or the window cannot grow again from a short idle view.
+  const scroller = $(page === "log" ? "log-viewer" : page);
+  const overflow = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+  return Math.min(560, Math.ceil(bounds.height + overflow) + (macos ? 0 : 1));
 }
 
 function sizePanel() {
@@ -267,17 +261,21 @@ function renderDiscord() {
   const badge = $("discord-status");
   const detail = discordDetail(snapshot);
   const snooze = snoozeDetail(snapshot);
-  const title = t(!snapshot.settings.sharing ? "Discord paused" : snooze ? "Discord snoozed" : "Discord");
+  const paused = snapshot.playback?.paused_at != null && !snapshot.settings.show_paused;
+  const title = t(!snapshot.settings.sharing ? "Discord paused" : snooze ? "Discord snoozed" :
+    paused ? "Discord · Private" : "Discord");
   $("snooze-form").hidden = Boolean(snooze) || !snapshot.settings.sharing || snapshot.demo;
   $("resume-sharing").hidden = !snooze || snapshot.demo;
   const warning = snapshot.discord === "Unavailable";
-  badge.dataset.status = snapshot.discord;
+  badge.dataset.status = snapshot.discord === "Unavailable" || (!paused && !snooze && snapshot.settings.sharing)
+    ? snapshot.discord : "Private";
   const labelText = snapshot.settings.sharing && snapshot.settings.snooze?.kind === "timed"
     ? t("Discord snoozed") + " · " + snooze.replace(" " + t("remaining"), "")
     : title;
   const badgeLabel = badge.querySelector("span");
   if (badgeLabel.textContent !== labelText) badgeLabel.textContent = labelText;
-  const description = [title, snooze, t(snapshot.discord_issue), detail].filter(Boolean);
+  const description = [title, paused && snapshot.settings.sharing && !snooze ? t("Paused playback is hidden.") : "",
+    snooze, t(snapshot.discord_issue), detail].filter(Boolean);
   const label = [...new Set(description)].join(" · ");
   if (badge.title !== label) badge.title = label;
   if (badge.getAttribute("aria-label") !== label) badge.setAttribute("aria-label", label);
@@ -328,15 +326,20 @@ function playback() {
   const waiting = ["waiting_for_install", "waiting_for_playback", "paired_idle"].includes(nuvio.phase);
   const hasConnectedService = playbackConnected(services, settings.source);
   const pendingNuvio = needsNuvioState(snapshot) && (waiting || nuvio.phase === "unavailable");
-  $("connect-source").hidden = !pendingNuvio && hasConnectedService;
-  text("connect-source", pendingNuvio ? "Manage Nuvio" : "Connect a playback service");
+  const source = displayedSource(snapshot);
+  const unavailable = services[source]?.status === "Unavailable";
+  const firstRun = !demo && settings.setup_dismissed === false && !hasConnectedService && !pendingNuvio && !unavailable;
+  $("connect-source").hidden = firstRun || (!pendingNuvio && hasConnectedService && !unavailable);
+  text("connect-source", pendingNuvio ? "Manage Nuvio" : unavailable ? "Playback help" : "Connect a playback service");
   text("idle-text", pendingNuvio ? {
     waiting_for_install: "Finish Nuvio setup",
     waiting_for_playback: "Waiting for Nuvio playback",
     paired_idle: "Waiting for Nuvio playback",
     unavailable: "Nuvio receiver unavailable",
-  }[nuvio.phase] : message);
-  const source = displayedSource(snapshot);
+  }[nuvio.phase] : firstRun ? "Connect a playback service" : message);
+  notice("idle-hint", firstRun ? (settings.sharing ? "Share what you watch with friends on Discord." :
+    "Sharing is off. ReelSignal is not sending activity to Discord.") :
+    !pendingNuvio && hasConnectedService && !unavailable && message === "Nothing playing" ? "Start a movie or episode in your player." : "");
   const sourceState = pendingNuvio
     ? (waiting ? "Checking" : "Unavailable")
     : (services[source]?.status ?? "SignedOut");
@@ -351,13 +354,18 @@ function playback() {
       : "");
     const { content } = item;
     const displayTitle = displayPlaybackTitle(item, metadata);
+    $("playing").setAttribute("data-paused", String(item.paused_at != null));
+    text("watch-state", item.paused_at == null ? "Now watching" : "Paused");
     text("title", displayTitle);
-    const type = t(content.kind === "episode" ? "Series" : "Movie");
+    const type = content.kind === "episode" ? "S" + content.season + " E" + content.number : t("Movie");
     const rating = content.kind === "movie" && metadata.rating && ("★ " + metadata.rating.value.toFixed(1));
     text("subtitle", [item.year, type, item.source, rating].filter(Boolean).join(" · "));
-    notice("episode-detail", content.kind === "episode" ?
-      ["S" + content.season + " E" + content.number, content.title].filter(Boolean).join(" · ") : "");
-    $("active-link").setAttribute("aria-label", t("Open") + " " + displayTitle + " " + t("on") + " " + item.source);
+    const episode = content.kind === "episode" ? content.title : "";
+    notice("episode-detail", episode);
+    const fullTitle = [displayTitle, type, episode].filter(Boolean).join(" · ");
+    $("active-link").title = fullTitle;
+    $("active-link").setAttribute("aria-label", t(item.paused_at == null ? "Now watching" : "Paused") + " · " +
+      t("Open") + " " + fullTitle + " " + t("on") + " " + item.source);
     renderPoster(demo ? "assets/fixture-poster.png" : metadata.poster);
     clock();
   }
@@ -405,8 +413,8 @@ function clock() {
   progress.value = elapsed / duration;
   const position = timeLabel(elapsed);
   const length = timeLabel(duration);
-  text("elapsed", position + (current.paused_at == null ? " " + t("elapsed") : " · " + t("Paused")));
-  text("duration", length + " " + t("total"));
+  text("elapsed", position);
+  text("duration", length);
   progress.setAttribute("aria-valuetext", position + " " + t("of") + " " + length);
 }
 
@@ -1492,7 +1500,15 @@ function showConnection() {
   const button = source === "Nuvio" ? $("nuvio-connect") : rows.get(source)?.querySelector(".connection");
   button?.focus();
 }
-$("connect-source").addEventListener("click", showConnection);
+$("connect-source").addEventListener("click", () => {
+  const source = snapshot && displayedSource(snapshot);
+  if (source && source !== "Nuvio" && snapshot.services[source]?.status === "Unavailable") {
+    navigate("settings", "connections");
+    $("help-provider").value = source;
+    focusHelpTarget("connections", $("playback-help"));
+    renderPlaybackHelp();
+  } else showConnection();
+});
 $("source-status").addEventListener("click", showConnection);
 $("discord-status").addEventListener("click", () => {
   navigate("settings", "connections");
@@ -1545,8 +1561,13 @@ window.reelSignalPrepareOpen = (request) => {
   $("playing").hidden = true;
   $("idle").hidden = false;
   $("connect-source").hidden = true;
+  $("idle-hint").hidden = true;
+  $("first-run-setup").hidden = true;
+  $("idle-icon").setAttribute("href", "#status-clock");
   text("idle-text", "Checking playback…");
-  renderDiscord();
+  $("home-discord-warning").hidden = true;
+  status($("source-status"), "Checking", "Playback");
+  status($("discord-status"), "Checking", "Discord");
   if (refreshInFlight) void refreshInFlight.then(refresh);
   else void refresh();
   height = panelHeight();
@@ -1554,10 +1575,9 @@ window.reelSignalPrepareOpen = (request) => {
 };
 const panelSizeObserver = new ResizeObserver(sizePanel);
 panelSizeObserver.observe($("shell"));
-if (macos) {
-  // Observe content, not only the viewport-capped shell, so playback/warnings can grow Home.
-  for (const id of ["playing", "idle", "first-run-setup", "home-discord-warning", "general", "connections", "advanced", "log-text"]) panelSizeObserver.observe($(id));
-}
+// Observe content, not only the viewport-capped shell, so playback/warnings can grow Home.
+for (const id of ["playing", "idle", "first-run-setup", "home-discord-warning", "home-error",
+  "general", "connections", "advanced", "app-issue", "settings-error", "log-text"]) panelSizeObserver.observe($(id));
 let refreshTimer;
 let visibilityGeneration = 0;
 window.reelSignalPanelVisibility = (visible) => {

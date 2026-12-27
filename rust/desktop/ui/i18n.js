@@ -5,6 +5,10 @@
 const ReelI18n = (() => {
   const languages = ["es", "fr", "vi"];
   const entries = {
+    "Discord · Private": ["Discord · Privado", "Discord · Privé", "Discord · Riêng tư"],
+    "Paused playback is hidden.": ["La reproducción en pausa está oculta.", "La lecture en pause est masquée.", "Nội dung tạm dừng đang bị ẩn."],
+    "Start a movie or episode in your player.": ["Inicia una película o un episodio en tu reproductor.", "Lancez un film ou un épisode dans votre lecteur.", "Phát một phim hoặc tập phim trên trình phát của bạn."],
+    "Share what you watch with friends on Discord.": ["Comparte lo que ves con tus amigos en Discord.", "Partagez ce que vous regardez avec vos amis sur Discord.", "Chia sẻ nội dung bạn xem với bạn bè trên Discord."],
     "Playing": ["En reproducción", "En lecture", "Đang phát"],
     "Playback help": ["Ayuda de reproducción", "Aide à la lecture", "Trợ giúp phát nội dung"],
     "Follow selection": ["Seguir selección", "Suivre la sélection", "Theo lựa chọn"],

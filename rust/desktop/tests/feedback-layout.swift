@@ -173,6 +173,19 @@ import WebKit
                 await measure("Playing");
                 state.playback.paused_at = 120;
                 await measure("Paused");
+                if ($("watch-state").textContent !== "Paused" || $("discord-status").dataset.status !== "Private") throw new Error("Hidden pause appeared to be shared");
+                state.settings.show_paused = true;
+                await refresh();
+                if ($("discord-status").dataset.status !== "Connected") throw new Error("Resume pause sharing did not restore connection");
+                results.push("Paused playback and Discord visibility are distinct OK");
+                const item = state.playback;
+                item.title = "The Woman in the House Across the Street from the Girl in the Window";
+                item.content = {kind:"episode", season:4, number:118, title:"Les extraordinaires aventures de la famille Wiśniewska-Kowalczyk"};
+                await refresh();
+                for (const value of [item.title, item.content.title, "S4 E118"]) {
+                  if (!$("active-link").title.includes(value) || !$("active-link").getAttribute("aria-label").includes(value)) throw new Error("Clipped title unavailable");
+                }
+                results.push("Full long titles available by tooltip and accessible name OK");
                 return results.join('\\n');
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(polling ?? "")

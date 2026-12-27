@@ -26,10 +26,10 @@
     <symbol id="sliders" viewBox="0 0 24 24"><path d="M3 6h5m4 0h9M3 12h10m4 0h4M3 18h5m4 0h9"/><circle cx="10" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></symbol>
     <symbol id="file" viewBox="0 0 24 24"><path d="M6 3h8l4 4v14H6ZM14 3v5h4M9 12h6m-6 4h6"/></symbol>
   </svg>
-  <main id="shell">
+  <main id="shell" tabindex="-1">
     <header class="toolbar">
       <button id="back-button" class="icon-button" aria-label="Back" hidden><svg><use href="#back"/></svg></button>
-      <svg id="wordmark" class="icon wordmark"><use href="#tv"/></svg>
+      <svg id="wordmark" class="icon wordmark" aria-hidden="true"><use href="#tv"/></svg>
       <h1 id="heading">ReelSignal</h1>
       <button id="settings-button" class="icon-button" aria-label="Settings" title="Settings"><svg><use href="#settings-icon"/></svg></button>
     </header>
@@ -43,24 +43,23 @@
               <img id="poster-image" alt="" hidden>
             </span>
             <span class="description">
-              <span class="eyebrow">Now watching</span>
-              <span id="title" class="media-title"></span>
+              <span class="eyebrow"><i aria-hidden="true"></i><span id="watch-state">Now watching</span></span>
+              <span id="title" dir="auto" class="media-title"></span>
               <span id="subtitle" class="subtitle"></span>
-              <span id="episode-detail" class="subtitle" hidden></span>
+              <span id="episode-detail" dir="auto" class="subtitle" hidden></span>
             </span>
             <svg class="open-icon" aria-hidden="true"><use href="#external"/></svg>
           </button>
-          <small id="home-artwork-issue" hidden></small>
           <div class="progress">
             <progress id="played" aria-label="Playback progress" max="1" value="0"></progress>
-            <div class="progress-times">
-              <span id="elapsed"></span><span id="duration"></span>
-            </div>
+            <span id="elapsed"></span><span id="duration"></span>
           </div>
+          <small id="home-artwork-issue" hidden></small>
         </div>
         <div id="idle" class="idle">
-          <svg><use id="idle-icon" href="#link"/></svg>
-          <div><strong id="idle-text">Checking playback…</strong>
+          <span class="idle-symbol"><svg aria-hidden="true"><use id="idle-icon" href="#status-clock"/></svg></span>
+          <div><strong id="idle-text" role="status">Checking playback…</strong>
+            <small id="idle-hint" hidden></small>
             <button id="connect-source" class="text-button" hidden>Connect a playback service</button>
           </div>
         </div>
@@ -75,6 +74,7 @@
         <strong>Discord disconnected</strong>
         <small id="home-discord-detail"></small>
       </div>
+      <p id="home-error" class="error home-error" role="alert" hidden></p>
     </section>
 
     <section id="settings" hidden inert aria-label="Preferences">
@@ -400,9 +400,8 @@
         <span id="footer-version" hidden></span>
         <button id="source-status" class="status" data-status="Checking" title="Connections"><i></i><span>Playback</span></button>
         <button id="discord-status" class="status" data-status="Checking" title="Discord"><i></i><span>Discord</span></button>
-        <button id="quit" class="text-button" aria-label="Quit ReelSignal">Quit</button>
+        <button id="quit" class="text-button" aria-label="Quit ReelSignal"><svg aria-hidden="true"><use href="#power"/></svg>Quit</button>
     </footer>
-    <p id="home-error" class="error home-error" role="alert" hidden></p>
   </main>
 </body>
 </html>
