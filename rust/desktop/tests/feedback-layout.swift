@@ -162,7 +162,7 @@ import WebKit
                   for (let i = 0; i < 5; i++) await refresh(true);
                   changes += observer.takeRecords().length;
                   observer.disconnect();
-                  results.push(label + " · " + calls.length + " native calls, " + changes + " DOM mutations across five polls");
+                  results.push(label + " · " + calls.length + " native calls, " + changes + " DOM mutations across five polls OK");
                   const expectedCalls = label === "Idle" ? 10 : 5;
                   if (calls.length !== expectedCalls || changes > (label === "Playing" ? 15 : 0)) throw new Error(results.at(-1));
                   if (document.getElementById("home-error").textContent) throw new Error(document.getElementById("home-error").textContent);
@@ -176,6 +176,52 @@ import WebKit
                 return results.join('\\n');
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(polling ?? "")
+                let connections = try await view.callAsyncJavaScript("""
+                const previous = window.fixtureInvoke;
+                const actions = [];
+                window.fixtureInvoke = async (name, args) => {
+                  if (name === "discover_media_servers") return [{name:"Test", address:"https://fixture.invalid/"}];
+                  if (name === "perform") actions.push(args);
+                  return previous(name);
+                };
+                document.getElementById("trakt-form").hidden = true;
+                document.getElementById("source-status").click();
+                await refresh();
+                if (document.activeElement !== document.querySelector('[data-service=Plex] .connection')) throw new Error("Source shortcut missed the active provider");
+                const results = ["Source shortcut focused its provider OK"];
+                const buttons = document.querySelectorAll(".service .connection");
+                if (buttons.length !== 6) throw new Error("Missing connection action");
+                for (const language of ["en","es","fr","vi"]) {
+                  applyUiLanguage(language);
+                  preferences();
+                  for (const button of buttons) {
+                    const provider = button.closest("article").getAttribute("aria-label");
+                    if (!button.getAttribute("aria-label").includes(provider) || !button.getAttribute("aria-label").includes(t("Connect"))) throw new Error("Missing localized action for "+provider);
+                    if (!document.getElementById(button.getAttribute("aria-describedby"))) throw new Error("Missing connection status");
+                    if (!button.getAttribute("aria-controls").split(" ").every(id => document.getElementById(id))) throw new Error("Missing controlled form");
+                  }
+                  results.push(language+" provider names and status descriptions OK");
+                }
+                for (const provider of ["Jellyfin","Emby","Kodi"]) {
+                  const button = document.querySelector('[data-service='+provider+'] .connection');
+                  button.click();
+                  await Promise.resolve();
+                  const form = document.getElementById(provider.toLowerCase()+"-form");
+                  const picker = form.querySelector("[data-discovery-select]");
+                  if (button.getAttribute("aria-expanded") !== "true" || document.activeElement !== form.elements.server) throw new Error("Server entry focus lost");
+                  if (!(form.elements.server.compareDocumentPosition(picker) & Node.DOCUMENT_POSITION_FOLLOWING)) throw new Error("Unreachable discovery picker");
+                  if (picker.value || form.elements.server.value || picker.options.length !== 2) throw new Error("Unexpected server selection");
+                  picker.value = "https://fixture.invalid/";
+                  picker.dispatchEvent(new Event("change"));
+                  await discoverMedia(provider, form);
+                  if (picker.value !== "https://fixture.invalid/" || picker.value !== form.elements.server.value || actions.length) throw new Error("Server choice changed or submitted during search");
+                  button.click();
+                  if (!form.hidden || button.getAttribute("aria-expanded") !== "false") throw new Error("Form did not collapse");
+                  results.push(provider+" discovery preserves keyboard focus and explicit choice OK");
+                }
+                return results.join('\\n');
+                """, arguments: [:], in: nil, contentWorld: .page)
+                print(connections ?? "")
                 exit(0)
             } catch { print(error); exit(1) }
         }

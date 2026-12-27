@@ -124,8 +124,8 @@
         <div class="stack">
           <article class="provider-card" aria-label="Trakt">
             <div class="service" data-service="Trakt">
-              <img src="assets/trakt.svg" alt=""><div><strong>Trakt</strong><small class="provider-status">Signed out</small></div>
-              <button class="connection">Connect</button>
+              <img src="assets/trakt.svg" alt=""><div><strong>Trakt</strong><small id="trakt-state" class="provider-status">Signed out</small></div>
+              <button class="connection" aria-describedby="trakt-state" aria-controls="trakt-form">Connect</button>
             </div>
             <form id="trakt-form" hidden>
               <button id="trakt-browser-sign-in" type="submit">Sign In to Trakt</button>
@@ -178,14 +178,14 @@
           </article>
           <article class="provider-card" aria-label="Jellyfin">
             <div class="service" data-service="Jellyfin">
-              <img src="assets/jellyfin.svg" alt=""><div><strong>Jellyfin</strong><small class="provider-status">Signed out</small></div>
-              <button class="connection">Connect</button>
+              <img src="assets/jellyfin.svg" alt=""><div><strong>Jellyfin</strong><small id="jellyfin-state" class="provider-status">Signed out</small></div>
+              <button class="connection" aria-describedby="jellyfin-state" aria-controls="jellyfin-form quick-instructions">Connect</button>
             </div>
             <form id="jellyfin-form" hidden>
+              <label>Server URL <input name="server" placeholder="https://jellyfin.example.com" required></label>
               <label data-discovery-picker hidden>Discovered servers <select data-discovery-select></select></label>
               <small data-discovery-status role="status"></small>
               <button data-discovery-search type="button">Search Again</button>
-              <label>Server URL <input name="server" placeholder="https://jellyfin.example.com" required></label>
               <label>Sign-in method <select id="jellyfin-method" name="method"><option value="quick">Quick Connect</option><option value="password">Username and password</option></select></label>
               <div id="jellyfin-password" class="stack" hidden>
                 <label>Username <input name="username" autocomplete="username"></label>
@@ -193,7 +193,7 @@
               </div>
               <button id="jellyfin-submit" type="submit">Get Quick Connect Code</button>
             </form>
-            <div id="quick-instructions" class="stack" hidden>
+            <div id="quick-instructions" class="stack" role="status" hidden>
               <strong id="quick-code"></strong>
               <small>Enter this code in a signed-in Jellyfin client under Quick Connect.</small>
             </div>
@@ -202,13 +202,13 @@
           </article>
           <article class="provider-card" aria-label="Plex">
             <div class="service" data-service="Plex">
-              <img src="assets/plex.svg" alt=""><div><strong>Plex</strong><small class="provider-status">Signed out</small></div>
-              <button class="connection">Connect</button>
+              <img src="assets/plex.svg" alt=""><div><strong>Plex</strong><small id="plex-state" class="provider-status">Signed out</small></div>
+              <button class="connection" aria-describedby="plex-state" aria-controls="plex-setup">Connect</button>
             </div>
             <div id="plex-setup" class="stack" hidden>
               <button id="plex-sign-in" type="button">Sign In to Plex</button>
               <form id="plex-server-form" hidden>
-                <label>Plex Server <select id="plex-server"></select></label>
+                <label>Plex Server <select id="plex-server" required></select></label>
                 <button type="submit">Connect to Server</button>
               </form>
               <details id="plex-manual" class="advanced">
@@ -227,14 +227,14 @@
           </article>
           <article class="provider-card" aria-label="Emby">
             <div class="service" data-service="Emby">
-              <img src="assets/emby.png" alt=""><div><strong>Emby</strong><small class="provider-status">Signed out</small></div>
-              <button class="connection">Connect</button>
+              <img src="assets/emby.png" alt=""><div><strong>Emby</strong><small id="emby-state" class="provider-status">Signed out</small></div>
+              <button class="connection" aria-describedby="emby-state" aria-controls="emby-form">Connect</button>
             </div>
             <form id="emby-form" hidden>
+              <label>Server URL <input name="server" placeholder="https://emby.example.com" required></label>
               <label data-discovery-picker hidden>Discovered servers <select data-discovery-select></select></label>
               <small data-discovery-status role="status"></small>
               <button data-discovery-search type="button">Search Again</button>
-              <label>Server URL <input name="server" placeholder="https://emby.example.com" required></label>
               <label>Username <input name="username" autocomplete="username" required></label>
               <label>Password <input name="password" type="password" autocomplete="current-password"></label>
               <button type="submit">Sign In to Emby</button>
@@ -244,15 +244,15 @@
           </article>
           <article class="provider-card" aria-label="Kodi">
             <div class="service" data-service="Kodi">
-              <img src="assets/kodi.png" alt=""><div><strong>Kodi</strong><small class="provider-status">Signed out</small></div>
-              <button class="connection">Connect</button>
+              <img src="assets/kodi.png" alt=""><div><strong>Kodi</strong><small id="kodi-state" class="provider-status">Signed out</small></div>
+              <button class="connection" aria-describedby="kodi-state" aria-controls="kodi-form">Connect</button>
             </div>
             <form id="kodi-form" hidden>
               <small>Use an existing Kodi web interface that you control. ReelSignal only reads playback.</small>
+              <label>Server URL <input name="server" placeholder="http://192.168.1.20:8080" required></label>
               <label data-discovery-picker hidden>Discovered servers <select data-discovery-select></select></label>
               <small data-discovery-status role="status"></small>
               <button data-discovery-search type="button">Search Again</button>
-              <label>Server URL <input name="server" placeholder="http://192.168.1.20:8080" required></label>
               <label>Username <input name="username" autocomplete="username"></label>
               <label>Password <input name="password" type="password" autocomplete="current-password"></label>
               <button type="submit">Connect to Kodi</button>
@@ -262,7 +262,7 @@
           <label id="source-picker">Presence Source
             <select id="select-source"><option value="">Automatic</option><option>Trakt</option><option>Nuvio</option><option>Jellyfin</option><option>Plex</option><option>Emby</option><option>Kodi</option></select>
           </label>
-          <div id="discord-connection-card" class="connection-card" data-status="Checking">
+          <div id="discord-connection-card" class="connection-card" data-status="Checking" tabindex="-1">
             <strong>Discord</strong>
             <small id="discord-connection-state">Checking</small>
             <form id="snooze-form">

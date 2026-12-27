@@ -306,6 +306,13 @@ function needsNuvioState({ playback, settings, services }) {
   return !Object.entries(services).some(([name, service]) => name !== "Nuvio" && service.connected);
 }
 
+function displayedSource({playback, settings, services}) {
+  return playback?.source ?? settings.source ??
+    ["Plex", "Jellyfin", "Emby", "Kodi", "Trakt"].find(service => services[service]?.connected) ??
+    Object.keys(services).find(service => services[service].connected) ??
+    (nuvio.phase !== "disconnected" ? "Nuvio" : undefined);
+}
+
 function playback() {
   const { playback: item, metadata, message, services, settings, demo } = snapshot;
   $("playing").hidden = !item;
@@ -322,9 +329,7 @@ function playback() {
     paired_idle: "Waiting for Nuvio playback",
     unavailable: "Nuvio receiver unavailable",
   }[nuvio.phase] : message);
-  const source = item?.source ?? settings.source ?? (
-    ["Plex", "Jellyfin", "Emby", "Kodi", "Trakt"].find((service) => services[service]?.connected) ??
-    Object.keys(services).find((service) => services[service].connected)) ?? (pendingNuvio ? "Nuvio" : undefined);
+  const source = displayedSource(snapshot);
   const sourceState = pendingNuvio
     ? (waiting ? "Checking" : "Unavailable")
     : (services[source]?.status ?? "SignedOut");
@@ -398,6 +403,20 @@ function clock() {
   progress.setAttribute("aria-valuetext", position + " " + t("of") + " " + length);
 }
 
+function renderPlexServers(discovered) {
+  const select = $("plex-server");
+  const signature = JSON.stringify([uiLanguage, discovered]);
+  if (select.dataset.options === signature) return;
+  const previous = select.value;
+  const options = discovered.map(server => new Option(server.name, server.id));
+  if (discovered.length > 1 || (previous && !discovered.some(server => server.id === previous))) {
+    options.unshift(new Option(t("Choose a server"), ""));
+  }
+  select.replaceChildren(...options);
+  if (discovered.some(server => server.id === previous)) select.value = previous;
+  select.dataset.options = signature;
+}
+
 function preferences() {
   const { services, settings, keys, quick_code: quick, startup_issue: issue, demo } = snapshot;
   $("source-picker").hidden = false;
@@ -424,12 +443,7 @@ function preferences() {
   if (services.Trakt.connected) $("trakt-form").hidden = true;
   renderTraktDevice();
   const discovered = snapshot.plex_servers || [];
-  const plexServers = $("plex-server");
-  const selectedPlex = plexServers.value;
-  if ([...plexServers.options].map((option) => option.value).join("\n") !== discovered.map((server) => server.id).join("\n")) {
-    plexServers.replaceChildren(...discovered.map((server) => new Option(server.name, server.id)));
-    if (discovered.some((server) => server.id === selectedPlex)) plexServers.value = selectedPlex;
-  }
+  renderPlexServers(discovered);
   $("plex-server-form").hidden = discovered.length === 0;
   $("plex-sign-in").hidden = discovered.length > 0;
   $("plex-sign-in").disabled = snapshot.plex_signing_in || pending.has("Plex");
@@ -457,6 +471,9 @@ function preferences() {
       name === "Jellyfin" && !$("jellyfin-form").hidden || name === "Emby" && !$("emby-form").hidden || name === "Kodi" && !$("kodi-form").hidden;
     button.textContent = t(pending.has(name) ? "Connecting…" :
       service.connected ? "Disconnect" : editing || waiting ? "Cancel" : "Connect");
+    button.setAttribute("aria-label", button.textContent + " · " + name);
+    if (service.connected) button.removeAttribute("aria-expanded");
+    else button.setAttribute("aria-expanded", String(Boolean(editing)));
     button.disabled = pending.has(name) || demo;
     if (name !== "Trakt") {
       for (const submit of row.parentElement.querySelectorAll('button[type="submit"]')) {
@@ -654,10 +671,15 @@ async function discoverMedia(source, form) {
   status.textContent = t("Looking for servers on your local network…");
   try {
     const servers = await invoke("discover_media_servers", { source });
+    const previous = select.value;
     select.replaceChildren(new Option(t("Choose a server"), ""), ...servers.map(server =>
       new Option(server.name + " (" + server.address + ")", server.address)));
+    if (previous && form.elements.server.value === previous && servers.some(server => server.address === previous)) {
+      select.value = previous;
+    }
     picker.hidden = !servers.length;
-    status.textContent = servers.length ? "" : t("No servers found. Enter the server URL manually.");
+    status.textContent = servers.length ? t("Discovered servers") + " · " + servers.length :
+      t("No servers found. Enter the server URL manually.");
   } catch {
     status.textContent = t("No servers found. Enter the server URL manually.");
   } finally {
@@ -754,7 +776,8 @@ $("plex-sign-in").addEventListener("click", () => void act(() => send("plex_pin"
 $("plex-legacy-sign-in").addEventListener("click", () => void act(() => send("plex_pin", { legacy: true }), "Plex"));
 $("plex-server-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  void act(() => send("plex_select", { server: $("plex-server").value }), "Plex");
+  const server = $("plex-server").value;
+  if (server) void act(() => send("plex_select", { server }), "Plex");
 });
 $("plex-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -788,7 +811,9 @@ $("emby-form").addEventListener("submit", async (event) => {
 $("jellyfin-method").addEventListener("change", () => {
   const usePassword = $("jellyfin-method").value === "password";
   $("jellyfin-password").hidden = !usePassword;
-  if (!usePassword) $("jellyfin-form").elements.password.value = "";
+  const fields = $("jellyfin-form").elements;
+  fields.username.required = fields.password.required = usePassword;
+  if (!usePassword) fields.password.value = "";
   text("jellyfin-submit", usePassword ? "Sign In to Jellyfin" : "Get Quick Connect Code");
 });
 
@@ -810,6 +835,7 @@ function renderNuvio() {
   const button = $("nuvio-connect");
   $("nuvio-row").hidden = snapshot.demo;
   button.textContent = t(running ? "Manage" : nuvioDetailsOpen ? "Cancel" : "Connect");
+  button.setAttribute("aria-label", button.textContent + " · Nuvio");
   button.setAttribute("aria-expanded", String(nuvioDetailsOpen));
   button.disabled = nuvioBusy || snapshot.demo;
   $("nuvio-form").hidden = !nuvioDetailsOpen || running;
@@ -1200,9 +1226,18 @@ function back() {
   }
 }
 $("back-button").addEventListener("click", back);
-$("connect-source").addEventListener("click", () => navigate("settings", "connections"));
-$("source-status").addEventListener("click", () => navigate("settings", "connections"));
-$("discord-status").addEventListener("click", () => navigate("settings", "connections"));
+function showConnection() {
+  const source = snapshot && displayedSource(snapshot);
+  navigate("settings", "connections");
+  const button = source === "Nuvio" ? $("nuvio-connect") : rows.get(source)?.querySelector(".connection");
+  button?.focus();
+}
+$("connect-source").addEventListener("click", showConnection);
+$("source-status").addEventListener("click", showConnection);
+$("discord-status").addEventListener("click", () => {
+  navigate("settings", "connections");
+  $("discord-connection-card").focus();
+});
 $("quit").addEventListener("click", () => void invoke("quit"));
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape") {

@@ -714,8 +714,37 @@ test("automatic server discovery leaves manual address unchanged and is single-f
   await initial;
   assert.equal(form.elements.server.value, "https://manual.example");
   assert.equal(select.children[1].value, "http://192.168.0.10:8096/");
+  assert.equal(status.textContent, "Discovered servers · 1");
   assert.equal(picker.hidden, false);
   assert.equal(search.disabled, false);
+  select.value = form.elements.server.value = select.children[1].value;
+  const rescan = runInContext("discoverMedia('Jellyfin', form)", context);
+  resolve([{name: "Living room", address: "http://192.168.0.10:8096/"}]);
+  await rescan;
+  assert.equal(select.value, form.elements.server.value);
+});
+
+test("multiple Plex servers need an explicit choice that survives renames and reordering", () => {
+  const select = { value: "", dataset: {}, replaceChildren(...options) {
+    this.options = options;
+    this.value = options[0]?.value ?? "";
+  } };
+  const context = createContext({
+    $: () => select, uiLanguage: "en",
+    Option: class { constructor(label, value) { Object.assign(this, {label, value}); } },
+  });
+  runInContext(script.match(/function renderPlexServers\([\s\S]*?\n\}/)[0], context);
+  const first = {name:"First", id:"first"};
+  const second = {name:"Second", id:"second"};
+  context.renderPlexServers([first, second]);
+  assert.equal(select.value, "");
+  assert.match(html, /<select id="plex-server" required/);
+  select.value = second.id;
+  context.renderPlexServers([{...second, name:"New name"}, first]);
+  assert.equal(select.value, second.id);
+  assert.equal(select.options[1].label, "New name");
+  context.renderPlexServers([first]);
+  assert.equal(select.value, "");
 });
 
 test("connection actions reject duplicate submissions through the final refresh", async () => {
@@ -743,7 +772,7 @@ test("connection actions reject duplicate submissions through the final refresh"
 
 test("switching servers or leaving Jellyfin password sign-in clears the old password", () => {
   const form = {
-    elements: { server: { value: "https://first.example" }, password: { value: "fixture" } },
+    elements: { server: { value: "https://first.example" }, username: {}, password: { value: "fixture" } },
     querySelector: () => ({ addEventListener(name, handler) { form[name] = handler; } }),
   };
   const method = { value: "quick", addEventListener(name, handler) { this[name] = handler; } };
@@ -756,8 +785,15 @@ test("switching servers or leaving Jellyfin password sign-in clears the old pass
   form.change({ currentTarget: { value: "https://second.example" } });
   assert.equal(form.elements.password.value, "fixture");
   runInContext(script.slice(script.indexOf('$("jellyfin-method").addEventListener'), script.indexOf('$("jellyfin-form").addEventListener')), context);
+  method.value = "password";
+  method.change();
+  assert.equal(form.elements.username.required, true);
+  assert.equal(form.elements.password.required, true);
+  method.value = "quick";
   method.change();
   assert.equal(form.elements.password.value, "");
+  assert.equal(form.elements.username.required, false);
+  assert.equal(form.elements.password.required, false);
 });
 
 test("editing a server by hand clears masked credentials and outdated discovery selections", () => {
