@@ -163,6 +163,11 @@ impl Plex {
         &mut self,
         selected: Option<&str>,
     ) -> Result<Option<Playback>, Failure> {
+        let response = self.sessions().await?;
+        Ok(self.playback(response, selected).await)
+    }
+
+    async fn sessions(&mut self) -> Result<Response, Failure> {
         // Saved connections can predate the transport restriction.
         if !credentialed_server(&self.credential.server) {
             return Err(Failure::Input(SECURE_SERVER_REQUIRED));
@@ -172,21 +177,24 @@ impl Plex {
             .jwt
             .as_ref()
             .is_some_and(|auth| auth.refresh_at <= now())
+            && let Ok(response) = self.refresh_token(false).await
         {
-            let _ = self.refresh_token(false).await;
+            return Ok(response);
         }
-        let response = match self.fetch(&["status", "sessions"], &[]).await {
+        match self.fetch(&["status", "sessions"], &[]).await {
             Err(error)
                 if self.credential.jwt.is_some()
                     && (matches!(error, Failure::Unauthorized(_) | Failure::Network(_))
                         || matches!(&error, Failure::Http { status, .. } if status.as_u16() == 498)) =>
             {
                 self.refresh_token(matches!(error, Failure::Network(_)))
-                    .await?;
-                self.fetch(&["status", "sessions"], &[]).await?
+                    .await
             }
-            result => result?,
-        };
+            result => result,
+        }
+    }
+
+    async fn playback(&mut self, response: Response, selected: Option<&str>) -> Option<Playback> {
         let mut items: Vec<_> = response
             .container
             .items
@@ -227,10 +235,10 @@ impl Plex {
                 continue;
             }
             if let Some(playback) = self.item(item).await {
-                return Ok(Some(playback));
+                return Some(playback);
             }
         }
-        Ok(None)
+        None
     }
 
     /// Official Plex events are hints only. Reconcile the real sessions using
@@ -283,7 +291,7 @@ impl Plex {
         }
     }
 
-    async fn refresh_token(&mut self, prefer_other: bool) -> Result<(), Failure> {
+    async fn refresh_token(&mut self, prefer_other: bool) -> Result<Response, Failure> {
         if self
             .refresh_retry
             .is_some_and(|deadline| deadline > std::time::Instant::now())
@@ -305,43 +313,43 @@ impl Plex {
         )
         .await;
         let outcome = match result {
-            Ok(candidates) => {
-                let mut error = Failure::Network(NAME);
-                for credential in candidates.into_iter().take(4) {
-                    // Probe with the resource-scoped token from the official account
-                    // response, but do not replace the saved connection until it works.
-                    let candidate = Self::new(self.http.clone(), credential);
-                    match candidate.verify_connection().await {
-                        Ok(()) => {
-                            self.credential = candidate.credential;
-                            self.credential_dirty = true;
-                            self.refresh_retry = None;
-                            return Ok(());
-                        }
-                        Err(failure) => error = failure,
-                    }
-                }
-                Err(error)
-            }
+            Ok(candidates) => self.verify_refresh(candidates).await,
             Err(error) => Err(error),
         };
-        match outcome {
-            Ok(()) => Ok(()),
-            Err(error) => {
-                let delay = match &error {
-                    Failure::Http { retry_after, .. } => {
-                        retry_after.unwrap_or(std::time::Duration::from_secs(60))
-                    }
-                    _ => std::time::Duration::from_secs(60),
+        if let Err(error) = &outcome {
+            let delay = match error {
+                Failure::Http { retry_after, .. } => {
+                    retry_after.unwrap_or(std::time::Duration::from_secs(60))
                 }
-                .clamp(
-                    std::time::Duration::from_secs(60),
-                    std::time::Duration::from_secs(3600),
-                );
-                self.refresh_retry = Some(std::time::Instant::now() + delay);
-                Err(error)
+                _ => std::time::Duration::from_secs(60),
+            }
+            .clamp(
+                std::time::Duration::from_secs(60),
+                std::time::Duration::from_secs(3600),
+            );
+            self.refresh_retry = Some(std::time::Instant::now() + delay);
+        }
+        outcome
+    }
+
+    async fn verify_refresh(&mut self, candidates: Vec<Credentials>) -> Result<Response, Failure> {
+        let mut error = Failure::Network(NAME);
+        for credential in candidates.into_iter().take(4) {
+            // Probe with the resource-scoped token from the official account
+            // response, but do not replace the saved connection until it works.
+            // The verified session list is also the current playback sample.
+            let candidate = Self::new(self.http.clone(), credential);
+            match candidate.fetch(&["status", "sessions"], &[]).await {
+                Ok(response) => {
+                    self.credential = candidate.credential;
+                    self.credential_dirty = true;
+                    self.refresh_retry = None;
+                    return Ok(response);
+                }
+                Err(failure) => error = failure,
             }
         }
+        Err(error)
     }
 
     pub fn refreshed_credential(&self) -> Option<&Credentials> {
@@ -535,6 +543,38 @@ mod tests {
                 .iter()
                 .all(|request| { request.contains(&format!("x-plex-client-identifier: {id}")) })
         );
+    }
+
+    #[tokio::test]
+    async fn renewal_reuses_only_the_verified_servers_session_sample() {
+        let (rejected, first) = serve(&[("401 Unauthorized", "{}")]);
+        let (verified, second) = serve(&[(
+            "200 OK",
+            r#"{"MediaContainer":{"Metadata":[
+            {"type":"movie","Player":{"state":"playing","machineIdentifier":"tv"},"User":{"title":"other"},"title":"Private","duration":100000,"viewOffset":1000},
+            {"type":"movie","Player":{"state":"playing","machineIdentifier":"desktop"},"User":{"title":"viewer"},"title":"Ignored","duration":100000,"viewOffset":1000},
+            {"type":"movie","Player":{"state":"playing","machineIdentifier":"tv"},"User":{"title":"viewer"},"title":"Chosen","duration":100000,"viewOffset":1000}
+        ]}}"#,
+        )]);
+        let previous = Credentials::new(rejected.as_str(), "old", "viewer").unwrap();
+        let mut client = Plex::new(http_client(), previous);
+        let response = client
+            .verify_refresh(vec![
+                Credentials::new(rejected.as_str(), "rejected", "viewer").unwrap(),
+                Credentials::new(verified.as_str(), "new", "viewer").unwrap(),
+            ])
+            .await
+            .unwrap();
+        assert_eq!(client.refreshed_credential().unwrap().server, verified);
+        let item = client.playback(response, Some("tv")).await.unwrap();
+        assert_eq!(item.title, "Chosen");
+        assert_eq!(client.devices().len(), 2);
+        for (worker, token) in [(first, "rejected"), (second, "new")] {
+            let requests = worker.join().unwrap();
+            assert_eq!(requests.len(), 1);
+            assert!(requests[0].starts_with("GET /proxy/status/sessions HTTP"));
+            assert!(requests[0].contains(&format!("x-plex-token: {token}")));
+        }
     }
 
     #[tokio::test]
