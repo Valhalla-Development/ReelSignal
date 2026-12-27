@@ -6,7 +6,11 @@ pub mod trakt;
 
 use reqwest::{Client, Response, StatusCode};
 use serde::{Serialize, de::DeserializeOwned};
-use std::{collections::HashMap, hash::Hash, time::Duration};
+use std::{
+    collections::HashMap,
+    hash::Hash,
+    time::{Duration, Instant},
+};
 use thiserror::Error;
 use url::Url;
 
@@ -311,6 +315,87 @@ fn cache_put<K: Eq + Hash, V>(cache: &mut HashMap<K, V>, key: K, value: V) {
         cache.clear();
     }
     cache.insert(key, value);
+}
+
+// Retain just the catalogue IDs used for playback, even when a media server
+// includes many other providers in every session and library reply.
+#[derive(Clone, Default)]
+struct MediaIds {
+    imdb: Option<String>,
+    tmdb: Option<i64>,
+}
+
+impl MediaIds {
+    fn new(imdb: Option<&str>, tmdb: Option<&str>) -> Self {
+        Self {
+            imdb: imdb
+                .filter(|id| crate::valid_imdb_id(id))
+                .map(str::to_owned),
+            tmdb: tmdb.and_then(|id| id.parse().ok()).filter(|id| *id > 0),
+        }
+    }
+
+    fn agrees_with(&self, other: &Self) -> bool {
+        self.imdb
+            .as_ref()
+            .zip(other.imdb.as_ref())
+            .is_none_or(|(a, b)| a == b)
+            && self.tmdb.zip(other.tmdb).is_none_or(|(a, b)| a == b)
+    }
+}
+
+#[derive(Clone, Default)]
+struct MediaIdCache(HashMap<String, (MediaIds, Instant)>);
+
+impl MediaIdCache {
+    fn get(&mut self, key: &str, inline: &MediaIds) -> Option<MediaIds> {
+        // A library rematch can change the IDs without changing the local key.
+        if let Some((saved, expires)) = self.0.get(key)
+            && *expires > Instant::now()
+            && inline
+                .imdb
+                .as_ref()
+                .is_none_or(|id| saved.imdb.as_ref() == Some(id))
+            && inline.tmdb.is_none_or(|id| saved.tmdb == Some(id))
+        {
+            return Some(saved.clone());
+        }
+        if inline.imdb.is_some() && inline.tmdb.is_some() {
+            return Some(self.store(key, inline.clone(), Ok(MediaIds::default())));
+        }
+        None
+    }
+
+    fn store(
+        &mut self,
+        key: &str,
+        mut ids: MediaIds,
+        detail: Result<MediaIds, Failure>,
+    ) -> MediaIds {
+        // Retry temporary failures soon without delaying every playback poll.
+        let ttl = match detail {
+            Ok(extra) if ids.agrees_with(&extra) => {
+                ids.imdb = ids.imdb.or(extra.imdb);
+                ids.tmdb = ids.tmdb.or(extra.tmdb);
+                if ids.imdb.is_none() && ids.tmdb.is_none() {
+                    Duration::from_secs(60)
+                } else {
+                    Duration::from_secs(6 * 60 * 60)
+                }
+            }
+            Err(Failure::Http {
+                retry_after: Some(delay),
+                ..
+            }) => delay.clamp(Duration::from_secs(15), Duration::from_secs(3600)),
+            _ => Duration::from_secs(15),
+        };
+        cache_put(
+            &mut self.0,
+            key.to_owned(),
+            (ids.clone(), Instant::now() + ttl),
+        );
+        ids
+    }
 }
 
 #[cfg(test)]

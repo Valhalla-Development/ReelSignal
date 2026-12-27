@@ -1,16 +1,13 @@
 use super::{
-    Failure, PlaybackDevice, SECURE_SERVER_REQUIRED, append, cache_put, credentialed_server,
-    decode, discovery, remember_device, server_url, status_error,
+    Failure, MediaIdCache, MediaIds, PlaybackDevice, SECURE_SERVER_REQUIRED, append,
+    credentialed_server, decode, discovery, remember_device, server_url, status_error,
 };
 use crate::{Content, Playback, Source, now};
 use futures_util::{SinkExt, StreamExt};
 use reqwest::{Client, Method, StatusCode};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use std::{
-    collections::HashMap,
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 use tokio_tungstenite::{
     connect_async_with_config,
     tungstenite::{
@@ -20,7 +17,15 @@ use tokio_tungstenite::{
 use url::Url;
 use uuid::Uuid;
 
-type Ids = HashMap<String, String>;
+fn valid_item_id(id: &str) -> bool {
+    (1..=128).contains(&id.len())
+        && (Uuid::parse_str(id).is_ok() || id.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn same_item_id(left: &str, right: &str) -> bool {
+    left.eq_ignore_ascii_case(right)
+        || matches!((Uuid::parse_str(left), Uuid::parse_str(right)), (Ok(a), Ok(b)) if a == b)
+}
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -93,7 +98,20 @@ struct Item {
     parent_index_number: Option<i64>,
     production_year: Option<i64>,
     run_time_ticks: Option<i64>,
-    provider_ids: Option<Ids>,
+    provider_ids: Option<ProviderIds>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct ProviderIds {
+    imdb: Option<String>,
+    tmdb: Option<String>,
+}
+
+impl ProviderIds {
+    fn catalogue_ids(self) -> MediaIds {
+        MediaIds::new(self.imdb.as_deref(), self.tmdb.as_deref())
+    }
 }
 
 #[derive(Deserialize)]
@@ -109,7 +127,7 @@ pub struct Jellyfin {
     server: Url,
     device_id: String,
     credential: Option<Credentials>,
-    ids: HashMap<String, Ids>,
+    ids: MediaIdCache,
     devices: Vec<PlaybackDevice>,
     rediscover_at: Option<Instant>,
     credential_dirty: bool,
@@ -147,7 +165,7 @@ impl Jellyfin {
             server,
             device_id: Uuid::new_v4().to_string(),
             credential: None,
-            ids: HashMap::new(),
+            ids: MediaIdCache::default(),
             devices: Vec::new(),
             rediscover_at: None,
             credential_dirty: false,
@@ -169,7 +187,7 @@ impl Jellyfin {
             server: credential.server.clone(),
             device_id: credential.device_id.clone(),
             credential: Some(credential),
-            ids: HashMap::new(),
+            ids: MediaIdCache::default(),
             devices: Vec::new(),
             rediscover_at: None,
             credential_dirty: false,
@@ -523,7 +541,7 @@ impl Jellyfin {
                 item_name,
                 Content::Movie,
                 item.id.as_deref(),
-                item.provider_ids.unwrap_or_default(),
+                item.provider_ids.unwrap_or_default().catalogue_ids(),
                 item.production_year,
             ),
             "Episode" => (
@@ -534,7 +552,7 @@ impl Jellyfin {
                     title: Some(item_name),
                 },
                 item.series_id.as_deref(),
-                Ids::new(),
+                MediaIds::default(),
                 None,
             ),
             _ => return None,
@@ -542,18 +560,15 @@ impl Jellyfin {
         let sampled = now();
         let ids = self.external_ids(provider_item, inline).await;
         let mut link = append(&self.server, &["web", "index.html"]);
-        if let Some(id) = item.id.as_ref().filter(|id| {
-            !id.is_empty()
-                && (Uuid::parse_str(id).is_ok() || id.bytes().all(|b| b.is_ascii_hexdigit()))
-        }) {
+        if let Some(id) = item.id.as_ref().filter(|id| valid_item_id(id)) {
             link.set_fragment(Some(&format!("/details?id={id}")));
         }
         Some(Playback {
             source: self.source,
             title,
             year,
-            imdb: ids.get("Imdb").cloned(),
-            tmdb: ids.get("Tmdb").and_then(|id| id.parse().ok()),
+            imdb: ids.imdb,
+            tmdb: ids.tmdb,
             content,
             link,
             start: sampled - offset / 10_000_000,
@@ -563,35 +578,30 @@ impl Jellyfin {
         })
     }
 
-    async fn external_ids(&mut self, item: Option<&str>, mut inline: Ids) -> Ids {
-        let Some(item) =
-            item.filter(|_| !(inline.contains_key("Imdb") && inline.contains_key("Tmdb")))
-        else {
+    async fn external_ids(&mut self, item: Option<&str>, inline: MediaIds) -> MediaIds {
+        let Some(item) = item.filter(|id| valid_item_id(id)) else {
             return inline;
         };
-        if let Some(saved) = self.ids.get(item) {
-            return saved.clone();
+        if let Some(saved) = self.ids.get(item, &inline) {
+            return saved;
         }
-        let result: Result<Items, _> = self
-            .fetch(
+        let detail = self
+            .fetch::<Items>(
                 &["Items"],
                 &[("ids", item), ("fields", "ProviderIds")],
                 None,
             )
-            .await;
-        if let Ok(result) = result {
-            let detail = result
-                .items
-                .into_iter()
-                .next()
-                .and_then(|item| item.provider_ids)
-                .unwrap_or_default();
-            for (key, value) in detail {
-                inline.entry(key).or_insert(value);
-            }
-            cache_put(&mut self.ids, item.to_owned(), inline.clone());
-        }
-        inline
+            .await
+            .and_then(|result| {
+                // A server ignoring the ID filter may return unrelated items.
+                result
+                    .items
+                    .into_iter()
+                    .find(|entry| entry.id.as_deref().is_some_and(|id| same_item_id(id, item)))
+                    .map(|entry| entry.provider_ids.unwrap_or_default().catalogue_ids())
+                    .ok_or(Failure::Response(self.source.name()))
+            });
+        self.ids.store(item, inline, detail)
     }
 
     async fn fetch<T: DeserializeOwned>(
@@ -1019,7 +1029,7 @@ mod tests {
                 r#"[
               {"UserId":"other","NowPlayingItem":{"Name":"Ignore"}},
               {"UserId":"viewer","NowPlayingItem":{"Type":"Movie","Name":"Film","Id":"a0","RunTimeTicks":900000000,
-                "ProviderIds":{"Tmdb":"23","Imdb":"tt23"}},"PlayState":{"IsPaused":false,"PositionTicks":100000000}}
+                "ProviderIds":{"Tmdb":"23","Imdb":"tt0000023"}},"PlayState":{"IsPaused":false,"PositionTicks":100000000}}
             ]"#,
             ),
         ]);
@@ -1041,6 +1051,59 @@ mod tests {
         assert_eq!(playback.end - playback.start, 90);
         assert_eq!(playback.link.fragment(), Some("/details?id=a0"));
     }
+    #[tokio::test]
+    async fn movie_ids_follow_the_requested_item_and_back_off_failed_details() {
+        let movie = |imdb: &str| {
+            json!([{
+                "UserId":"viewer","NowPlayingItem":{"Id":"a0","Name":"Film","Type":"Movie",
+                "RunTimeTicks":900000000,"ProviderIds":{"Imdb":imdb}},
+                "PlayState":{"IsPaused":false,"PositionTicks":100000000}
+            }])
+            .to_string()
+        };
+        let (base, worker) = serve(&[
+            (
+                "200 OK",
+                r#"{"AccessToken":"fixture","User":{"Id":"viewer"}}"#,
+            ),
+            ("200 OK", &movie("tt1234567")),
+            (
+                "200 OK",
+                r#"{"Items":[{"Id":"a1","ProviderIds":{"Tmdb":"999"}},{"Id":"a0","ProviderIds":{"Tmdb":"42"}}]}"#,
+            ),
+            ("200 OK", &movie("tt7654321")),
+            ("503 Service Unavailable", "{}"),
+            ("200 OK", &movie("tt7654321")),
+            ("200 OK", &movie("tt7654321")),
+            (
+                "200 OK",
+                r#"{"Items":[{"Id":"a0","ProviderIds":{"Tmdb":"53"}}]}"#,
+            ),
+        ]);
+        let login = Jellyfin::sign_in(http_client(), base.as_str()).unwrap();
+        let credentials = login
+            .authenticate_password("viewer", "fixture")
+            .await
+            .unwrap();
+        let mut client = Jellyfin::new(http_client(), credentials);
+        assert_eq!(client.watching().await.unwrap().unwrap().tmdb, Some(42));
+        for _ in 0..2 {
+            let item = client.watching().await.unwrap().unwrap();
+            assert_eq!(item.imdb.as_deref(), Some("tt7654321"));
+            assert_eq!(item.tmdb, None);
+        }
+        client.ids.0.get_mut("a0").unwrap().1 = Instant::now();
+        assert_eq!(client.watching().await.unwrap().unwrap().tmdb, Some(53));
+        let requests = worker.join().unwrap();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.starts_with("GET /proxy/Items?ids=a0&"))
+                .count(),
+            3
+        );
+    }
+
     #[tokio::test]
     async fn jellyfin_password_episode_pause_seek_resume_and_stop() {
         let episode = |position: i64, paused: bool| {

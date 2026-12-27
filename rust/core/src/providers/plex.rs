@@ -1,11 +1,10 @@
 use super::{
-    Failure, PlaybackDevice, SECURE_SERVER_REQUIRED, append, cache_put, credentialed_server,
-    decode, remember_device, server_url, status_error,
+    Failure, MediaIdCache, MediaIds, PlaybackDevice, SECURE_SERVER_REQUIRED, append,
+    credentialed_server, decode, remember_device, server_url, status_error,
 };
 use crate::{Content, Playback, Source, now};
 use reqwest::{Client, StatusCode};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 use url::Url;
 
 #[path = "plex_account.rs"]
@@ -117,11 +116,16 @@ struct Guid {
     id: String,
 }
 
+fn catalogue_ids(guids: &[Guid]) -> MediaIds {
+    let find = |prefix: &str| guids.iter().find_map(|guid| guid.id.strip_prefix(prefix));
+    MediaIds::new(find("imdb://"), find("tmdb://"))
+}
+
 #[derive(Clone)]
 pub struct Plex {
     http: Client,
     credential: Credentials,
-    ids: HashMap<String, Vec<String>>,
+    ids: MediaIdCache,
     devices: Vec<PlaybackDevice>,
     refresh_retry: Option<std::time::Instant>,
     credential_dirty: bool,
@@ -138,7 +142,7 @@ impl Plex {
         Self {
             http: super::media_client(http, &credential.server),
             credential,
-            ids: HashMap::new(),
+            ids: MediaIdCache::default(),
             devices: Vec::new(),
             refresh_retry: None,
             credential_dirty,
@@ -396,15 +400,7 @@ impl Plex {
             _ => return None,
         };
         let sampled = now();
-        let ids = self.external_ids(key, inline).await;
-        let imdb = ids
-            .iter()
-            .find_map(|id| id.strip_prefix("imdb://"))
-            .map(str::to_owned);
-        let tmdb = ids
-            .iter()
-            .find_map(|id| id.strip_prefix("tmdb://"))
-            .and_then(|id| id.parse().ok());
+        let MediaIds { imdb, tmdb } = self.external_ids(key, inline).await;
         Some(Playback {
             source: Source::Plex,
             title,
@@ -420,39 +416,31 @@ impl Plex {
         })
     }
 
-    async fn external_ids(&mut self, key: Option<&str>, inline: Option<Vec<Guid>>) -> Vec<String> {
-        let mut ids: Vec<_> = inline
-            .unwrap_or_default()
-            .into_iter()
-            .map(|guid| guid.id)
-            .collect();
-        let Some(key) =
-            key.filter(|key| !key.is_empty() && key.bytes().all(|b| b.is_ascii_digit()))
-        else {
+    async fn external_ids(&mut self, key: Option<&str>, inline: Option<Vec<Guid>>) -> MediaIds {
+        let ids = catalogue_ids(inline.as_deref().unwrap_or_default());
+        let Some(key) = key.filter(|key| {
+            (1..=128).contains(&key.len()) && key.bytes().all(|b| b.is_ascii_digit())
+        }) else {
             return ids;
         };
-        if let Some(saved) = self.ids.get(key) {
-            return saved.clone();
+        if let Some(saved) = self.ids.get(key, &ids) {
+            return saved;
         }
-        if let Ok(detail) = self
+        let detail = self
             .fetch(&["library", "metadata", key], &[("includeGuids", "1")])
             .await
-        {
-            if let Some(item) = detail
-                .container
-                .items
-                .and_then(|items| items.into_iter().next())
-            {
-                ids.extend(
-                    item.guids
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|guid| guid.id),
-                );
-            }
-            cache_put(&mut self.ids, key.to_owned(), ids.clone());
-        }
-        ids
+            .and_then(|reply| {
+                let items = reply.container.items.unwrap_or_default();
+                let item = match items.as_slice() {
+                    [only] if only.rating_key.is_none() => only,
+                    _ => items
+                        .iter()
+                        .find(|item| item.rating_key.as_deref() == Some(key))
+                        .ok_or(Failure::Response(NAME))?,
+                };
+                Ok(catalogue_ids(item.guids.as_deref().unwrap_or_default()))
+            });
+        self.ids.store(key, ids, detail)
     }
 
     async fn fetch(&self, path: &[&str], query: &[(&str, &str)]) -> Result<Response, Failure> {
@@ -606,6 +594,67 @@ mod tests {
             request.starts_with("GET /proxy/status/sessions HTTP")
                 && request.contains("x-plex-token: fixture-token")
         }));
+    }
+
+    #[tokio::test]
+    async fn complete_session_ids_skip_library_requests_and_replace_old_matches() {
+        let movie = |imdb: &str, tmdb: u32| {
+            serde_json::json!({"MediaContainer":{"Metadata":[{
+                "type":"movie","ratingKey":"22","title":"Movie","duration":100000,
+                "viewOffset":5000,"Player":{"state":"playing"},"User":{"title":"viewer"},
+                "Guid":[{"id":format!("imdb://{imdb}")},{"id":format!("tmdb://{tmdb}")}]
+            }]}})
+            .to_string()
+        };
+        let (base, worker) = serve(&[
+            ("200 OK", &movie("tt1234567", 10)),
+            ("200 OK", &movie("tt7654321", 11)),
+        ]);
+        let credentials = Credentials::new(base.as_str(), "fixture", "viewer").unwrap();
+        let mut client = Plex::new(http_client(), credentials);
+        for (imdb, tmdb) in [("tt1234567", 10), ("tt7654321", 11)] {
+            let item = client.watching().await.unwrap().unwrap();
+            assert_eq!(item.imdb.as_deref(), Some(imdb));
+            assert_eq!(item.tmdb, Some(tmdb));
+        }
+        assert!(
+            worker
+                .join()
+                .unwrap()
+                .iter()
+                .all(|request| request.starts_with("GET /proxy/status/sessions "))
+        );
+    }
+
+    #[tokio::test]
+    async fn failed_library_lookups_do_not_delay_consecutive_session_polls() {
+        let session = r#"{"MediaContainer":{"Metadata":[{
+            "type":"movie","ratingKey":"22","title":"Movie","duration":100000,
+            "viewOffset":5000,"Player":{"state":"playing"},"User":{"title":"viewer"}
+        }]}}"#;
+        let (base, worker) = serve(&[
+            ("200 OK", session),
+            ("429 Too Many Requests\r\nRetry-After: 120", "{}"),
+            ("200 OK", session),
+            ("200 OK", session),
+        ]);
+        let credentials = Credentials::new(base.as_str(), "fixture", "viewer").unwrap();
+        let mut client = Plex::new(http_client(), credentials);
+        let started = std::time::Instant::now();
+        for _ in 0..3 {
+            let item = client.watching().await.unwrap().unwrap();
+            assert_eq!(item.title, "Movie");
+            assert!(item.tmdb.is_none());
+        }
+        assert!(client.ids.0["22"].1 >= started + std::time::Duration::from_secs(120));
+        let requests = worker.join().unwrap();
+        assert_eq!(
+            requests
+                .iter()
+                .filter(|r| r.starts_with("GET /proxy/library/"))
+                .count(),
+            1
+        );
     }
 
     #[tokio::test]
