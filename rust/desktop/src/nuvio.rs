@@ -158,7 +158,7 @@ pub async fn start_nuvio(
     let (local_candidates, peer_candidates) =
         tokio::join!(lan::private_addresses(&local), lan::private_addresses(&tv));
     let (local_name, peer_name, local, tv) = match (local_fallback, tv_fallback) {
-        (Some(local_ip), Some(peer_ip)) if lan::valid_route(local_ip, peer_ip) => {
+        (Some(local_ip), Some(peer_ip)) => {
             // The user selected a specific discovered device and LAN. Retain
             // each hostname only if it still resolves to that selection.
             let local_name = if local_candidates.contains(&local_ip) {
@@ -177,9 +177,13 @@ pub async fn start_nuvio(
             if local_candidates.is_empty() {
                 return Err("Choose this computer’s private LAN address.".into());
             }
-            let (local_ip, peer_ip) =
-                lan::routed_pair(&local_candidates, &peer_candidates, None, lan::valid_route)
-                    .ok_or("Choose a private playback device address on the same LAN.")?;
+            let (local_ip, peer_ip) = lan::routed_pair(
+                &local_candidates,
+                &peer_candidates,
+                None,
+                lan::active_routes(),
+            )
+            .ok_or("Choose a private playback device address on the same LAN.")?;
             (local, tv, local_ip, peer_ip)
         }
         _ => {
@@ -193,7 +197,9 @@ pub async fn start_nuvio(
     if state.session.is_some() || state.issue.is_some() || path.exists() {
         return Err("Disconnect the saved pairing before starting a new one.".into());
     }
-    if !lan::valid_route(local, tv) {
+    // Revalidate just before binding, including explicit discovery selections.
+    let reachable = lan::active_routes();
+    if !reachable(local, tv) {
         return Err(
             "Choose a computer and playback device address on the same private LAN.".into(),
         );

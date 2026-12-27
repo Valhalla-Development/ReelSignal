@@ -71,12 +71,13 @@ impl Pairing {
                 tauri::async_runtime::spawn_blocking(super::lan::interfaces),
                 super::lan::private_addresses(&peer_name)
             );
-            let locals: Vec<_> = interfaces
-                .ok()?
-                .into_iter()
-                .map(|lan| lan.address)
-                .collect();
-            super::lan::routed_pair(&locals, &peers, preferred, super::lan::valid_route)?
+            let interfaces = interfaces.ok()?;
+            let locals: Vec<_> = interfaces.iter().map(|lan| lan.address).collect();
+            super::lan::routed_pair(&locals, &peers, preferred, |local, peer| {
+                interfaces
+                    .iter()
+                    .any(|lan| lan.address == local && lan.reaches(peer))
+            })?
         } else {
             super::lan::resolve_pair(&local_name, &peer_name, preferred).await?
         };

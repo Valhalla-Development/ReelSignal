@@ -29,7 +29,7 @@ pub struct Lan {
 }
 
 impl Lan {
-    fn reaches(&self, device: Ipv4Addr) -> bool {
+    pub(super) fn reaches(&self, device: Ipv4Addr) -> bool {
         same_subnet(self.address, self.mask, device)
     }
 }
@@ -246,6 +246,15 @@ pub(super) fn routed_pair(
     preferred: Option<(Ipv4Addr, Ipv4Addr)>,
     route: impl Fn(Ipv4Addr, Ipv4Addr) -> bool,
 ) -> Option<(Ipv4Addr, Ipv4Addr)> {
+    // An unchanged, still valid pair is the unique best match. Check it
+    // first even when DNS returns the addresses in a different order.
+    if let Some((local, peer)) = preferred
+        && locals.contains(&local)
+        && peers.contains(&peer)
+        && route(local, peer)
+    {
+        return preferred;
+    }
     let mut best = None;
     let mut score = 0;
     let mut ambiguous = false;
@@ -273,19 +282,21 @@ pub(super) async fn resolve_pair(
     preferred: Option<(Ipv4Addr, Ipv4Addr)>,
 ) -> Option<(Ipv4Addr, Ipv4Addr)> {
     let (locals, peers) = tokio::join!(private_addresses(local), private_addresses(peer));
-    routed_pair(&locals, &peers, preferred, valid_route)
+    routed_pair(&locals, &peers, preferred, active_routes())
 }
 
-pub(super) fn valid_route(local: Ipv4Addr, peer: Ipv4Addr) -> bool {
-    get_if_addrs()
-        .unwrap_or_default()
-        .into_iter()
-        .any(|interface| {
+// Compare all DNS answers against the same interface snapshot. A multihomed
+// computer or device can otherwise require an OS enumeration for every pair.
+pub(super) fn active_routes() -> impl Fn(Ipv4Addr, Ipv4Addr) -> bool {
+    let interfaces = get_if_addrs().unwrap_or_default();
+    move |local, peer| {
+        interfaces.iter().any(|interface| {
             interface.is_oper_up()
                 && !interface.is_p2p()
-                && matches!(interface.addr, IfAddr::V4(address)
+                && matches!(&interface.addr, IfAddr::V4(address)
                 if address.ip == local && same_subnet(address.ip, address.netmask, peer))
         })
+    }
 }
 
 fn route_to(remote: Ipv4Addr) -> Option<Ipv4Addr> {
@@ -561,6 +572,26 @@ mod tests {
         assert_eq!(unique_lan_address(&addresses, &[]), None);
         assert_eq!(
             unique_lan_address(&addresses, &[lan, addr("10.37.129.2")]),
+            None
+        );
+    }
+
+    #[test]
+    fn preferred_pair_is_revalidated_once_before_checking_alternatives() {
+        let locals = [Ipv4Addr::new(10, 1, 0, 2), Ipv4Addr::new(10, 2, 0, 2)];
+        let peers = [Ipv4Addr::new(10, 1, 0, 3), Ipv4Addr::new(10, 2, 0, 3)];
+        let saved = (locals[1], peers[1]);
+        let calls = std::cell::Cell::new(0);
+        assert_eq!(
+            routed_pair(&locals, &peers, Some(saved), |local, peer| {
+                calls.set(calls.get() + 1);
+                (local, peer) == saved
+            }),
+            Some(saved)
+        );
+        assert_eq!(calls.get(), 1);
+        assert_eq!(
+            routed_pair(&locals, &peers, Some(saved), |_, _| false),
             None
         );
     }
