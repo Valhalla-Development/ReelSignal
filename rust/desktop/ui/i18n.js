@@ -5,6 +5,15 @@
 const ReelI18n = (() => {
   const languages = ["es", "fr", "vi"];
   const entries = {
+    "Show Link": ["Mostrar enlace", "Afficher le lien", "Hiện liên kết"],
+    "Hide Link": ["Ocultar enlace", "Masquer le lien", "Ẩn liên kết"],
+    "Choose Show Link and copy the link manually.": ["Selecciona Mostrar enlace y cópialo manualmente.", "Sélectionnez Afficher le lien et copiez-le manuellement.", "Chọn Hiện liên kết và sao chép thủ công."],
+    "Copy the private link into Nuvio’s tracking add-ons on the selected device. Keep both devices on the same network.": ["Pega el enlace privado en los complementos de seguimiento de Nuvio en el dispositivo elegido. Mantén ambos dispositivos en la misma red.", "Collez le lien privé dans les extensions de suivi de Nuvio sur l’appareil choisi. Gardez les deux appareils sur le même réseau.", "Dán liên kết riêng vào tiện ích theo dõi của Nuvio trên thiết bị đã chọn. Đảm bảo cả hai thiết bị dùng chung mạng."],
+    "Check that ReelSignal is enabled in Nuvio’s tracking add-ons. Start a title or pause and resume.": ["Comprueba que ReelSignal esté activado en los complementos de seguimiento de Nuvio. Inicia la reproducción o pausa y reanuda.", "Vérifiez que ReelSignal est activé dans les extensions de suivi de Nuvio. Lancez la lecture ou mettez-la en pause puis reprenez-la.", "Kiểm tra xem ReelSignal đã bật trong tiện ích theo dõi của Nuvio chưa. Phát một phim hoặc tạm dừng rồi tiếp tục."],
+    "Nuvio has sent a playback event. Start a title to check for new activity.": ["Nuvio ha enviado un evento de reproducción. Reproduce algo para comprobar si hay actividad nueva.", "Nuvio a envoyé un événement de lecture. Lancez un titre pour vérifier la nouvelle activité.", "Nuvio đã gửi sự kiện phát. Phát một phim để kiểm tra hoạt động mới."],
+    "ReelSignal has received playback from Nuvio.": ["ReelSignal ha recibido la reproducción de Nuvio.", "ReelSignal a reçu une activité de lecture de Nuvio.", "ReelSignal đã nhận thông tin phát từ Nuvio."],
+    "Check the local network and firewall. ReelSignal retries automatically. Disconnecting revokes the link.": ["Comprueba la red local y el cortafuegos. ReelSignal reintenta automáticamente. Al desconectar se revoca el enlace.", "Vérifiez le réseau local et le pare-feu. ReelSignal réessaie automatiquement. La déconnexion révoque le lien.", "Kiểm tra mạng cục bộ và tường lửa. ReelSignal tự động thử lại. Ngắt kết nối sẽ thu hồi liên kết."],
+    "Choose the device running Nuvio and install the private add-on link on that device.": ["Elige el dispositivo que usa Nuvio e instala allí el enlace privado del complemento.", "Choisissez l’appareil qui exécute Nuvio et installez-y le lien privé de l’extension.", "Chọn thiết bị đang chạy Nuvio và cài liên kết tiện ích riêng trên đó."],
     "Discovered servers": ["Servidores detectados", "Serveurs détectés", "Máy chủ được tìm thấy"],
     "Choose a server": ["Elige un servidor", "Choisissez un serveur", "Chọn máy chủ"],
     "Looking for servers on your local network…": ["Buscando servidores en la red local…", "Recherche de serveurs sur le réseau local…", "Đang tìm máy chủ trong mạng cục bộ…"],

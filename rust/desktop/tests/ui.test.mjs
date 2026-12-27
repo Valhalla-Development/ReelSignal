@@ -190,6 +190,7 @@ test("hidden panel has no refresh timer and a closed in-flight tick cannot resch
   let finish;
   const context = createContext({
     window: {},
+    showNuvioLink(show) { assert.equal(show, false); },
     setTimeout(fn) { timers.set(++next, fn); return next; },
     clearTimeout(id) { timers.delete(id); },
     clock() {},
@@ -432,7 +433,7 @@ test("Nuvio presents a Connect button and keeps the bundled official icon", asyn
   assert.equal(icon.subarray(1, 4).toString(), "PNG");
 });
 
-test("Nuvio exposes separate waiting and connected states with a stable link", () => {
+test("Nuvio explains each phase and only reveals the current private link on request", () => {
   const nodes = new Map();
   const element = (id) => {
     if (!nodes.has(id)) nodes.set(id, { dataset: {}, setAttribute() {} });
@@ -443,7 +444,8 @@ test("Nuvio exposes separate waiting and connected states with a stable link", (
     notice() {},
     text: (id, value) => { element(id).textContent = value; },
   });
-  runInContext(script.match(/function renderNuvio\(\) \{[\s\S]*?\n\}/)[0], fixture);
+  runInContext(script.slice(script.indexOf("function nuvioGuidance"), script.indexOf("function fillOptions")), fixture);
+  const steps = new Set();
   for (const [phase, label] of [
     ["disconnected", "Not connected"],
     ["waiting_for_install", "Waiting for installation"],
@@ -455,8 +457,34 @@ test("Nuvio exposes separate waiting and connected states with a stable link", (
     runInContext("renderNuvio()", fixture);
     assert.equal(element("nuvio-state").textContent, label);
     assert.equal(element("nuvio-connect").textContent, phase === "disconnected" ? "Cancel" : "Manage");
-    assert.equal(element("nuvio-link").value, fixture.nuvio.link ?? "");
+    assert.equal(element("nuvio-link").value, "");
+    assert.equal(element("nuvio-private").hidden, true);
+    steps.add(element("nuvio-next").textContent);
   }
+  assert.equal(steps.size, 5);
+  runInContext("showNuvioLink(true)", fixture);
+  assert.equal(element("nuvio-link").value, fixture.nuvio.link);
+  fixture.nuvio.link = "http://replacement.invalid/manifest.json";
+  runInContext("renderNuvio()", fixture);
+  assert.equal(element("nuvio-link").value, "");
+  assert.equal(element("nuvio-private").hidden, true);
+});
+
+test("copying a Nuvio link works while hidden and never exposes a revoked link on fallback", async () => {
+  const copied = [];
+  const hooks = {};
+  const ctx = createContext({
+    page: "settings", activeTab: "connections", nuvioBusy: false, nuvio: {link: "fixture"},
+    $: id => ({hidden:false, addEventListener(event, fn) { hooks[id] = fn; }}),
+    navigator: {clipboard: { async writeText(link) { copied.push(link); }}},
+    feedback() {},
+  });
+  runInContext(script.slice(script.indexOf('$("nuvio-copy").addEventListener'), script.indexOf("async function changeReceiver")), ctx);
+  await hooks["nuvio-copy"]();
+  assert.deepEqual(copied, ["fixture"]);
+  ctx.navigator.clipboard.writeText = async () => { ctx.nuvio.link = null; throw new Error("clipboard unavailable"); };
+  await hooks["nuvio-copy"]();
+  assert.deepEqual(copied, ["fixture"]);
 });
 
 test("Clear Playback is first in General and disabled without active playback", () => {

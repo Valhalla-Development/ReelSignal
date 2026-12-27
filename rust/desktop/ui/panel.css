@@ -182,9 +182,7 @@ footer[data-page]:not([data-page=home]) .status { display: none; }
 
 #home-discord-warning { margin: 0 15px; }
 
-#nuvio-pairing ol { margin: 0; padding-inline-start: 18px; }
-
-#nuvio-qr { display: block; width: 160px; height: auto; margin-inline: auto; image-rendering: pixelated; }
+#nuvio-next { line-height: 1.4; }
 
 .presence-preview { display: flex; align-items: start; gap: 8px; }
 .presence-preview img { width: 42px; height: 42px; object-fit: cover; border-radius: 4px; }

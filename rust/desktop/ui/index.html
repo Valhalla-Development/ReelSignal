@@ -164,12 +164,13 @@
               <button id="nuvio-start" type="submit" disabled>Connect</button>
             </form>
             <div id="nuvio-pairing" class="stack" hidden>
-              <label>Private add-on link <input id="nuvio-link" readonly></label>
+              <small id="nuvio-next" role="status"></small>
               <div class="action-row">
                 <button id="nuvio-copy" type="button">Copy Link</button>
+                <button id="nuvio-reveal" type="button" aria-expanded="false" aria-controls="nuvio-private">Show Link</button>
               </div>
+              <label id="nuvio-private" hidden>Private add-on link <input id="nuvio-link" readonly autocomplete="off" spellcheck="false"></label>
               <small id="nuvio-copy-result" role="status" class="inline-feedback" data-button="nuvio-copy" data-default-label="Copy Link" data-success-label="✓ Copied"></small>
-              <small>Install the link as an add-on in Nuvio, then start playback.</small>
               <small id="nuvio-address-warning" hidden></small>
               <small id="nuvio-receiver-issue" class="error" hidden></small>
               <button id="nuvio-stop">Disconnect</button>

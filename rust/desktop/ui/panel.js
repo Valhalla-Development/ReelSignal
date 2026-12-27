@@ -183,6 +183,7 @@ function sizePanel() {
 }
 
 function selectTab(name, focus = false) {
+  if (name !== "connections") showNuvioLink(false);
   activeTab = name;
   for (const tab of tabs) {
     const panel = tab.getAttribute("aria-controls");
@@ -201,6 +202,7 @@ function selectTab(name, focus = false) {
 }
 
 function navigate(view, tab = "general") {
+  if (view !== "settings") showNuvioLink(false);
   if (view === "settings" && page !== "settings") {
     nuvioDetailsOpen = false;
     $("nuvio-pairing").hidden = true;
@@ -830,6 +832,27 @@ $("jellyfin-form").addEventListener("submit", async (event) => {
   }
 });
 
+function nuvioGuidance(phase) {
+  // A restored receiver may never have seen an installation request. Only a
+  // playback event confirms that the client is sending activity.
+  return {
+    waiting_for_install: "Copy the private link into Nuvio’s tracking add-ons on the selected device. Keep both devices on the same network.",
+    waiting_for_playback: "Check that ReelSignal is enabled in Nuvio’s tracking add-ons. Start a title or pause and resume.",
+    paired_idle: "Nuvio has sent a playback event. Start a title to check for new activity.",
+    connected: "ReelSignal has received playback from Nuvio.",
+    unavailable: "Check the local network and firewall. ReelSignal retries automatically. Disconnecting revokes the link.",
+    disconnected: "Choose the device running Nuvio and install the private add-on link on that device.",
+  }[phase];
+}
+
+function showNuvioLink(show) {
+  const visible = Boolean(show && nuvio.link && !nuvioBusy && !$("nuvio-pairing").hidden);
+  $("nuvio-private").hidden = !visible;
+  $("nuvio-link").value = visible ? nuvio.link : "";
+  $("nuvio-reveal").setAttribute("aria-expanded", String(visible));
+  text("nuvio-reveal", visible ? "Hide Link" : "Show Link");
+}
+
 function renderNuvio() {
   const running = nuvio.phase !== "disconnected";
   const button = $("nuvio-connect");
@@ -852,9 +875,12 @@ function renderNuvio() {
   notice("nuvio-receiver-issue", nuvio.issue);
   notice("nuvio-address-warning", nuvio.fixed_addresses && running ?
     "An IP address is in use. If it changes, reconnect Nuvio." : "");
-  const link = $("nuvio-link");
-  if (link.value !== (nuvio.link ?? "")) link.value = nuvio.link ?? "";
+  text("nuvio-next", nuvioGuidance(nuvio.phase));
+  const field = $("nuvio-link");
+  if (!nuvioDetailsOpen || !running || nuvioBusy || field.value !== nuvio.link) showNuvioLink(false);
+  else text("nuvio-reveal", "Hide Link");
   $("nuvio-copy").disabled = !nuvio.link || nuvioBusy;
+  $("nuvio-reveal").disabled = !nuvio.link || nuvioBusy;
 }
 
 function fillOptions(select, choices, emptyLabel) {
@@ -983,16 +1009,37 @@ $("nuvio-form").addEventListener("input", ({ target }) => {
 });
 
 $("nuvio-copy").addEventListener("click", async () => {
-  const link = $("nuvio-link");
-  if (!link.value) return;
+  const link = nuvio.link;
+  if (!link || nuvioBusy || $("nuvio-pairing").hidden) return;
+  let copied = false;
   try {
-    await navigator.clipboard.writeText(link.value);
-    feedback("nuvio-copy-result", "Private link copied.", "success");
+    await navigator.clipboard.writeText(link);
+    copied = true;
   } catch {
-    link.select();
-    const copied = document.execCommand("copy");
-    feedback("nuvio-copy-result", copied ? "Private link copied." : "Link selected. Use your system Copy command.", copied ? "success" : "");
+    if (link !== nuvio.link || nuvioBusy || $("nuvio-pairing").hidden || page !== "settings" || activeTab !== "connections") return;
+    // WebViews without Clipboard API support still need a selectable field.
+    // Keep it outside the visible layout and remove it before returning.
+    const field = document.createElement("input");
+    field.readOnly = true;
+    field.value = link;
+    field.className = "inline-feedback";
+    document.body.append(field);
+    try {
+      field.select();
+      copied = document.execCommand("copy");
+    } catch {
+      copied = false;
+    } finally {
+      field.remove();
+      $("nuvio-copy").focus({ preventScroll: true });
+    }
   }
+  if (link === nuvio.link && !nuvioBusy) feedback("nuvio-copy-result",
+    copied ? "Private link copied." : "Choose Show Link and copy the link manually.", copied ? "success" : "");
+});
+$("nuvio-reveal").addEventListener("click", () => {
+  showNuvioLink($("nuvio-private").hidden);
+  if (!$("nuvio-private").hidden) $("nuvio-link").select();
 });
 
 async function changeReceiver(button, work) {
@@ -1333,7 +1380,10 @@ window.reelSignalPanelVisibility = (visible) => {
   const generation = ++visibilityGeneration;
   if (refreshTimer !== undefined) clearTimeout(refreshTimer);
   refreshTimer = undefined;
-  if (!visible) return;
+  if (!visible) {
+    showNuvioLink(false);
+    return;
+  }
   const tick = async () => {
     if (generation !== visibilityGeneration) return;
     await refresh(true);

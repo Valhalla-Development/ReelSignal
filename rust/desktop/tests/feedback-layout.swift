@@ -250,6 +250,16 @@ import WebKit
                 await discoverNuvio();
                 if (!start.disabled || field.value) throw new Error("Nuvio restored an intentionally cleared field");
                 results.push("Nuvio manual edits survive rescan OK");
+                nuvio = {phase:"waiting_for_install", link:"http://fixture.invalid/manifest.json"};
+                renderNuvio();
+                const link = document.getElementById("nuvio-link");
+                const reveal = document.getElementById("nuvio-reveal");
+                if (link.value || reveal.getAttribute("aria-expanded") !== "false") throw new Error("Private link displayed by default");
+                reveal.click();
+                if (link.value !== nuvio.link || reveal.getAttribute("aria-expanded") !== "true") throw new Error("Cannot reveal link");
+                selectTab("advanced");
+                if (link.value || !document.getElementById("nuvio-private").hidden) throw new Error("Link survived tab change");
+                results.push("Nuvio private link disclosure and clearing OK");
                 return results.join('\\n');
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(connections ?? "")
