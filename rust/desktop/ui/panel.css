@@ -183,16 +183,19 @@ summary svg, .row-label svg { color: var(--accent); }
 summary:hover { color: var(--accent); }
 .stack, form { display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; margin-top: 10px; }
 form > button { justify-self: start; }
-.service { display: flex; align-items: center; gap: 9px; background: var(--surface); border-radius: 7px; padding: 8px; }
-.service img { width: 25px; height: 25px; object-fit: contain; }
-.service > div { flex: 1; display: grid; gap: 2px; }
+.service { display: flex; align-items: center; gap: 10px; }
+.service img { width: 26px; height: 26px; object-fit: contain; border-radius: 6px; }
+.service > div { flex: 1; display: grid; }
+.service .connection { color: var(--accent); min-width: 73px; max-width: 47%; }
+.service:has([data-status=Connected]) .connection, .connection[aria-expanded=true] { color: var(--secondary); }
+.service strong, .provider-status { line-height: 1.25; }
 small { color: var(--secondary); font-size: .9rem; line-height: 1.4; overflow-wrap: anywhere; }
 .provider-status[data-status=Connected] { color: var(--green); }
+.provider-status[data-status=Unavailable], #nuvio-address-warning { color: var(--amber); }
 .advanced { margin: 0 2px; }
 .advanced summary { font-size: .93rem; color: var(--accent); }
 label, .field { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; overflow-wrap: anywhere; }
 label input:not([type=checkbox]), label select { width: 56%; }
-#jellyfin-method { width: 64%; }
 .check-row { min-height: 26px; cursor: pointer; }
 .switch {
   appearance: none; -webkit-appearance: none; width: 33px; height: 20px; flex: none;
@@ -261,12 +264,13 @@ h2 { font-size: .85rem; font-weight: 650; margin: 0 2px; color: var(--secondary)
 #priority-list { display: grid; gap: 4px; padding-inline-start: 21px; margin: 0; }
 #priority-list li::marker { color: var(--secondary); font-variant-numeric: tabular-nums; }
 #priority-list span { flex: 1; font-weight: 600; }
-#priority-list button { min-inline-size: 34px; font-size: 14px; }
+#priority-list button { min-inline-size: 36px; font-size: 14px; }
 #priority-reset { justify-self: start; }
 #priority-warning { color: var(--amber); }
 #priority-save { background: var(--accent); color: var(--accent-text); }
 #priority-result:empty { display: none; }
-#playback-help .stack .stack { border-top: 1px solid var(--line); margin: 0; padding-top: 7px; }
+#playback-help .stack .stack { border-top: 1px solid var(--line); margin: 0; padding-top: 8px; gap: 5px; }
+#help-reports { color: var(--accent); }
 #playback-help small { line-height: 1.4; }
 #playback-help button { justify-self: start; min-height: 24px; }
 .setting-card, .connection-card, #view-log {
@@ -277,11 +281,33 @@ h2 { font-size: .85rem; font-weight: 650; margin: 0 2px; color: var(--secondary)
 .connection-card { display: grid; gap: 7px; }
 .connection-card[data-status=Unavailable] { background: var(--warning); }
 .connection-card[data-status=Unavailable] small { color: var(--amber); }
-.provider-card {
-  display: grid; gap: 7px; padding: 8px; min-width: 0;
-  background: var(--surface); border: 1px solid var(--line); border-radius: 8px;
+.setting-card.source-options, .setting-card.providers { padding-block: 0; }
+#source-picker { min-height: 40px; font-weight: 600; }
+#select-source { width: 50%; }
+.source-options > details, .provider-card + .provider-card { border-top: 1px solid var(--line); }
+.source-options summary { min-height: 35px; font-size: .95rem; font-weight: 550; }
+.source-options details > .stack { margin: 1px 0 10px; }
+.provider-card { display: grid; grid-template-columns: minmax(0,1fr); gap: 9px; padding-block: 7px; }
+.provider-card:has(#nuvio-row[hidden]) { display: none; }
+.provider-card:focus { border-radius: 6px; }
+.provider-card:has(form:not([hidden]), #nuvio-pairing:not([hidden]), #quick-instructions:not([hidden])) {
+  padding-bottom: 12px;
 }
-.provider-card > .service { padding: 0; border: 0; background: transparent; }
+.provider-card form label, #nuvio-private {
+  display: grid; grid-template-columns: minmax(0,1fr); gap: 4px;
+  font-size: .93rem; font-weight: 550;
+}
+.provider-card form :is(input, select), #nuvio-link { width: 100%; min-height: 32px; font-weight: 400; }
+.provider-card form button, #plex-legacy-sign-in { justify-self: stretch; }
+.provider-card form :is([data-discovery-search], #nuvio-search-again) { justify-self: start; }
+.provider-card .advanced > :not(summary) { margin-top: 7px; }
+#jellyfin-password, #plex-server-form { margin-top: 0; }
+#quick-instructions { text-align: center; border-radius: 8px; background: var(--soft); padding: 10px; }
+#quick-code { color: var(--accent); }
+#nuvio-pairing .action-row button { flex: 1; }
+#nuvio-stop { color: var(--red); }
+#snooze-form { margin-top: 0; padding-top: 8px; border-top: 1px solid var(--line); }
+#snooze-form button { justify-self: stretch; }
 .provider-card > :is(form, .stack) { margin-top: 0; }
 .service > div, .field > code { min-width: 0; overflow-wrap: anywhere; }
 #view-log { font-size: 1rem; min-height: 45px; text-align: start; }

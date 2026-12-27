@@ -139,8 +139,27 @@
         </details>
       </div>
       <div id="connections" class="tab-content" role="tabpanel" aria-labelledby="tab-connections" hidden>
-        <div class="stack">
-          <details id="playback-help" class="setting-card">
+        <div class="setting-card source-options">
+          <label id="source-picker">Presence Source
+            <select id="select-source"><option value="">Automatic</option><option>Trakt</option><option>Nuvio</option><option>Jellyfin</option><option>Plex</option><option>Emby</option><option>Kodi</option></select>
+          </label>
+          <details id="priority-editor">
+            <summary><svg aria-hidden="true"><use href="#order-icon"/></svg>Automatic priority</summary>
+            <div class="stack">
+              <small id="priority-hint"></small>
+              <ol id="priority-list" aria-label="Automatic priority"></ol>
+              <label class="check-row"><span>Prefer playing over paused</span><input id="prefer-playing" class="switch" type="checkbox" aria-describedby="priority-rule"></label>
+              <small id="priority-rule"></small>
+              <small id="priority-warning" hidden>A different title can end your current snooze.</small>
+              <button type="button" id="priority-reset" class="text-button">Reset to defaults</button>
+              <div class="action-row">
+                <button type="button" id="priority-cancel">Cancel</button>
+                <button type="button" id="priority-save" disabled>Save</button>
+              </div>
+              <small id="priority-result" role="status" aria-atomic="true"></small>
+            </div>
+          </details>
+          <details id="playback-help">
             <summary><svg aria-hidden="true"><use href="#help-icon"/></svg>Playback help</summary>
             <div class="stack">
               <small>Uses local status only. Checking a service here leaves your settings unchanged.</small>
@@ -168,6 +187,8 @@
               </div>
             </div>
           </details>
+        </div>
+        <div class="setting-card providers">
           <article class="provider-card" aria-label="Trakt">
             <div class="service" data-service="Trakt">
               <img src="assets/trakt.svg" alt=""><div><strong>Trakt</strong><small id="trakt-state" class="provider-status">Signed out</small></div>
@@ -201,7 +222,7 @@
               <button id="nuvio-search-again" type="button" disabled>Search Again</button>
               <label id="nuvio-interface-choice" hidden>Network <select id="nuvio-interface"></select></label>
               <label id="nuvio-device-choice" hidden>Playback device <select id="nuvio-device"></select></label>
-              <details id="nuvio-manual">
+              <details id="nuvio-manual" class="advanced">
                 <summary>Advanced network setup</summary>
                 <label>This computer <input name="local" placeholder="Private IPv4 or .local hostname" autocomplete="off"></label>
                 <label>Playback device <input name="tv" placeholder="Private IPv4 or .local hostname" autocomplete="off"></label>
@@ -253,7 +274,7 @@
               <button class="connection" aria-describedby="plex-state" aria-controls="plex-setup">Connect</button>
             </div>
             <div id="plex-setup" class="stack" hidden>
-              <button id="plex-sign-in" type="button">Sign In to Plex</button>
+              <button id="plex-sign-in" class="primary" type="button">Sign In to Plex</button>
               <form id="plex-server-form" hidden>
                 <label>Plex Server <select id="plex-server" required></select></label>
                 <button type="submit">Connect to Server</button>
@@ -306,25 +327,8 @@
             </form>
             <p id="kodi-error" class="error" role="alert" hidden></p>
           </article>
-          <label id="source-picker">Presence Source
-            <select id="select-source"><option value="">Automatic</option><option>Trakt</option><option>Nuvio</option><option>Jellyfin</option><option>Plex</option><option>Emby</option><option>Kodi</option></select>
-          </label>
-          <details id="priority-editor" class="setting-card">
-            <summary><svg aria-hidden="true"><use href="#order-icon"/></svg>Automatic priority</summary>
-            <div class="stack">
-              <small id="priority-hint"></small>
-              <ol id="priority-list" aria-label="Automatic priority"></ol>
-              <label class="check-row"><span>Prefer playing over paused</span><input id="prefer-playing" class="switch" type="checkbox" aria-describedby="priority-rule"></label>
-              <small id="priority-rule"></small>
-              <small id="priority-warning" hidden>A different title can end your current snooze.</small>
-              <button type="button" id="priority-reset" class="text-button">Reset to defaults</button>
-              <div class="action-row">
-                <button type="button" id="priority-cancel">Cancel</button>
-                <button type="button" id="priority-save" disabled>Save</button>
-              </div>
-              <small id="priority-result" role="status" aria-atomic="true"></small>
-            </div>
-          </details>
+        </div>
+        <div>
           <div id="discord-connection-card" class="connection-card" data-status="Checking" tabindex="-1">
             <strong>Discord</strong>
             <small id="discord-connection-state">Checking</small>

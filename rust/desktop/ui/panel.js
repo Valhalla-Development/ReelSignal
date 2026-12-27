@@ -478,6 +478,7 @@ function preferences() {
   text("plex-sign-in", snapshot.plex_signing_in ? "Waiting for browser…" : "Sign In to Plex");
   if (services.Plex.connected && !$("plex-setup").hidden) closePlexSetup();
   $("quick-instructions").hidden = !quick;
+  text("jellyfin-submit", $("jellyfin-method").value === "password" ? "Sign In to Jellyfin" : "Get Quick Connect Code");
   text("quick-code", quick || "");
   if (quick && !quickWasVisible) $("jellyfin-form").hidden = true;
   quickWasVisible = Boolean(quick);
@@ -892,7 +893,8 @@ function renderNuvio() {
   button.disabled = nuvioBusy || snapshot.demo;
   $("nuvio-form").hidden = !nuvioDetailsOpen || running;
   $("nuvio-pairing").hidden = !nuvioDetailsOpen || !running;
-  $("nuvio-state").dataset.status = nuvio.phase === "connected" ? "Connected" : "Checking";
+  $("nuvio-state").dataset.status = nuvio.phase === "connected" ? "Connected" :
+    nuvio.phase === "unavailable" ? "Unavailable" : "Checking";
   text("nuvio-state", {
     disconnected: "Not connected",
     waiting_for_install: "Waiting for installation",
@@ -1496,6 +1498,17 @@ $("poster-image").addEventListener("load", refreshPoster);
 $("poster-image").addEventListener("error", refreshPoster);
 new ResizeObserver(refreshPoster).observe($("poster-image").parentElement);
 $("settings-button").addEventListener("click", () => navigate("settings"));
+// Keep the start of an expanded group and its first action together. Only
+// user-initiated opens should move the scroll position during polling.
+$("settings").addEventListener("click", (event) => {
+  const details = event.target.closest("summary")?.parentElement;
+  if (!details || details.open) return;
+  requestAnimationFrame(() => {
+    if (!details.open || !details.getClientRects().length) return;
+    const tall = details.offsetHeight > $("settings").clientHeight - 54;
+    details.scrollIntoView({ block: tall ? "start" : "nearest" });
+  });
+});
 function back() {
   if (page === "log") {
     navigate("settings", "advanced");

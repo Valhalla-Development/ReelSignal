@@ -435,6 +435,36 @@ import WebKit
                 return "Setup shows current progress, honors privacy and opens Connections OK";
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(onboarding ?? "")
+                view.setFrameSize(NSSize(width: 360, height: 560))
+                let connectionLayout = try await view.callAsyncJavaScript("""
+                const state = JSON.parse(JSON.stringify(snapshot));
+                for (const name of defaultPriority) state.services[name] = {connected:false, status:"SignedOut"};
+                Object.assign(state, {quick_code:null, signing_in:false, plex_servers:[], plex_signing_in:false, trakt_issue:null, jellyfin_issue:null});
+                window.fixtureInvoke = async name => {
+                  if (name === "snapshot") return structuredClone(state);
+                  if (name === "nuvio_status") return {phase:"disconnected"};
+                  if (name === "discover_media_servers") return [{name:"Salon", address:"https://fixture.invalid"}];
+                };
+                for (const details of $("settings").querySelectorAll("details[open]")) details.open = false;
+                navigate("settings","connections");
+                await refresh();
+                const cards = [...document.querySelectorAll(".provider-card")];
+                const visible = node => node.getBoundingClientRect().bottom <= $("panel-footer").getBoundingClientRect().top;
+                if (!visible($("source-picker")) || cards.length !== 6 || !cards.every(visible)) throw new Error("Connection choices do not fit a standard panel");
+                const button = rows.get("Jellyfin").querySelector(".connection");
+                button.click();
+                await Promise.resolve();
+                const form = $("jellyfin-form");
+                if (document.activeElement !== form.elements.server || form.elements.server.clientWidth < 270 || form.querySelector("[data-discovery-picker]").hidden) throw new Error("Connection form focus or field width");
+                $("jellyfin-method").value = "password";
+                $("jellyfin-method").dispatchEvent(new Event("change"));
+                state.settings.ui_language = "fr";
+                await refresh();
+                if ($("jellyfin-submit").textContent !== t("Sign In to Jellyfin") || !form.elements.password.required) throw new Error("Password method lost on language change");
+                button.click();
+                return "All six providers and source controls fit. Localized Jellyfin form retains method OK";
+                """, arguments: [:], in: nil, contentWorld: .page)
+                print(connectionLayout ?? "")
                 exit(0)
             } catch { print(error); exit(1) }
         }
