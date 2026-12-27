@@ -170,6 +170,9 @@ footer[data-page]:not([data-page=home]) .status { display: none; }
 #priority-warning { color: var(--amber); }
 #priority-save { background: var(--accent); color: var(--accent-text); }
 #priority-result:empty { display: none; }
+#playback-help .stack .stack { border-top: 1px solid var(--line); margin: 0; padding-top: 7px; }
+#playback-help small { line-height: 1.4; }
+#playback-help button { justify-self: start; min-height: 24px; }
 .setting-card, .connection-card {
   min-width: 0; background: var(--surface); border: 1px solid var(--line);
   border-radius: 8px; padding: 9px;

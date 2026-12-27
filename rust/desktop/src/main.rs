@@ -186,6 +186,7 @@ fn snapshot(engine: tauri::State<'_, Handle>, fixture: tauri::State<'_, Fixture>
     let mut snapshot = engine.snapshot();
     if fixture.idle {
         snapshot.playback = None;
+        snapshot.active_sources.clear();
         snapshot.message = "Nothing playing".into();
     }
     snapshot

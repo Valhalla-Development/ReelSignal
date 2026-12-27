@@ -334,6 +334,67 @@ import WebKit
                 return results.join('\\n');
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(priority ?? "")
+                let guidance = try await view.callAsyncJavaScript("""
+                const state = JSON.parse(JSON.stringify(snapshot));
+                const results = [], commands = [];
+                Object.assign(state, {
+                  playback:{source:"Plex",title:"hidden-fixture",content:{kind:"movie"},paused_at:0,start:10,end:7210},
+                  active_sources:{Plex:"Paused",Kodi:"Playing"}, message:"hidden-fixture",
+                  playback_devices:{Emby:[{id:"hidden-fixture",name:"hidden-fixture"}]},
+                });
+                state.services.Emby = state.services.Plex = state.services.Kodi = {connected:true,status:"Connected"};
+                Object.assign(state.settings, {device_filters:{Emby:"hidden-fixture"},snooze:null,source:null,sharing:true,show_paused:false});
+                window.fixtureInvoke = async (name, args) => {
+                  commands.push(name === "autostart" && args.enabled !== null ? "login-write" : name);
+                  if (name === "snapshot") return JSON.parse(JSON.stringify(state));
+                  if (name === "nuvio_status") return {phase:"waiting_for_playback",link:"http://fixture.invalid/hidden-fixture"};
+                  if (name === "status") return {checking:false,installing:false,available:false,message:""};
+                  if (name === "autostart") return false;
+                  throw new Error("Unexpected guide command "+name);
+                };
+                const help = $("playback-help"), picker = $("help-provider");
+                const choose = name => { picker.value = name; picker.dispatchEvent(new Event("change")); };
+                help.open = true;
+                help.dispatchEvent(new Event("toggle"));
+                for (const language of ["en","es","fr","vi"]) {
+                  state.settings.ui_language = language;
+                  await refresh();
+                  const count = commands.length;
+                  for (const name of defaultPriority) {
+                    choose(name);
+                    if (!$("help-provider-step").textContent.startsWith(name+" · ")) throw new Error("No guide for "+name);
+                    if (/hidden-fixture|fixture.invalid/.test(help.textContent)) throw new Error("Private data in help");
+                    if ($("settings").scrollWidth > $("settings").clientWidth + 1) throw new Error("Guide overflow "+language);
+                  }
+                  if (commands.length !== count || help.querySelector("summary").textContent !== t("Playback help")) throw new Error("Guide triggered a command or lost localization");
+                  if ($("help-reports").textContent !== "Plex · "+t("Paused")+" / Kodi · "+t("Playing")) throw new Error("Competing reports missing");
+                  results.push(language+" six private provider guides with no extra commands OK");
+                }
+                choose("Emby");
+                $("help-provider-link").click();
+                if (document.activeElement !== $("emby-device")) throw new Error("Filter shortcut missed");
+                choose("Kodi");
+                $("help-provider-link").click();
+                if (document.activeElement !== $("select-source")) throw new Error("Manual source shortcut missed");
+                choose("Nuvio");
+                $("help-provider-link").click();
+                if (document.activeElement !== $("nuvio-row").closest("article") || $("nuvio-link").value) throw new Error("Unsafe provider focus");
+                $("help-source").click();
+                if (document.activeElement !== $("priority-editor").querySelector("summary")) throw new Error("Priority editor shortcut missed");
+                results.push("Provider, device, source and priority shortcuts move focus safely OK");
+                $("help-discord-link").click();
+                if (document.activeElement !== $("show-paused") || $("show-paused").checked) throw new Error("Changed pause setting");
+                Object.assign(state, {discord:"Unavailable", discord_retry_at:null});
+                state.settings.show_paused = true;
+                selectTab("connections");
+                await refresh();
+                $("help-discord-link").click();
+                if (document.activeElement !== $("application-ids").querySelector("summary")) throw new Error("Application ID shortcut missed");
+                if (commands.some(name => !["snapshot","status","nuvio_status","autostart"].includes(name))) throw new Error("Unexpected commands "+commands);
+                results.push("Discord and pause guidance leaves controls unchanged OK");
+                return results.join('\\n');
+                """, arguments: [:], in: nil, contentWorld: .page)
+                print(guidance ?? "")
                 exit(0)
             } catch { print(error); exit(1) }
         }

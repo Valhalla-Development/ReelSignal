@@ -7,6 +7,7 @@
   <title>ReelSignal</title>
   <link rel="stylesheet" href="panel.css">
   <script src="i18n.js" defer></script>
+  <script src="playback-help.js" defer></script>
   <script src="panel.js" defer></script>
 </head>
 <body>
@@ -122,6 +123,34 @@
       </div>
       <div id="connections" class="tab-content" role="tabpanel" aria-labelledby="tab-connections" hidden>
         <div class="stack">
+          <details id="playback-help" class="setting-card">
+            <summary>Playback help</summary>
+            <div class="stack">
+              <small>Uses local status only. Checking a service here leaves your settings unchanged.</small>
+              <div class="stack">
+                <strong>Playback reports</strong>
+                <small id="help-reports" role="status"></small>
+                <strong id="help-selected"></strong>
+                <small id="help-reason"></small>
+                <button id="help-source" type="button" class="text-button"></button>
+              </div>
+              <div class="stack">
+                <label>Check service
+                  <select id="help-provider">
+                    <option value="">Follow selection</option>
+                    <option>Nuvio</option><option>Plex</option><option>Jellyfin</option><option>Emby</option><option>Kodi</option><option>Trakt</option>
+                  </select>
+                </label>
+                <small id="help-provider-step" role="status"></small>
+                <button id="help-provider-link" type="button" class="text-button"></button>
+              </div>
+              <div class="stack">
+                <strong>Discord</strong>
+                <small id="help-discord" role="status"></small>
+                <button id="help-discord-link" type="button" class="text-button"></button>
+              </div>
+            </div>
+          </details>
           <article class="provider-card" aria-label="Trakt">
             <div class="service" data-service="Trakt">
               <img src="assets/trakt.svg" alt=""><div><strong>Trakt</strong><small id="trakt-state" class="provider-status">Signed out</small></div>

@@ -838,7 +838,11 @@ $("jellyfin-form").addEventListener("submit", async (event) => {
   }
 });
 
-function nuvioGuidance(phase) {
+function nuvioGuidance(phase, rejection) {
+  if (phase !== "unavailable" && phase !== "disconnected") {
+    if (rejection === "MissingEpisode") return "Nuvio sent an incomplete episode. Check season and episode numbers in the player.";
+    if (rejection === "InvalidEvent") return "Nuvio sent an unsupported event. Try a movie or episode with an IMDb ID.";
+  }
   // A restored receiver may never have seen an installation request. Only a
   // playback event confirms that the client is sending activity.
   return {
@@ -848,7 +852,7 @@ function nuvioGuidance(phase) {
     connected: "ReelSignal has received playback from Nuvio.",
     unavailable: "Check the local network and firewall. ReelSignal retries automatically. Disconnecting revokes the link.",
     disconnected: "Choose the device running Nuvio and install the private add-on link on that device.",
-  }[phase];
+  }[phase] ?? "Checking playback…";
 }
 
 function showNuvioLink(show) {
@@ -881,12 +885,13 @@ function renderNuvio() {
   notice("nuvio-receiver-issue", nuvio.issue);
   notice("nuvio-address-warning", nuvio.fixed_addresses && running ?
     "An IP address is in use. If it changes, reconnect Nuvio." : "");
-  text("nuvio-next", nuvioGuidance(nuvio.phase));
+  text("nuvio-next", nuvioGuidance(nuvio.phase, snapshot.nuvio_rejection));
   const field = $("nuvio-link");
   if (!nuvioDetailsOpen || !running || nuvioBusy || field.value !== nuvio.link) showNuvioLink(false);
   else text("nuvio-reveal", "Hide Link");
   $("nuvio-copy").disabled = !nuvio.link || nuvioBusy;
   $("nuvio-reveal").disabled = !nuvio.link || nuvioBusy;
+  renderPlaybackHelp();
 }
 
 function fillOptions(select, choices, emptyLabel) {
@@ -1199,6 +1204,63 @@ $("copy-diagnostics").addEventListener("click", async () => {
   }
 });
 const defaultPriority = ["Nuvio", "Plex", "Jellyfin", "Emby", "Kodi", "Trakt"];
+const sharingLinks = {
+  sharing: ["Share on Discord", "general", "sharing"],
+  paused: ["Show paused playback on Discord", "general", "show-paused"],
+  snooze: ["Snooze sharing", "connections", "discord-connection-card"],
+  ids: ["Discord Application IDs", "advanced", "application-ids"],
+  discord: ["Discord Presence", "advanced", "discord-preview"],
+};
+
+function renderPlaybackHelp() {
+  if (!snapshot || !$("playback-help").open) return;
+  const help = playbackHelp(snapshot, nuvio.phase, $("help-provider").value);
+  const reports = help.reports.map(([name, state]) => name + " · " + t(state));
+  text("help-reports", reports.join(" / ") || "Nothing playing");
+  text("help-selected", t("Presence Source") + " · " + (help.chosen || t("Automatic")));
+  text("help-reason", help.reason);
+  text("help-source", help.manual ? "Presence Source" : "Automatic priority");
+  text("help-provider-step", [help.source, t(help.step)].filter(Boolean).join(" · "));
+  $("help-provider-link").hidden = !help.source || snapshot.demo;
+  text("help-provider-link", help.target === "device" ? "Playback device" :
+    help.target === "source" ? "Presence Source" : t("Connection settings") + statusSuffix(help.source));
+  text("help-discord", help.discord);
+  $("help-discord-link").hidden = !help.destination;
+  text("help-discord-link", sharingLinks[help.destination]?.[0] ?? "");
+}
+
+function focusHelpTarget(tab, target) {
+  // Move focus without clicking a control that might disconnect a provider,
+  // start an external sign-in or change a privacy preference.
+  if (activeTab !== tab) selectTab(tab);
+  if (target.tagName === "DETAILS") {
+    target.open = true;
+    target = target.querySelector("summary");
+  }
+  target.focus();
+  target.scrollIntoView({ block: "nearest" });
+}
+
+$("playback-help").addEventListener("toggle", renderPlaybackHelp);
+$("help-provider").addEventListener("change", renderPlaybackHelp);
+$("help-source").addEventListener("click", () => {
+  focusHelpTarget("connections", $(snapshot.settings.source ? "select-source" : "priority-editor"));
+});
+$("help-provider-link").addEventListener("click", () => {
+  const { source, target } = playbackHelp(snapshot, nuvio.phase, $("help-provider").value);
+  if (!source || snapshot.demo) return;
+  if (target === "source") return focusHelpTarget("connections", $("select-source"));
+  if (target === "device") return focusHelpTarget("connections", $(source.toLowerCase() + "-device"));
+  const card = (source === "Nuvio" ? $("nuvio-row") : rows.get(source)).closest("article");
+  card.tabIndex = -1;
+  focusHelpTarget("connections", card);
+});
+$("help-discord-link").addEventListener("click", () => {
+  const { destination } = playbackHelp(snapshot, nuvio.phase, $("help-provider").value);
+  const link = sharingLinks[destination];
+  if (link) focusHelpTarget(link[1], $(link[2]));
+});
+
 let priorityDraft;
 let savingPriority = false;
 
@@ -1245,7 +1307,7 @@ function renderPriority() {
     : "Move your preferred services to the top. Save to apply.");
   $("prefer-playing").checked = current.prefer_playing;
   text("priority-rule", current.prefer_playing
-    ? "Use the highest playing service, then the highest paused service."
+    ? "Use the first playing service. If none are playing, use the first paused service."
     : "Use the first service with playback, even if paused.");
   $("priority-warning").hidden = Boolean(snapshot.settings.source) ||
     snapshot.settings.snooze?.kind !== "until_next_title" || snapshot.snooze_needs_resume;
@@ -1462,6 +1524,7 @@ let lastOpenRequest;
 window.reelSignalPrepareOpen = (request) => {
   if (request === lastOpenRequest) return;
   lastOpenRequest = request;
+  $("help-provider").value = "";
   priorityDraft = undefined;
   text("priority-result", "");
   refreshNativeGlass();

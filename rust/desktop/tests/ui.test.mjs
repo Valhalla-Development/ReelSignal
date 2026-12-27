@@ -5,6 +5,7 @@ import { createContext as vmCreateContext, runInContext } from "node:vm";
 const createContext = (values = {}) => vmCreateContext({ t: (value) => value, ...values });
 
 const html = await readFile(new URL("../ui/index.html", import.meta.url), "utf8");
+const guide = await readFile(new URL("../ui/playback-help.js", import.meta.url), "utf8");
 const script = await readFile(new URL("../ui/panel.js", import.meta.url), "utf8");
 const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((match) => match[1]);
 
@@ -29,6 +30,119 @@ test("diagnostics keep viewing history opt-in and reset when reopened", () => {
   assert.doesNotMatch(checkbox, /\bchecked\b/);
   assert.match(script, /"diagnostics-include-media"\)\.checked = false/);
   assert.match(script, /send\("export_diagnostics", \{ include_media: includeMedia \}\)/);
+});
+
+function guideFixture() {
+  const context = createContext({});
+  const providers = script.match(/const defaultPriority = .*?;/)[0];
+  const receiver = script.match(/function nuvioGuidance\([\s\S]*?\n\}/)[0];
+  runInContext([providers, receiver, guide].join("\n"), context);
+  const state = {
+    settings: {source:null, sharing:true, show_paused:false, device_filters:{}},
+    services: Object.fromEntries([...runInContext("defaultPriority", context)].map(name =>
+      [name, {status:"SignedOut", connected:false}])),
+    discord:"Connected", active_sources:{},
+  };
+  return {state, read: (name, phase = "disconnected") =>
+    JSON.parse(JSON.stringify(context.playbackHelp(state, phase, name)))};
+}
+
+test("local guide never includes viewing history, device names, codes or raw provider errors", () => {
+  const {state, read} = guideFixture();
+  const secret = "fixture-sensitive";
+  const raw = "http://192.168.0.2/" + secret;
+  Object.assign(state, {
+    message:secret, startup_issue:raw, discord_issue:raw, trakt_issue:secret, quick_code:secret,
+    metadata:{title:secret}, playback:{source:"Plex", title:secret, link:raw, imdb:"tt1234567"},
+    active_sources:{Plex:"Playing", [raw]:"Paused", Trakt:secret},
+    plex_servers:[{name:secret, id:raw}], playback_devices:{Emby:[{name:secret,id:raw}]},
+    signing_in:true, trakt_device:{code:secret, verification_url:raw},
+  });
+  state.settings.source_priority = [raw, ...Object.keys(state.services)];
+  state.settings.device_filters.Emby = secret;
+  state.services.Emby = {status:"Connected", connected:true};
+  state.services.Kodi = {status:"Unavailable", issue:raw};
+  const before = JSON.stringify(state);
+  for (const name of [...Object.keys(state.services), raw, undefined]) {
+    const help = read(name);
+    assert.doesNotMatch(JSON.stringify(help), /fixture-sensitive|192\.168|tt1234567|http:/);
+    assert.deepEqual(help.reports, [["Plex","Playing"]]);
+  }
+  assert.equal(JSON.stringify(state), before);
+});
+
+test("provider help distinguishes pending authorization, outages, filters and authenticated rejections", () => {
+  const {state, read} = guideFixture();
+  for (const name of Object.keys(state.services)) assert.ok(read(name).step.includes(name));
+  state.plex_signing_in = true;
+  assert.match(read("Plex").step, /browser/);
+  state.plex_signing_in = false;
+  state.plex_servers = [{}];
+  assert.match(read("Plex").step, /Connect to Server/);
+  state.quick_code = "fixture";
+  assert.match(read("Jellyfin").step, /Approve/);
+  state.signing_in = true;
+  assert.match(read("Trakt").step, /browser/);
+  state.trakt_device = {};
+  assert.match(read("Trakt").step, /QR/);
+  state.signing_in = false;
+  state.trakt_issue = "Trakt authorization expired. Sign in again.";
+  assert.match(read("Trakt").step, /expired/);
+  state.services.Kodi = {connected:true, status:"Unavailable"};
+  assert.match(read("Kodi").step, /reachable/);
+  state.services.Kodi.issue = "Kodi did not authorize access. Check the connection in Settings.";
+  assert.match(read("Kodi").step, /permissions/);
+  state.services.Emby = {status:"Connected", connected:true};
+  state.settings.device_filters.Emby = "fixture";
+  assert.equal(read("Emby").target, "device");
+  assert.doesNotMatch(read("Emby").step, /offline/i);
+  state.nuvio_rejection = "MissingEpisode";
+  assert.match(read("Nuvio","waiting_for_playback").step, /episode numbers/);
+  state.nuvio_rejection = "InvalidEvent";
+  assert.match(read("Nuvio","paired_idle").step, /unsupported event/);
+  assert.match(read("Nuvio","unavailable").step, /network/);
+});
+
+test("guide explains manual pins, priority, playing preference and paused fallback without choosing a new source", () => {
+  const {state, read} = guideFixture();
+  assert.match(read().reason, /waiting/);
+  state.active_sources = {Kodi:"Playing", Plex:"Paused"};
+  state.playback = {source:"Plex", paused_at:0};
+  assert.deepEqual(read().reports, [["Plex","Paused"],["Kodi","Playing"]]);
+  assert.match(read().reason, /including pauses/);
+  state.settings.prefer_playing = true;
+  state.playback = {source:"Kodi"};
+  assert.match(read().reason, /first playing/);
+  state.services.Plex = {status:"Connected", connected:true};
+  assert.equal(read("Plex").target, "source");
+  state.active_sources = {Plex:"Paused"};
+  state.playback = {source:"Plex", paused_at:0};
+  assert.match(read().reason, /first paused/);
+  state.settings.source = "Trakt";
+  state.playback = null;
+  assert.equal(read().chosen, "Trakt");
+  assert.match(read().reason, /Manual/);
+  assert.equal(read("Plex").target, "source");
+});
+
+test("sharing guidance prioritizes privacy and does not treat a Discord socket as proof of publication", () => {
+  const {state, read} = guideFixture();
+  assert.match(read().discord, /Start playback/);
+  Object.assign(state, {playback:{source:"Plex", paused_at:0}, discord:"Unavailable"});
+  state.settings.sharing = false;
+  state.settings.snooze = {kind:"until_next_title"};
+  assert.equal(read().destination, "sharing");
+  state.settings.sharing = true;
+  state.snooze_needs_resume = true;
+  assert.match(read().discord, /after restart/);
+  state.settings.snooze = null;
+  assert.equal(read().destination, "paused");
+  state.settings.show_paused = true;
+  assert.equal(read().destination, "ids");
+  state.discord_retry_at = 5;
+  assert.match(read().discord, /retry/);
+  state.demo = true;
+  assert.match(read().discord, /Demo/);
 });
 
 test("metadata settings use two password fields and one save button", () => {
@@ -487,7 +601,7 @@ test("Nuvio explains each phase and only reveals the current private link on req
     return nodes.get(id);
   };
   const fixture = createContext({
-    $: element, snapshot: {}, nuvioDetailsOpen: true, nuvioBusy: false,
+    $: element, snapshot: {}, nuvioDetailsOpen: true, nuvioBusy: false, renderPlaybackHelp() {},
     notice() {},
     text: (id, value) => { element(id).textContent = value; },
   });
@@ -657,6 +771,9 @@ test("translation catalogue covers all locales and composed backend messages", a
   runInContext(catalogue, context);
   const parseCatalogue = source => JSON.parse(source.split("const entries = ")[1].split(/;\r?\n/)[0]);
   const strings = parseCatalogue(catalogue);
+  for (const [, message] of guide.matchAll(/"([A-Z][^"\n]+[.…])"/g)) {
+    assert.ok(strings[message], "Missing playback help translation for " + message);
+  }
   const unix = catalogue.replace(/\r\n/g, "\n");
   assert.deepEqual(parseCatalogue(unix), strings);
   assert.deepEqual(parseCatalogue(unix.replace(/\n/g, "\r\n")), strings);
