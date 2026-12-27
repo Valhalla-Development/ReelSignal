@@ -599,6 +599,113 @@ import WebKit
                 return checks.join('\\n');
                 """, arguments: [:], in: nil, contentWorld: .page)
                 print(navigation ?? "")
+                view.setFrameSize(NSSize(width: 320, height: 350))
+                let stress = try await view.callAsyncJavaScript("""
+                const results = [];
+                const state = structuredClone(snapshot), start = Math.floor(Date.now()/1000)-45;
+                const long = "L’épisode 🎬 語 한국어 أحداث ".repeat(6) + "X".repeat(90);
+                state.playback = {source:"Plex", title:long, content:{kind:"episode", season:504, number:1234, title:long}, start, end:start+35000};
+                state.settings.snooze = {kind:"timed", until:start+1800};
+                state.settings.sharing = true;
+                state.services.Plex = {connected:true, status:"Unavailable", issue:long};
+                state.playback_devices = {Plex:[{id:"long",name:long}]};
+                state.settings.device_filters = {Plex:"long"};
+                state.discord = "Unavailable";
+                state.discord_issue = long;
+                state.settings.setup_dismissed = false;
+                state.discord_preview = {application:long,activity:{type:3,details:long,state:long,assets:{large_image:"fixture"}}};
+                const update = {message:long, available:true, manual:true};
+                window.fixtureInvoke = async name => {
+                  if (name === "snapshot") return structuredClone(state);
+                  if (name === "status") return update;
+                  if (name === "nuvio_status") return {phase:"disconnected"};
+                };
+                const geometry = id => $(id).getBoundingClientRect();
+                const verify = id => {
+                  const box = $(id);
+                  if (box.scrollWidth > box.clientWidth+1 || document.scrollingElement.scrollWidth > innerWidth+1) {
+                    const bad = [...box.querySelectorAll("*")].filter(e=> e.getBoundingClientRect().right>innerWidth || (e.clientWidth && e.scrollWidth > e.clientWidth+1 && !e.matches("input,select"))).slice(0,7);
+                    throw new Error([os,lang,scale,id,"width",box.scrollWidth,box.clientWidth,...bad.map(e=>(e.id||e.className||e.tagName)+":"+e.scrollWidth+"/"+e.clientWidth)].join(" "));
+                  }
+                  if (geometry("panel-footer").bottom > innerHeight+1 || document.scrollingElement.scrollTop || box.clientHeight < 25)
+                    throw new Error([os,lang,scale,id,"height",innerHeight,geometry("panel-footer").bottom,box.clientHeight].join(" "));
+                };
+                for (const details of $("settings").querySelectorAll("details")) details.open = true;
+                $("jellyfin-form").hidden = $("kodi-form").hidden = $("emby-form").hidden = false;
+                let os,lang,scale;
+                for (os of ["macos","windows","linux"]) {
+                  document.body.dataset.os = os;
+                  for (lang of ["en","es","fr","vi"]) {
+                    state.settings.ui_language = lang;
+                    state.settings.appearance = lang === "vi" || lang === "fr" ? "daylight" : "midnight";
+                    for (scale of [1,2]) {
+                      document.documentElement.style.fontSize = scale*13 + "px";
+                      navigate("home");
+                      await refresh();
+                      verify("home");
+                      for (const tab of ["general","connections","advanced"]) {
+                        navigate("settings",tab);
+                        await refresh();
+                        if (tab === "connections") { renderPriority(); renderPlaybackHelp(); }
+                        verify("settings");
+                        const target = $(tab === "general" ? "ui-language" : tab === "connections" ? "jellyfin-submit" : "view-log");
+                        target.focus();
+                        target.scrollIntoView({block:"nearest"});
+                        const rect = target.getBoundingClientRect();
+                        const tabsBottom = document.querySelector(".settings-tabs").getBoundingClientRect().bottom;
+                        if (rect.top < tabsBottom-1 || rect.bottom > geometry("panel-footer").top+1) throw new Error([os,lang,scale,target.id,"clipped",rect.top,rect.bottom,tabsBottom,geometry("panel-footer").top].join(" "));
+                      }
+                      notice("settings-error",long);
+                      if (geometry("settings-error").bottom > geometry("panel-footer").top || !geometry("settings-error").height) throw new Error("Cannot see error");
+                      verify("settings");
+                      navigate("log");
+                      text("log-text",long);
+                      verify("log-viewer");
+                    }
+                    results.push(os+" "+lang+" · compact panel at 100% and 200% text across all pages OK");
+                  }
+                }
+                document.documentElement.style.fontSize = "";
+                return results.join('\\n');
+                """, arguments: [:], in: nil, contentWorld: .page)
+                print(stress ?? "")
+                view.setFrameSize(NSSize(width: 360, height: 160))
+                let styleFile = URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent().appendingPathComponent("panel.css")
+                let style = try String(contentsOf: styleFile, encoding: .utf8)
+                let compact = try await view.callAsyncJavaScript("""
+                document.body.dataset.os = "macos";
+                navigate("settings","advanced");
+                await refresh();
+                const toolbar = document.querySelector(".toolbar");
+                const viewer = $("view-log");
+                viewer.focus();
+                viewer.scrollIntoView({block:"nearest"});
+                const row = viewer.getBoundingClientRect();
+                if (row.top < toolbar.getBoundingClientRect().bottom || row.bottom > $("panel-footer").getBoundingClientRect().top || innerHeight !== 160) throw new Error("Very short viewport lost the diagnostics action");
+                const result = ["Short viewport releases sticky tabs and keeps focused actions in view OK"];
+                // Exercise both media states locally without changing the host's accessibility settings.
+                const sheet = document.createElement("style");
+                sheet.textContent = style;
+                document.head.append(sheet);
+                document.querySelector('link[rel="stylesheet"]').disabled = true;
+                const rules = [...sheet.sheet.cssRules];
+                const motion = rules.find(rule=>rule.conditionText?.includes("prefers-reduced-motion"));
+                const contrast = rules.find(rule=>rule.conditionText?.includes("prefers-contrast"));
+                if (!motion || !contrast) throw new Error("Missing accessibility queries");
+                motion.media.mediaText = "not all";
+                contrast.media.mediaText = "all";
+                navigate("settings","general");
+                const toggle = $("sharing");
+                if (getComputedStyle(toggle,"::before").transitionDuration !== "0s" || getComputedStyle(toggle).outlineStyle !== "solid") throw new Error("Reduced motion or contrast fallback missing");
+                const before = panelHeight();
+                motion.media.mediaText = "all";
+                if (getComputedStyle(toggle,"::before").transitionProperty !== "transform") throw new Error("Unexpected motion");
+                toggle.checked = !toggle.checked;
+                if (before !== panelHeight()) throw new Error("Switch changed native height");
+                result.push("Reduced motion and high contrast rules, stable switch geometry OK");
+                return result.join('\\n');
+                """, arguments: ["style":style], in: nil, contentWorld: .page)
+                print(compact ?? "")
                 exit(0)
             } catch { print(error); exit(1) }
         }

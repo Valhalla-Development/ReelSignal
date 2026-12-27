@@ -125,13 +125,10 @@
           <label class="check-row"><span>Launch at Login</span><input id="login" class="switch" type="checkbox"></label>
         </div>
         <details id="artwork" class="setting-card">
-          <summary><svg><use href="#photo"/></svg>Artwork and Ratings</summary>
+          <summary><svg aria-hidden="true"><use href="#photo"/></svg>Artwork and Ratings</summary>
           <form id="metadata-form">
-            <div class="omdb-field">
-              <label for="omdb-key">OMDb API key</label>
-              <span class="info-tip" tabindex="0" aria-label="Optional. Use OMDb to prefer IMDb ratings over TMDB ratings." title="Optional. Use OMDb to prefer IMDb ratings over TMDB ratings.">ⓘ</span>
-              <input name="omdb" type="password" id="omdb-key" autocomplete="off">
-            </div>
+            <label>OMDb API key <input name="omdb" type="password" id="omdb-key" autocomplete="off" aria-describedby="omdb-hint"></label>
+            <small id="omdb-hint">Optional. Use OMDb to prefer IMDb ratings over TMDB ratings.</small>
             <label>TMDB API key <input name="tmdb" type="password" autocomplete="off"></label>
             <button type="submit" disabled>Save Metadata Keys</button>
             <small id="artwork-issue" role="status" hidden></small>
@@ -383,7 +380,7 @@
           </div>
         </details>
         <details id="application-ids" class="setting-card">
-          <summary><svg><use href="#sliders"/></svg>Discord Application IDs</summary>
+          <summary><svg aria-hidden="true"><use href="#sliders"/></svg>Discord Application IDs</summary>
           <form id="ids-form">
             <label>Movies <input name="movie" inputmode="numeric" pattern="[0-9]*"></label>
             <label>TV shows <input name="series" inputmode="numeric" pattern="[0-9]*"></label>
