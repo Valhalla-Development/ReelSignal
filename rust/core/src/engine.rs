@@ -859,23 +859,14 @@ impl Engine {
                     .plex_candidates
                     .iter()
                     .find(|candidate| candidate.choice.id == server)
-                    .map(|candidate| candidate.candidates.clone())
+                    .map(|candidate| candidate.candidates.iter().take(4).cloned())
                     .ok_or("Select a server returned by Plex.")?;
-                let mut connected = false;
-                for credential in options.into_iter().take(4) {
-                    let client = plex::Plex::new(self.http.clone(), credential.clone());
-                    if client.verify_connection().await.is_ok() {
-                        self.save_plex(credential, client).await?;
-                        connected = true;
-                        break;
-                    }
-                }
-                if !connected {
-                    return Err(
-                        "Could not reach the selected Plex server over a direct secure connection."
-                            .into(),
-                    );
-                }
+                let (credential, client) = Self::verify_plex_addresses(&self.http, options)
+                    .await
+                    .ok_or(
+                    "Could not reach the selected Plex server over a direct secure connection.",
+                )?;
+                self.save_plex(credential, client).await?;
             }
             Action::Plex {
                 server,
@@ -1362,6 +1353,38 @@ impl Engine {
             }
             Err(issue) => self.report(Source::Plex, Status::Unavailable, Some(issue)),
         }
+    }
+
+    async fn verify_plex_addresses(
+        http: &Client,
+        options: impl Iterator<Item = plex::Credentials>,
+    ) -> Option<(plex::Credentials, plex::Plex)> {
+        use futures_util::stream::{FuturesUnordered, StreamExt};
+
+        // Give the preferred route a head start. Only overlap checks when an
+        // address stalls, and drop all other probes as soon as one verifies.
+        let mut options = options.peekable();
+        let mut checks = FuturesUnordered::new();
+        while let Some(credential) = options.next() {
+            let client = plex::Plex::new(http.clone(), credential.clone());
+            checks.push(async move {
+                client.verify_connection().await.ok()?;
+                Some((credential, client))
+            });
+            let next = Instant::now() + Duration::from_millis(350);
+            while !checks.is_empty() {
+                tokio::select! {
+                    biased;
+                    result = checks.next() => {
+                        if let Some(verified) = result.flatten() {
+                            return Some(verified);
+                        }
+                    }
+                    () = sleep_until(next), if options.peek().is_some() => break,
+                }
+            }
+        }
+        None
     }
 
     async fn save_plex(
@@ -2335,6 +2358,45 @@ async fn privacy_changes_only_restrict_sharing_when_saving_fails() {
         assert!(engine.state.discord_preview.is_none());
         assert!(engine.state.playback.is_some());
     }
+}
+
+#[cfg(all(test, target_os = "macos"))]
+#[tokio::test]
+async fn plex_selection_does_not_wait_for_a_stalled_primary_address() {
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    let dir = tempfile::tempdir().unwrap();
+    engine.store = Some(Store::for_test(dir.path()));
+    let slow = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let first = format!("http://{}", slow.local_addr().unwrap());
+    let (second, reply) =
+        crate::providers::fixture::serve(&[("200 OK", r#"{"MediaContainer":{}}"#)]);
+    engine.plex_candidates.push(plex::account::Server {
+        choice: plex::account::ServerChoice {
+            id: "selected".into(),
+            name: "Fixture".into(),
+        },
+        candidates: vec![
+            plex::Credentials::new(&first, "slow", "viewer").unwrap(),
+            plex::Credentials::new(second.as_str(), "fast", "viewer").unwrap(),
+        ],
+    });
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        engine.apply(Action::PlexSelect {
+            server: "selected".into(),
+        }),
+    )
+    .await
+    .expect("a stalled address must not block the alternative")
+    .unwrap();
+    let saved: plex::Credentials = engine
+        .store()
+        .unwrap()
+        .secret(storage::PLEX)
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.server, second);
+    assert!(reply.join().unwrap()[0].contains("x-plex-token: fast"));
 }
 
 #[cfg(all(test, target_os = "macos"))]
