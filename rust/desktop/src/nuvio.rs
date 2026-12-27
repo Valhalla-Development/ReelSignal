@@ -13,7 +13,7 @@ use tauri::{AppHandle, Manager, State};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream},
-    sync::Mutex,
+    sync::{Mutex, Notify},
     time::timeout,
 };
 mod advertise;
@@ -25,7 +25,10 @@ const TIMEOUT: Duration = Duration::from_secs(2);
 const MANIFEST: &str = r#"{"id":"org.valhalladev.reelsignal.nuvio","version":"0.0.1","name":"ReelSignal","description":"Share playback with ReelSignal on your private network.","resources":["player"],"types":["movie","series"],"idPrefixes":["tt"],"catalogs":[]}"#;
 
 #[derive(Default)]
-pub struct Receiver(Mutex<ReceiverState>);
+pub struct Receiver {
+    state: Mutex<ReceiverState>,
+    retry: Arc<Notify>,
+}
 
 #[derive(Default)]
 struct ReceiverState {
@@ -44,6 +47,7 @@ fn pairing_path(app: &AppHandle) -> Result<std::path::PathBuf, String> {
 
 struct Session {
     task: tokio::task::JoinHandle<()>,
+    stopped: Arc<AtomicBool>,
     link: String,
     local: Ipv4Addr,
     peer: Ipv4Addr,
@@ -53,7 +57,8 @@ struct Session {
 
 impl Session {
     fn healthy(&self) -> bool {
-        !self.task.is_finished()
+        !self.stopped.load(Ordering::Acquire)
+            && !self.task.is_finished()
             && self
                 .advertisement
                 .as_ref()
@@ -97,11 +102,15 @@ pub async fn nuvio_status(
     receiver: State<'_, Receiver>,
     engine: State<'_, Handle>,
 ) -> Result<PairingStatus, String> {
-    Ok(receiver_status(
-        &*receiver.0.lock().await,
-        &engine,
-        Source::Nuvio,
-    ))
+    let state = receiver.state.lock().await;
+    if state
+        .session
+        .as_ref()
+        .is_some_and(|session| !session.healthy())
+    {
+        receiver.retry.notify_one();
+    }
+    Ok(receiver_status(&state, &engine, Source::Nuvio))
 }
 
 fn receiver_status(state: &ReceiverState, engine: &Handle, source: Source) -> PairingStatus {
@@ -109,7 +118,7 @@ fn receiver_status(state: &ReceiverState, engine: &Handle, source: Source) -> Pa
         let issue = state.issue.or(state
             .session
             .as_ref()
-            .map(|_| "Receiver stopped. Reopen ReelSignal to retry this link."));
+            .map(|_| "Receiver stopped. Retrying the same private link."));
         return PairingStatus {
             phase: if issue.is_some() {
                 PairingState::Unavailable
@@ -180,7 +189,7 @@ pub async fn start_nuvio(
         }
     };
     let path = pairing_path(&app)?;
-    let mut state = receiver.0.lock().await;
+    let mut state = receiver.state.lock().await;
     if state.session.is_some() || state.issue.is_some() || path.exists() {
         return Err("Disconnect the saved pairing before starting a new one.".into());
     }
@@ -226,6 +235,7 @@ pub async fn start_nuvio(
         engine.inner().clone(),
         false,
         advertisement,
+        receiver.retry.clone(),
     ));
     Ok(link)
 }
@@ -236,9 +246,26 @@ pub async fn restore(app: AppHandle) {
     };
     // Recover boundedly after sleep, temporary port conflicts, or DHCP changes.
     // Unpaired installs do not perform LAN/DNS lookups.
+    let receiver = app.state::<Receiver>();
     loop {
+        let started = tokio::time::Instant::now();
         let healthy = reconcile_saved(&app, &path).await;
-        tokio::time::sleep(Duration::from_secs(if healthy { 30 } else { 5 })).await;
+        if healthy {
+            wait_for_recheck(&receiver.retry, started).await;
+        } else {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    }
+}
+
+async fn wait_for_recheck(retry: &Notify, started: tokio::time::Instant) {
+    // Listener failure can be detected before the next DHCP check. Coalesce
+    // repeated failures so an unavailable socket cannot spin the restore loop.
+    if timeout(Duration::from_secs(30), retry.notified())
+        .await
+        .is_ok()
+    {
+        tokio::time::sleep_until(started + Duration::from_secs(5)).await;
     }
 }
 
@@ -251,7 +278,10 @@ async fn reconcile_saved(app: &AppHandle, path: &std::path::Path) -> bool {
         Ok(Some(pairing)) => pairing.resolved().await,
         _ => None,
     };
-    let mut state = receiver.0.lock().await;
+    let mut state = receiver.state.lock().await;
+    if matches!(saved, Ok(None)) && state.session.is_none() && state.issue.is_none() {
+        return true;
+    }
     // Disconnect/reconnect may have occurred during resolution. Never start
     // a revoked token or overwrite a newly paired receiver.
     if let Ok(current) = &saved {
@@ -280,6 +310,8 @@ async fn reconcile_saved(app: &AppHandle, path: &std::path::Path) -> bool {
                 let _ = session.task.await;
                 let _ = engine.tracking_receiver(Source::Nuvio, false).await;
             }
+            state.saved_link = None;
+            state.fixed_addresses = false;
             state.issue = Some("Could not read the saved Nuvio pairing.");
             return false;
         }
@@ -336,6 +368,7 @@ async fn reconcile_saved(app: &AppHandle, path: &std::path::Path) -> bool {
         engine.inner().clone(),
         true,
         advertisement,
+        receiver.retry.clone(),
     ));
     true
 }
@@ -346,18 +379,23 @@ fn start_listener(
     engine: Handle,
     restored: bool,
     advertisement: Option<advertise::Advertisement>,
+    retry: Arc<Notify>,
 ) -> Session {
     let link = pairing.link();
     let manifest_fetched = Arc::new(AtomicBool::new(restored));
-    let task = tokio::spawn(serve(
-        listener,
-        pairing.tv,
-        pairing.token,
-        engine,
-        Arc::clone(&manifest_fetched),
-    ));
+    let fetched = Arc::clone(&manifest_fetched);
+    let stopped = Arc::new(AtomicBool::new(false));
+    let signal = Arc::clone(&stopped);
+    let task = tokio::spawn(async move {
+        serve(listener, pairing.tv, pairing.token, engine, fetched).await;
+        // A woken restore can run before JoinHandle::is_finished becomes true.
+        signal.store(true, Ordering::Release);
+        // Explicit disconnect aborts this task, so it cannot request a restart.
+        retry.notify_one();
+    });
     Session {
         task,
+        stopped,
         link,
         local: pairing.local,
         peer: pairing.tv,
@@ -373,7 +411,7 @@ pub async fn stop_nuvio(
     engine: State<'_, Handle>,
 ) -> Result<(), String> {
     crate::require_live_connections(&engine)?;
-    let mut state = receiver.0.lock().await;
+    let mut state = receiver.state.lock().await;
     Pairing::forget(&pairing_path(&app)?)
         .map_err(|_| "Could not remove the saved Nuvio pairing.")?;
     state.issue = None;
@@ -551,6 +589,31 @@ async fn respond(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn stopped_listener_wakes_restore_without_waiting_for_the_next_network_scan() {
+        let retry = Notify::new();
+        let started = tokio::time::Instant::now() - Duration::from_secs(10);
+        retry.notify_one();
+        retry.notify_one();
+        timeout(Duration::from_secs(1), wait_for_recheck(&retry, started))
+            .await
+            .unwrap();
+        assert!(
+            timeout(Duration::from_millis(10), retry.notified())
+                .await
+                .is_err()
+        );
+        retry.notify_one();
+        assert!(
+            timeout(
+                Duration::from_millis(10),
+                wait_for_recheck(&retry, tokio::time::Instant::now())
+            )
+            .await
+            .is_err()
+        );
+    }
 
     #[test]
     fn relaunch_preserves_manifest_and_player_route_until_explicit_disconnect() {
