@@ -53,7 +53,7 @@ The Linux app needs WebKitGTK 4.1, a compatible desktop tray with a StatusNotifi
 | Service | Setup |
 | --- | --- |
 | Trakt | Sign in through your browser or scan the QR code. Your player must scrobble to that account. |
-| Nuvio | Choose your playback device and install the generated private add-on link in Nuvio. [Nuvio setup and troubleshooting](docs/nuvio-prototype.md). |
+| Nuvio | Choose your playback device, click **Connect**, then **Copy Link**. Paste the link into Nuvio to install the private tracking add-on. [Nuvio setup and troubleshooting](docs/nuvio-prototype.md). |
 | Jellyfin | Select your server. Approve the Quick Connect code in a signed-in Jellyfin client or choose **Username and password**. |
 | Plex | Sign in through your browser, select your server and click **Connect to Server**. **Advanced connection** accepts a server URL, username and token. |
 | Emby | Select your server and sign in to the account whose playback you want to share. |
@@ -63,9 +63,15 @@ For Jellyfin, Emby and Kodi, choose a server you recognise under **Discovered se
 
 ### Which playback appears on Discord?
 
-**Settings → Connections → Presence Source** defaults to **Automatic**. ReelSignal checks Nuvio, Plex, Jellyfin, Emby, Kodi and Trakt in that order and uses the first service reporting playing or paused media. A paused Plex session can therefore take priority over a playing Jellyfin session. Turning off **Show paused playback on Discord** hides the paused activity without changing the priority.
+**Settings → Connections → Presence Source** defaults to **Automatic**. ReelSignal takes the first playing or paused session in your priority order. The default order is Nuvio, Plex, Jellyfin, Emby, Kodi and Trakt, so a paused Plex session can take priority over a playing Jellyfin session.
 
-Choose a service manually to keep it selected even when disconnected. Switch back to **Automatic** to allow other services. For Plex, Jellyfin and Emby, use **Playback device** to limit detection to one player or select **Any device**. Trakt alone cannot reliably distinguish a pause from a stop.
+Expand **Automatic priority** below **Presence Source**. Use the up and down buttons to reorder services. Turn on **Prefer playing over paused** to check playing sessions first, then paused sessions in the same order. **Show paused playback on Discord** controls whether the selected paused session is shared.
+
+**Reset to defaults** restores the original order and turns off **Prefer playing over paused** in the editor. Choose **Save** to apply your changes or **Cancel** to discard them. If a change selects a different title, an **Until next title** snooze can end. Timed snoozes keep their original end time.
+
+Choose a service manually to keep it selected even when disconnected. You can edit the priority while a service is pinned. The saved order takes effect when you return to **Automatic**. For Plex, Jellyfin and Emby, use **Playback device** to limit detection to one player or select **Any device**. Trakt alone cannot reliably distinguish a pause from a stop.
+
+If the wrong title appears or Discord shows nothing, expand **Playback help** at the top of **Settings → Connections**. Choose a service to see which sources report playback, why ReelSignal selected one and which settings to check. The guide links to the relevant device, sharing and Discord controls.
 
 ## Discord appearance and privacy
 

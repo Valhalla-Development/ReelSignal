@@ -17,13 +17,16 @@ Metadata lookups and playback detection can continue when sharing is disabled or
 
 ## Local storage
 
-- Preferences include presentation settings, source selections, application IDs, device filters and snooze state.
+- Preferences include presentation settings, source selections, automatic priority order, the preference for playing over paused sessions, application IDs, device filters and snooze state.
 - On macOS, provider credentials are stored in an owner-only file under `~/Library/Application Support/ReelSignal Rust/`. It is protected by filesystem permissions, not Keychain or separate file encryption. Another process running as your user can read it. Disk encryption and keeping your operating system secure help protect it.
 - On Windows, provider credentials use Windows Credential Manager. Linux uses the desktop Secret Service keyring. Unlock your keyring if connection saving or restoration fails.
-- The local Nuvio pairing stores its private addresses or names, port and random token. Disconnecting revokes the pairing. Treat the private add-on URL as a credential.
+- The local Nuvio pairing stores its private addresses or names, port and random token. The add-on URL is hidden by default. **Show Link** reveals it on screen and **Copy Link** puts the full URL on your clipboard even while hidden. Treat it as a credential. Disconnecting revokes the pairing.
+- **Settings → Connections → Playback help** uses the current status already available to ReelSignal. Playback reports show eligible service names and whether each is playing or paused. The guide displays no viewing history and starts no additional connection tests.
 - Diagnostics in **Settings → Advanced → Diagnostic Log** record timestamps, provider statuses, recognized playback events and safe error details such as HTTP status codes. Local logs may include validated public IMDb/TMDB IDs, season and episode numbers, and resolved catalogue titles. **Copy Diagnostics** excludes these viewing-history fields by default; enable **Include titles and IDs when copying** only when they are useful to your report. Tokens, credentials and private server addresses are not intentionally logged. Unrecognized legacy entries are redacted in the viewer and exported report. Review the report before sharing, and do not attach raw log files.
 
 ## Control what others see
+
+Changing the source or automatic priority can select a different title and end an **Until next title** snooze. Timed snoozes keep their original end time.
 
 Turn off **Share on Discord** to stop publishing activity or use a timed snooze. The separate controls in **Advanced → Discord Presence** hide episode names, movie ratings and playback times. Hiding an episode name still shows its season and episode numbers; it does not hide the title or artwork. Public title links point to IMDb or Trakt, not private media server addresses.
 
