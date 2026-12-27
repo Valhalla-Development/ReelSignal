@@ -32,7 +32,7 @@ ReelSignal runs in the menu bar or system tray and updates Discord as playback c
 
 ## Install
 
-**[Download from the ReelSignal website](https://reelsignal.valhalladev.org/).** It recommends the correct installer for your computer. For older versions or individual release files, see [GitHub Releases](https://github.com/Valhalla-Development/ReelSignal/releases).
+**[Download from the ReelSignal website](https://reelsignal.valhalladev.org/).** Use the arrow beside Download to choose a different platform or processor. If the site cannot load the installers, open [GitHub Releases](https://github.com/Valhalla-Development/ReelSignal/releases) and choose the file for your system under Assets.
 
 | Platform | Package | Installation |
 | --- | --- | --- |
@@ -46,18 +46,26 @@ The Linux app needs WebKitGTK 4.1, a compatible desktop tray with a StatusNotifi
 
 ## Connect a playback service
 
-Keep Discord desktop open and launch ReelSignal. Follow the first-run guide or open **Settings → Connections**. Connect a service, then start playing a movie or episode.
+1. Launch ReelSignal and Discord desktop on the same computer. Click the ReelSignal icon in the menu bar or system tray.
+2. Select **Set Up ReelSignal → Choose Playback Source**, or open **Settings → Connections**. To check playback privately first, turn off **Settings → General → Share on Discord** before connecting.
+3. Click **Connect** beside your service. Start a movie or episode and check that the title appears in ReelSignal.
 
 | Service | Setup |
 | --- | --- |
-| Trakt | Sign in in your browser or scan the QR code. Your player must scrobble to that account. |
+| Trakt | Sign in through your browser or scan the QR code. Your player must scrobble to that account. |
 | Nuvio | Choose your playback device and install the generated private add-on link in Nuvio. [Nuvio setup and troubleshooting](docs/nuvio-prototype.md). |
-| Jellyfin | Use Quick Connect or sign in to your server. |
-| Plex | Sign in in your browser and select your server. Advanced setup supports a server URL, username and token. |
-| Emby | Enter your server URL and sign in to the account whose playback you want to share. |
+| Jellyfin | Select your server. Approve the Quick Connect code in a signed-in Jellyfin client or choose **Username and password**. |
+| Plex | Sign in through your browser, select your server and click **Connect to Server**. **Advanced connection** accepts a server URL, username and token. |
+| Emby | Select your server and sign in to the account whose playback you want to share. |
 | Kodi | Connect to the web interface on a Kodi installation you control. ReelSignal only reads playback. |
 
-**Presence Source** lets you select a preferred provider; Automatic chooses a currently playing service in priority order. A manually selected source is retried if it disconnects rather than silently switching. Pause, resume and seeking update Discord when the provider reports them. Trakt alone doesn't reliably distinguish a pause from a stop.
+For Jellyfin, Emby and Kodi, choose a server you recognise under **Discovered servers**. If it is missing, use **Search Again** or enter its **Server URL**. Use HTTPS for remote servers. For local HTTP, enter the private IP address and port, such as `http://192.168.1.20:8096`.
+
+### Which playback appears on Discord?
+
+**Settings → Connections → Presence Source** defaults to **Automatic**. ReelSignal checks Nuvio, Plex, Jellyfin, Emby, Kodi and Trakt in that order and uses the first service reporting playing or paused media. A paused Plex session can therefore take priority over a playing Jellyfin session. Turning off **Show paused playback on Discord** hides the paused activity without changing the priority.
+
+Choose a service manually to keep it selected even when disconnected. Switch back to **Automatic** to allow other services. For Plex, Jellyfin and Emby, use **Playback device** to limit detection to one player or select **Any device**. Trakt alone cannot reliably distinguish a pause from a stop.
 
 ## Discord appearance and privacy
 
