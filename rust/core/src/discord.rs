@@ -502,6 +502,57 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reconnects_never_reuse_a_rejected_or_disconnected_activity() {
+        let activity = json!({"details": "Fixture"});
+        for _ in 0..32 {
+            let (client, mut server) = tokio::io::duplex(2048);
+            let rpc = async {
+                let mut session = Session::handshake(client, MOVIE_ID).await.unwrap();
+                assert!(matches!(
+                    session.set(Some(activity.clone())).await,
+                    Err(Error::Rejected)
+                ));
+                assert!(session.published.is_none());
+                assert!(session.reported_name.is_none());
+                session.set(Some(activity.clone())).await.unwrap();
+                assert_eq!(session.published.as_ref(), Some(&activity));
+                assert!(matches!(session.set(None).await, Err(Error::Disconnected)));
+            };
+            let fixture = async {
+                assert_eq!(read_frame(&mut server).await.unwrap().0, 0);
+                write_frame(&mut server, 1, br#"{"cmd":"DISPATCH","evt":"READY"}"#)
+                    .await
+                    .unwrap();
+                for evt in [json!("ERROR"), Value::Null] {
+                    let (opcode, body) = read_frame(&mut server).await.unwrap();
+                    assert_eq!(opcode, 1);
+                    let request: Value = serde_json::from_slice(&body).unwrap();
+                    assert_eq!(request["args"]["activity"], activity);
+                    // A late success from an earlier command must not win.
+                    write_frame(
+                        &mut server,
+                        1,
+                        br#"{"cmd":"SET_ACTIVITY","nonce":"old","data":{"name":"Stale"}}"#,
+                    )
+                    .await
+                    .unwrap();
+                    let ack = json!({"cmd":"SET_ACTIVITY","evt":evt,"nonce":request["nonce"]});
+                    write_frame(&mut server, 1, &encode(&ack).unwrap())
+                        .await
+                        .unwrap();
+                }
+                let (_, body) = read_frame(&mut server).await.unwrap();
+                let clear: Value = serde_json::from_slice(&body).unwrap();
+                assert!(clear["args"]["activity"].is_null());
+                write_frame(&mut server, 2, b"{}").await.unwrap();
+            };
+            tokio::time::timeout(DEADLINE, async { tokio::join!(rpc, fixture) })
+                .await
+                .unwrap();
+        }
+    }
+
+    #[tokio::test]
     async fn rejects_oversized_frames_before_reading_body() {
         let (mut client, mut server) = tokio::io::duplex(32);
         server.write_u32_le(1).await.unwrap();

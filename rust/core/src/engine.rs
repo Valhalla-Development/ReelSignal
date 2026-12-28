@@ -2993,6 +2993,125 @@ async fn changing_presence_settings_keeps_provider_streams_and_selects_live_repo
 
 #[cfg(test)]
 #[tokio::test]
+async fn burst_of_tracking_and_settings_changes_preserves_manual_selection_and_privacy() {
+    let dir = tempfile::tempdir().unwrap();
+    let (mut engine, handle) = Engine::new(false, "en-US".into(), String::new());
+    // Use the command loop and real preference store without opening Discord,
+    // restoring accounts or permitting any external metadata requests.
+    engine.update_quiescent = true;
+    engine.load_settings(Ok(Store::for_test(dir.path())));
+    assert!(!engine.state.settings.setup_dismissed);
+    assert_eq!(engine.state.settings.source, None);
+    for source in Source::PRIORITY {
+        if source == Source::Nuvio {
+            continue;
+        }
+        let mut item = demo_snapshot().playback.unwrap();
+        item.source = source;
+        item.title = format!("Fixture {}", source.name());
+        item.paused_at = (source == Source::Plex).then_some(120);
+        engine.store_report(source, Ok(Some(item)));
+    }
+    let worker = tokio::spawn(engine.run_commands());
+    let event = || {
+        let mut event = crate::nuvio::Event::parse(
+            "movie",
+            "tt1234567",
+            "action=start&currentTime=2000&duration=3600000.json",
+        )
+        .unwrap();
+        event.heartbeat = true;
+        event
+    };
+    let source = Source::Nuvio;
+    handle.tracking_receiver(source, true).await.unwrap();
+    handle
+        .action(Action::Share { enabled: false })
+        .await
+        .unwrap();
+    handle
+        .action(Action::Source {
+            source: Some(Source::Kodi),
+        })
+        .await
+        .unwrap();
+    let arrival = Instant::now();
+    let mut senders = JoinSet::new();
+    // More producers than the command queue can hold, including a concurrent
+    // change to Automatic priority while a specific provider is pinned.
+    for index in 0..96 {
+        let client = handle.clone();
+        senders.spawn(async move {
+            if index == 48 {
+                client
+                    .action(Action::SourcePriority {
+                        order: Source::PRIORITY.to_vec(),
+                        prefer_playing: true,
+                    })
+                    .await
+                    .unwrap();
+            } else {
+                client
+                    .tracking_event(source, event(), arrival, now())
+                    .await
+                    .unwrap();
+            }
+            let state = client.snapshot();
+            assert_eq!(state.playback.unwrap().source, Source::Kodi);
+            assert!(!state.settings.sharing);
+            assert!(state.discord_preview.is_none());
+        });
+    }
+    tokio::time::timeout(Duration::from_secs(5), async {
+        while let Some(result) = senders.join_next().await {
+            result.unwrap();
+        }
+    })
+    .await
+    .unwrap();
+    let state = handle.snapshot();
+    assert_eq!(state.active_sources.len(), 6);
+    assert!(!serde_json::to_string(&state).unwrap().contains("tt1234567"));
+    handle
+        .action(Action::Source { source: None })
+        .await
+        .unwrap();
+    assert_eq!(handle.snapshot().playback.unwrap().source, Source::Nuvio);
+    handle.tracking_receiver(source, false).await.unwrap();
+    assert_eq!(handle.snapshot().playback.unwrap().source, Source::Jellyfin);
+    handle.tracking_receiver(source, true).await.unwrap();
+    handle.action(Action::ClearPlayback).await.unwrap();
+    handle
+        .tracking_event(source, event(), arrival, now())
+        .await
+        .unwrap();
+    assert!(handle.snapshot().active_sources.is_empty());
+    handle
+        .tracking_event(source, event(), Instant::now(), now())
+        .await
+        .unwrap();
+    assert_eq!(handle.snapshot().playback.unwrap().source, source);
+    let report = handle
+        .action(Action::ExportDiagnostics {
+            include_media: false,
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!report.contains("tt1234567"));
+    assert!(!report.contains("Fixture Kodi"));
+    handle.action(Action::Quit).await.unwrap();
+    worker.await.unwrap();
+    assert!(handle.action(Action::ClearPlayback).await.is_err());
+    let (mut fresh, _) = Engine::new(false, "en-US".into(), String::new());
+    fresh.load_settings(Ok(Store::for_test(dir.path())));
+    assert!(fresh.state.settings.prefer_playing);
+    assert!(!fresh.state.settings.sharing);
+    assert!(fresh.state.playback.is_none());
+}
+
+#[cfg(test)]
+#[tokio::test]
 async fn source_priority_is_validated_and_saved_together_without_overriding_manual_selection() {
     let dir = tempfile::tempdir().unwrap();
     let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
