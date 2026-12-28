@@ -49,8 +49,9 @@ class ReleaseAssemblyTests(unittest.TestCase):
                 "url": f"{assemble.RELEASES}/download/v{version}/{name}",
                 "signature": "signature",
             }
-            assemble.write_manifest(folder, version, assets)
-        (root / "darwin-universal" / f"ReelSignal-v{version}-darwin-universal.dmg").write_bytes(b"dmg")
+            if target.startswith("darwin-"):
+                (folder / f"ReelSignal-v{version}-darwin-universal.dmg").write_bytes(b"dmg")
+            assemble.write_manifest(folder, version, assets, staged=True)
         return names
 
     def test_universal_archive_is_shared_by_both_architectures(self):
@@ -61,6 +62,7 @@ class ReleaseAssemblyTests(unittest.TestCase):
             dest = root / "dist"
             assemble.merge(SimpleNamespace(input=source, output=dest))
             manifest = json.loads((dest / "latest.json").read_text())
+            self.assertEqual(set(manifest), {"version", "platforms"})
             self.assertEqual(manifest["platforms"]["darwin-aarch64"], manifest["platforms"]["darwin-x86_64"])
             self.assertEqual(len(set(names.values())), 9)
             self.assertEqual(len(list(dest.glob("*.dmg"))), 1)
@@ -96,6 +98,19 @@ class ReleaseAssemblyTests(unittest.TestCase):
             manifest.write_text(json.dumps(data))
             with self.assertRaisesRegex(ValueError, "Invalid updater filename"):
                 assemble.merge(SimpleNamespace(input=source, output=root / "dist"))
+
+    def test_changed_or_truncated_installers_do_not_get_new_public_checksums(self):
+        for suffix in (".dmg", ".app.tar.gz", ".exe", ".AppImage", ".deb", ".rpm"):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                source = root / "packages"
+                self.make_packages(source)
+                asset = next(source.glob(f"*/*{suffix}"))
+                asset.write_bytes(b"" if suffix == ".exe" else b"changed in transit")
+                with self.assertRaisesRegex(ValueError, "Staged checksum"):
+                    assemble.merge(SimpleNamespace(input=source, output=root / "dist"))
+                self.assertFalse((root / "dist" / "SHA256SUMS").exists())
+                self.assertFalse((root / "dist" / "latest.json").exists())
 
 
 if __name__ == "__main__":

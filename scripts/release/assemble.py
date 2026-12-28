@@ -190,14 +190,27 @@ def stage(args):
             output / f"ReelSignal-v{current}-{args.platform}.dmg",
             "Apple Silicon and Intel",
         ], check=True)
-    write_manifest(output, current, platforms)
+    write_manifest(output, current, platforms, staged=True)
     key = json.loads(args.config.read_text())["plugins"]["updater"]["pubkey"]
     (output / "test-pubkey").write_text(key, encoding="utf-8")
 
 
-def write_manifest(output, current, platforms):
+def digest(path):
+    with path.open("rb") as source:
+        return hashlib.file_digest(source, "sha256").hexdigest()
+
+
+def write_manifest(output, current, platforms, *, staged=False):
+    manifest = {"version": current, "platforms": platforms}
+    if staged:
+        # Compare the build job's bytes with the assembled installers before
+        # generating public checksums. Updater signatures are checked separately.
+        manifest["checksums"] = {
+            path.name: digest(path) for path in output.glob("ReelSignal-*")
+            if path.suffix != ".sig"
+        }
     (output / "latest.json").write_text(
-        json.dumps({"version": current, "platforms": platforms}, indent=2, sort_keys=True) + "\n",
+        json.dumps(manifest, indent=2, sort_keys=True) + "\n",
         encoding="utf-8",
     )
 
@@ -221,6 +234,7 @@ def merge(args):
     expected = expected_update_names(current)
     args.output.mkdir(parents=True, exist_ok=False)
     platforms = {}
+    staged = {}
     universal_dmg = None
     for document in sorted(args.input.glob("*/latest.json")):
         manifest = json.loads(document.read_text(encoding="utf-8"))
@@ -235,12 +249,14 @@ def merge(args):
             if asset["signature"] != (document.parent / f"{name}.sig").read_text().strip():
                 raise ValueError(f"Signature file differs from the manifest for {target}")
             if (args.output / name).exists():
-                # The universal archive must be byte-identical for both updater keys.
-                if (document.parent / name).read_bytes() != (args.output / name).read_bytes():
-                    raise ValueError("Universal update archive differs between architectures.")
+                # Both keys must come from the same universal build as the DMG.
+                if (name not in staged or manifest.get("checksums", {}).get(name) != staged[name]
+                        or digest(document.parent / name) != staged[name]):
+                    raise ValueError("Staged checksum differs between architectures.")
                 if (args.output / f"{name}.sig").read_text().strip() != asset["signature"]:
                     raise ValueError("Universal update signature differs between architectures.")
             else:
+                staged[name] = manifest.get("checksums", {}).get(name)
                 shutil.copy2(document.parent / name, args.output / name)
                 shutil.copy2(document.parent / f"{name}.sig", args.output / f"{name}.sig")
             platforms[target] = asset
@@ -250,16 +266,20 @@ def merge(args):
                     or not {"darwin-aarch64", "darwin-x86_64"} <= manifest["platforms"].keys()):
                 raise ValueError("Expected one universal DMG from the macOS artifact.")
             universal_dmg = dmg
+            staged[dmg.name] = manifest.get("checksums", {}).get(dmg.name)
     if platforms.keys() != expected.keys():
         raise ValueError(f"Unexpected updater targets: missing {expected.keys() - platforms.keys()}, extra {platforms.keys() - expected.keys()}")
     if universal_dmg is None:
         raise ValueError("Expected exactly one universal macOS DMG.")
     shutil.copy2(universal_dmg, args.output / universal_dmg.name)
-    write_manifest(args.output, current, platforms)
     hashes = []
     for artifact in sorted(args.output.iterdir()):
-        with artifact.open("rb") as source:
-            hashes.append(f"{hashlib.file_digest(source, 'sha256').hexdigest()}  {artifact.name}")
+        sha = digest(artifact)
+        if artifact.name in staged and sha != staged[artifact.name]:
+            raise ValueError(f"Staged checksum differs for {artifact.name}")
+        hashes.append(f"{sha}  {artifact.name}")
+    write_manifest(args.output, current, platforms)
+    hashes.append(f"{digest(args.output / 'latest.json')}  latest.json")
     (args.output / "SHA256SUMS").write_text("\n".join(hashes) + "\n", encoding="utf-8")
 
 
