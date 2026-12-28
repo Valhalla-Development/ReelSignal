@@ -440,7 +440,7 @@ function renderPlexServers(discovered) {
 function preferences() {
   const { services, settings, keys, quick_code: quick, startup_issue: issue, demo } = snapshot;
   $("source-picker").hidden = false;
-  $("select-source").value = settings.source || "";
+  if (!pendingChoices.has("select-source")) $("select-source").value = settings.source || "";
   renderPriority();
   renderVisibility();
   $("discord-test").disabled = demo || discordTesting;
@@ -465,11 +465,11 @@ function preferences() {
     ? "ReelSignal has received playback." : playerConnected
       ? "Start playback in your connected service." : "Connect one of your playback services.");
   applyUiLanguage(settings.ui_language);
-  $("ui-language").value = settings.ui_language || "system";
-  $("appearance").value = settings.appearance || "system";
+  if (!pendingChoices.has("ui-language")) $("ui-language").value = settings.ui_language || "system";
+  if (!pendingChoices.has("appearance")) $("appearance").value = settings.appearance || "system";
   appearance();
-  $("sharing").checked = settings.sharing;
-  $("show-paused").checked = settings.show_paused;
+  if (!pendingChoices.has("sharing")) $("sharing").checked = settings.sharing;
+  if (!pendingChoices.has("show-paused")) $("show-paused").checked = settings.show_paused;
   refreshMetadataFields(keys);
   renderNuvio();
   if (disconnectSource && (demo || (disconnectSource !== "Nuvio" && !services[disconnectSource].connected))) closeDisconnect();
@@ -528,6 +528,8 @@ function preferences() {
     const selected = settings.device_filters?.[name] || "";
     const choices = snapshot.playback_devices?.[name] || [];
     filter.hidden = !services[name].connected;
+    select.disabled = demo || pending.has(name);
+    if (pendingChoices.has(select.id)) continue;
     const options = [{id: "", name: "Any device", localize: true}, ...choices];
     if (selected && !choices.some((choice) => choice.id === selected)) {
       options.push({id: selected, name: "Selected device (offline)", localize: true});
@@ -538,7 +540,6 @@ function preferences() {
       select.replaceChildren(...options.map((choice) => new Option(choice.localize ? t(choice.name) : choice.name, choice.id)));
     }
     if (select.value !== selected) select.value = selected;
-    select.disabled = demo || pending.has(name);
   }
 }
 
@@ -1503,11 +1504,37 @@ $("priority-save").addEventListener("click", async () => {
   renderPriority();
 });
 
-$("select-source").addEventListener("change", () => void act(() => send("source", { source: $("select-source").value || null })));
+// A poll or an unrelated action can complete before a save. Keep each
+// control's latest intent visible until its own write and readback finish.
+const pendingChoices = new Map();
+async function saveChoice(id, action, values) {
+  const pending = pendingChoices.has(id);
+  pendingChoices.set(id, values);
+  if (pending) return;
+  try {
+    while (pendingChoices.get(id)) {
+      await act(async () => {
+        while (pendingChoices.get(id)) {
+          const next = pendingChoices.get(id);
+          pendingChoices.set(id, null);
+          await send(action, next);
+        }
+      });
+    }
+  } finally {
+    pendingChoices.delete(id);
+    if (snapshot && !$("settings").inert) preferences();
+  }
+}
+
+$("select-source").addEventListener("change", () => void saveChoice("select-source", "source", {
+  source: $("select-source").value || null,
+}));
 for (const source of ["Plex", "Jellyfin", "Emby"]) {
   const select = $(source.toLowerCase() + "-device");
-  select.addEventListener("change", () => void act(() =>
-    send("playback_device", { source, device: select.value || null })));
+  select.addEventListener("change", () => void saveChoice(select.id, "playback_device", {
+    source, device: select.value || null,
+  }));
 }
 const visibilityFields = Object.entries({
   hide_episode_name: $("discord-hide-episode"),
@@ -1566,14 +1593,14 @@ $("snooze-form").addEventListener("submit", (event) => {
 });
 $("resume-sharing").addEventListener("click", () => void act(() => send("resume_sharing")));
 $("ui-language").addEventListener("change", () => {
-  void act(() => send("ui_language", { language: $("ui-language").value }));
+  void saveChoice("ui-language", "ui_language", { language: $("ui-language").value });
 });
 $("appearance").addEventListener("change", () => {
   refreshNativeGlass();
-  void act(() => send("appearance", { appearance: $("appearance").value }));
+  void saveChoice("appearance", "appearance", { appearance: $("appearance").value });
 });
-$("show-paused").addEventListener("change", () => void act(() => send("show_paused", { enabled: $("show-paused").checked })));
-$("sharing").addEventListener("change", () => void act(() => send("share", { enabled: $("sharing").checked })));
+$("show-paused").addEventListener("change", () => void saveChoice("show-paused", "show_paused", { enabled: $("show-paused").checked }));
+$("sharing").addEventListener("change", () => void saveChoice("sharing", "share", { enabled: $("sharing").checked }));
 async function syncLogin(desired) {
   const toggle = $("login");
   // Returning to General during a registration change must not start a

@@ -714,6 +714,96 @@ import WebKit
                 return result.join('\\n');
                 """, arguments: ["style":style], in: nil, contentWorld: .page)
                 print(compact ?? "")
+                view.setFrameSize(NSSize(width: 360, height: 560))
+                let pendingEdits = try await view.callAsyncJavaScript("""
+                const state = structuredClone(snapshot);
+                const checks = [], writes = [];
+                Object.assign(state.settings,{sharing:true, show_paused:true, ui_language:"en",source:null,device_filters:{}});
+                state.playback = null;
+                state.services.Plex = {status:"Connected",connected:true};
+                state.playback_devices = {Plex:[{name:"First",id:"a"},{name:"Second",id:"b"}]};
+                let fail = false, release;
+                window.fixtureInvoke = async (name,args) => {
+                  if (name === "snapshot") return structuredClone(state);
+                  if (name === "nuvio_status") return {phase:"disconnected"};
+                  if (name !== "perform") return false;
+                  const cmd = args.action;
+                  writes.push(cmd);
+                  if (writes.length === 1) await new Promise(resolve=>release=resolve);
+                  if (fail) throw "Fixture settings unavailable";
+                  if (cmd.action === "share") state.settings.sharing = cmd.enabled;
+                  if (cmd.action === "source") state.settings.source = cmd.source;
+                  if (cmd.action === "playback_device") state.settings.device_filters.Plex = cmd.device;
+                };
+                const settle = async () => {
+                  for (let i=0;i<40 && (pendingChoices.size || refreshInFlight);i++) await new Promise(resolve=>setTimeout(resolve,1));
+                  if (pendingChoices.size || refreshInFlight) throw new Error("Pending controls did not settle");
+                };
+                navigate("settings","general");
+                await refresh();
+                $("sharing").click();
+                state.message = "Another provider changed";
+                await refresh(true);
+                if ($("sharing").checked) throw new Error("An unrelated poll reversed the pending privacy choice");
+                for (let i=0;i<100;i++) $("sharing").click();
+                if (writes.length !== 1) throw new Error("Overlapping privacy writes");
+                release();
+                await settle();
+                if (writes.length > 2 || state.settings.sharing || $("sharing").checked) throw new Error("Wrong final privacy choice");
+                checks.push("A delayed privacy save survives polling and 100 rapid changes OK");
+                const choose = (id, value) => { $(id).value = value; $(id).dispatchEvent(new Event("change")); };
+                selectTab("connections");
+                await refresh();
+                writes.length = 0;
+                choose("select-source","Plex");
+                choose("select-source","Kodi");
+                choose("select-source","Emby");
+                choose("plex-device","b");
+                await refresh();
+                if ($("select-source").value !== "Emby" || $("plex-device").value !== "b") throw new Error("Pending selection reset");
+                release();
+                await settle();
+                if (state.settings.source !== "Emby" || state.settings.device_filters.Plex !== "b") throw new Error("Selection race");
+                fail = true;
+                choose("select-source","Plex");
+                await settle();
+                if ($("settings-error").hidden || $("select-source").value !== "Emby") throw new Error("Failed save did not restore confirmed choice");
+                checks.push("Manual source and player selection settle independently and roll back on failure OK");
+                return checks.join('\\n');
+                """, arguments: [:], in: nil, contentWorld: .page)
+                print(pendingEdits ?? "")
+                let rapidLifecycle = try await view.callAsyncJavaScript("""
+                const state = structuredClone(snapshot);
+                state.settings.setup_dismissed = true;
+                state.settings.sharing = false;
+                state.playback = null;
+                state.message = "Nothing playing";
+                let release, snapshots = 0;
+                window.fixtureInvoke = async name => {
+                  if (name === "snapshot") {
+                    if (++snapshots === 1) return new Promise(resolve=>release=resolve);
+                    return structuredClone(state);
+                  }
+                  if (name === "nuvio_status") return {phase:"disconnected"};
+                };
+                const late = refresh(true);
+                for(let i=1;i<=100;i++) {
+                  window.reelSignalPrepareOpen(5000+i);
+                  window.reelSignalPanelVisibility(true);
+                  window.reelSignalPanelVisibility(false);
+                  if (refreshTimer !== undefined || !$("settings").inert || !$("playing").hidden) throw new Error("Visible before fresh snapshot");
+                }
+                const older = structuredClone(state);
+                older.settings.sharing = true;
+                older.playback = {title:"Stale", source:"Plex",content:{kind:"movie"},start:1,end:100};
+                release(older);
+                await late;
+                await refresh();
+                if (snapshots > 3 || snapshot.settings.sharing || !$("playing").hidden || refreshTimer !== undefined || !$("settings").hidden)
+                  throw new Error("Stale presentation or repeated requests after hiding "+snapshots);
+                return "100 rapid hide and reopen cycles coalesce pending snapshots and leave no timer OK";
+                """, arguments: [:], in: nil, contentWorld: .page)
+                print(rapidLifecycle ?? "")
                 exit(0)
             } catch { print(error); exit(1) }
         }
@@ -723,6 +813,7 @@ MainActor.assumeIsolated {
     let app = NSApplication.shared
     app.setActivationPolicy(.prohibited)
     let config = WKWebViewConfiguration()
+    config.websiteDataStore = .nonPersistent()
     config.userContentController.addUserScript(WKUserScript(source: "window.fixtureInvoke=async name=>name==='app_version'?'test':false;window.__TAURI__={core:{invoke:(...args)=>window.fixtureInvoke(...args)}};", injectionTime: .atDocumentStart, forMainFrameOnly: true))
     let view = WKWebView(frame: NSRect(x: 0, y: 0, width: 360, height: 330), configuration: config)
     let check = Check()
