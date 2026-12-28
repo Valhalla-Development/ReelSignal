@@ -98,29 +98,32 @@ struct Item {
     ids: ExternalIds,
 }
 
-#[derive(Clone, Default, Deserialize)]
+#[derive(Deserialize)]
 struct ExternalIds {
     imdbnumber: Option<String>,
-    #[serde(default)]
-    uniqueid: HashMap<String, String>,
+    uniqueid: Option<UniqueIds>,
+}
+
+#[derive(Deserialize)]
+struct UniqueIds {
+    imdb: Option<String>,
+    tmdb: Option<String>,
 }
 
 impl ExternalIds {
-    fn canonical(&self) -> (Option<String>, Option<i64>) {
+    fn canonical(&self) -> CanonicalIds {
         let imdb = self
             .uniqueid
-            .get("imdb")
-            .or(self.imdbnumber.as_ref())
-            .filter(|value| {
-                value.strip_prefix("tt").is_some_and(|digits| {
-                    (7..=12).contains(&digits.len())
-                        && digits.bytes().all(|byte| byte.is_ascii_digit())
-                })
-            })
+            .as_ref()
+            .and_then(|ids| ids.imdb.as_ref())
+            .into_iter()
+            .chain(self.imdbnumber.as_ref())
+            .find(|value| crate::valid_imdb_id(value))
             .cloned();
         let tmdb = self
             .uniqueid
-            .get("tmdb")
+            .as_ref()
+            .and_then(|ids| ids.tmdb.as_ref())
             .and_then(|value| value.parse::<i64>().ok())
             .filter(|id| *id > 0);
         (imdb, tmdb)
@@ -129,10 +132,19 @@ impl ExternalIds {
 
 #[derive(Deserialize)]
 struct ShowReply {
-    tvshowdetails: ExternalIds,
+    tvshowdetails: ShowDetails,
 }
 
-type ShowCache = HashMap<i64, (ExternalIds, Instant)>;
+#[derive(Deserialize)]
+struct ShowDetails {
+    tvshowid: Option<i64>,
+    #[serde(flatten)]
+    ids: ExternalIds,
+}
+
+// Never retain or clone arbitrary library fields on each playback poll.
+type CanonicalIds = (Option<String>, Option<i64>);
+type ShowCache = HashMap<i64, (CanonicalIds, Instant)>;
 
 #[derive(Clone)]
 pub struct Kodi {
@@ -203,7 +215,7 @@ impl Kodi {
         // Artwork and cross-provider identity both require the show's IDs.
         let (imdb, tmdb) = match content {
             Content::Movie => item.ids.canonical(),
-            Content::Episode { .. } => self.series_ids(item.tvshowid).await.canonical(),
+            Content::Episode { .. } => self.series_ids(item.tvshowid).await,
         };
         let sampled = now();
         Ok(Some(Playback {
@@ -221,9 +233,9 @@ impl Kodi {
         }))
     }
 
-    async fn series_ids(&self, id: Option<i64>) -> ExternalIds {
+    async fn series_ids(&self, id: Option<i64>) -> CanonicalIds {
         let Some(id) = id.filter(|id| *id > 0) else {
-            return ExternalIds::default();
+            return (None, None);
         };
         if let Some(ids) = self
             .shows
@@ -247,8 +259,12 @@ impl Kodi {
             .await;
         // A library lookup failure must not hide valid playback. Retry it soon
         // without adding a failing request to every subsequent poll.
-        let ttl = if result.is_ok() { 300 } else { 15 };
-        let ids = result.map(|reply| reply.tvshowdetails).unwrap_or_default();
+        let parent = result
+            .ok()
+            .map(|reply| reply.tvshowdetails)
+            .filter(|show| show.tvshowid.is_none_or(|returned| returned == id));
+        let ttl = if parent.is_some() { 300 } else { 15 };
+        let ids = parent.map(|show| show.ids.canonical()).unwrap_or_default();
         if let Ok(mut shows) = self.shows.lock() {
             cache_put(
                 &mut shows,
@@ -373,6 +389,45 @@ mod tests {
             assert_eq!(item.end - item.start, 2700);
         }
         assert_eq!(fixture.join().unwrap().len(), 7);
+    }
+
+    #[tokio::test]
+    async fn cache_only_keeps_validated_ids_from_large_parent_replies() {
+        let reply = json!({"id":1, "result":{"tvshowdetails":{
+            "tvshowid":14, "imdbnumber":"tt1234567",
+            "uniqueid":{"imdb":"bad", "tmdb":"42", "extra":"x".repeat(256 * 1024)}
+        }}})
+        .to_string();
+        let (address, fixture) = serve(&[("200 OK", &reply)]);
+        let credential = Credentials::new(address.as_str(), String::new(), String::new()).unwrap();
+        let kodi = Kodi::new(http_client(), credential);
+        for _ in 0..64 {
+            assert_eq!(
+                kodi.series_ids(Some(14)).await,
+                (Some("tt1234567".into()), Some(42))
+            );
+        }
+        assert_eq!(fixture.join().unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn mismatched_parent_cannot_supply_episode_identity() {
+        let wrong = SHOW.replace("\"tvshowid\":14", "\"tvshowid\":15");
+        let (address, fixture) = serve(&[
+            ("200 OK", ACTIVE_VIDEO),
+            ("200 OK", PLAYING_VIDEO),
+            ("200 OK", EPISODE),
+            ("200 OK", &wrong),
+        ]);
+        let credential = Credentials::new(address.as_str(), String::new(), String::new()).unwrap();
+        let item = Kodi::new(http_client(), credential)
+            .watching()
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(item.title, "Series title");
+        assert_eq!((item.imdb, item.tmdb), (None, None));
+        assert_eq!(fixture.join().unwrap().len(), 4);
     }
 
     #[tokio::test]
