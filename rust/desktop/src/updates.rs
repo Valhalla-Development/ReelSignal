@@ -262,26 +262,36 @@ async fn deliver(
     app.restart();
 }
 
+const SAVE_FAILED: &str = "Could not save the verified package in Downloads.";
+
+fn persist_verified_download(
+    downloads: &std::path::Path,
+    filename: &str,
+    bytes: &[u8],
+) -> Result<std::path::PathBuf, &'static str> {
+    use std::io::Write;
+    let destination = downloads.join(filename);
+    // Persist only a complete, verified file and preserve any existing file.
+    let mut staged = tempfile::NamedTempFile::new_in(downloads).map_err(|_| SAVE_FAILED)?;
+    staged.write_all(bytes).map_err(|_| SAVE_FAILED)?;
+    staged.persist_noclobber(&destination).map_err(|error| {
+        if error.error.kind() == std::io::ErrorKind::AlreadyExists {
+            "A package with this name is already in Downloads. Move it aside and try again."
+        } else {
+            SAVE_FAILED
+        }
+    })?;
+    Ok(destination)
+}
+
 fn stage_verified_download(
     app: &AppHandle,
     package: Package,
     filename: &str,
     bytes: &[u8],
 ) -> Result<String, &'static str> {
-    use std::io::Write;
-    let failed = "Could not save the verified package in Downloads.";
-    let downloads = app.path().download_dir().map_err(|_| failed)?;
-    let destination = downloads.join(filename);
-    // Persist only a complete, verified file and preserve any existing file.
-    let mut staged = tempfile::NamedTempFile::new_in(&downloads).map_err(|_| failed)?;
-    staged.write_all(bytes).map_err(|_| failed)?;
-    staged.persist_noclobber(&destination).map_err(|error| {
-        if error.error.kind() == std::io::ErrorKind::AlreadyExists {
-            "A package with this name is already in Downloads. Move it aside and try again."
-        } else {
-            failed
-        }
-    })?;
+    let downloads = app.path().download_dir().map_err(|_| SAVE_FAILED)?;
+    let destination = persist_verified_download(&downloads, filename, bytes)?;
     let _ = app.opener().reveal_item_in_dir(&destination);
     let command = if package == Package::Deb {
         "sudo apt install"

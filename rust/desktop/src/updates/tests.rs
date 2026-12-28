@@ -9,6 +9,11 @@ use tauri::test::{mock_builder, mock_context, noop_assets};
 
 fn fixture_server(body: impl Into<Vec<u8>>) -> SocketAddr {
     let body = body.into();
+    let length = body.len();
+    fixture_with_length(body, length)
+}
+
+fn fixture_with_length(body: Vec<u8>, length: usize) -> SocketAddr {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     std::thread::spawn(move || {
@@ -25,7 +30,7 @@ fn fixture_server(body: impl Into<Vec<u8>>) -> SocketAddr {
         write!(
             client,
             "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-            body.len()
+            length
         )
         .unwrap();
         client.write_all(&body).unwrap();
@@ -91,22 +96,26 @@ fn fixture_manifest(package: Package, arch: &str, version: &str, signature: &str
     })
 }
 
-#[tokio::test]
-async fn picks_each_package_and_architecture_with_a_version_bound_signature() {
+fn signed_fixture(payload: &[u8], version: &str) -> (String, String) {
     let pair = minisign::KeyPair::generate_unencrypted_keypair().unwrap();
     let public_key = STANDARD.encode(pair.pk.to_box().unwrap().to_string());
-    let version = "1.0.0-rc.1";
-    assert!(semver::Version::parse(version).unwrap() > semver::Version::parse("0.1.12").unwrap());
-    let payload = b"staged ReelSignal updater fixture";
     let signature = minisign::sign(
         Some(&pair.pk),
         &pair.sk,
         Cursor::new(payload),
-        Some("version:1.0.0-rc.1"),
+        Some(&format!("version:{version}")),
         None,
     )
     .unwrap();
-    let signature = STANDARD.encode(signature.to_string());
+    (public_key, STANDARD.encode(signature.to_string()))
+}
+
+#[tokio::test]
+async fn picks_each_package_and_architecture_with_a_version_bound_signature() {
+    let version = "1.0.0-rc.1";
+    assert!(semver::Version::parse(version).unwrap() > semver::Version::parse("0.1.12").unwrap());
+    let payload = b"staged ReelSignal updater fixture";
+    let (public_key, signature) = signed_fixture(payload, version);
     for (package, arch) in [
         (Package::Mac, "aarch64"),
         (Package::Mac, "x86_64"),
@@ -143,9 +152,62 @@ async fn picks_each_package_and_architecture_with_a_version_bound_signature() {
         let endpoint = fixture_server(b"wrong package bytes".to_vec());
         update.download_url = Url::parse(&format!("http://{endpoint}/package")).unwrap();
         assert!(update.download(|_, _| {}, || {}).await.is_err());
+        update.version = "1.0.0".into();
+        assert!(update.verify(payload).is_err());
+        update.version = version.into();
         update.signature = "invalid".into();
         assert!(update.verify(payload).is_err());
     }
+}
+
+#[tokio::test]
+async fn interrupted_and_stalled_downloads_allow_retry_of_the_same_signed_update() {
+    let package = Package::Deb;
+    let arch = "x86_64";
+    let version = "1.0.0-rc.1";
+    let payload = b"verified package";
+    let (key, signature) = signed_fixture(payload, version);
+    let manifest = fixture_manifest(package, arch, version, &signature);
+    let endpoint = fixture_server(manifest.to_string());
+    let (_app, updater) = updater(&key, endpoint, package, arch);
+    let mut update = check_package(&updater, package, arch)
+        .await
+        .unwrap()
+        .unwrap();
+    let url = |addr| Url::parse(&format!("http://{addr}/package")).unwrap();
+    let truncated = fixture_with_length(payload[..5].to_vec(), payload.len());
+    update.download_url = url(truncated);
+    let mut finished = false;
+    assert!(
+        update
+            .download(|_, _| {}, || finished = true)
+            .await
+            .is_err()
+    );
+    assert!(!finished);
+
+    // The listener keeps the connection open without returning any headers.
+    let silent = TcpListener::bind("127.0.0.1:0").unwrap();
+    update.download_url = url(silent.local_addr().unwrap());
+    update.timeout = Some(Duration::from_millis(150));
+    let stalled = tokio::time::timeout(
+        Duration::from_secs(3),
+        update.download(|_, _| {}, || finished = true),
+    )
+    .await
+    .expect("the updater must enforce its own deadline");
+    assert!(matches!(stalled, Err(Error::Reqwest(error)) if error.is_timeout()));
+    assert!(!finished);
+    update.timeout = Some(Duration::from_secs(3));
+    update.download_url = url(fixture_server(payload.to_vec()));
+    assert_eq!(
+        update
+            .download(|_, _| {}, || finished = true)
+            .await
+            .unwrap(),
+        payload
+    );
+    assert!(finished);
 }
 
 #[tokio::test]
@@ -320,6 +382,25 @@ async fn installs_verified_macos_archive_over_a_disposable_bundle() {
             .unwrap()
             .success()
     );
+}
+
+#[test]
+fn manual_downloads_preserve_existing_files_and_leave_no_partial_packages() {
+    for package in [Package::Deb, Package::Rpm] {
+        let temp = tempfile::tempdir().unwrap();
+        let dir = temp.path();
+        let name = package.filename("1.0.0-rc.1", "aarch64");
+        assert_eq!(
+            persist_verified_download(&dir.join("missing"), &name, b"package"),
+            Err(SAVE_FAILED)
+        );
+        let path = persist_verified_download(dir, &name, b"first package").unwrap();
+        assert_eq!(path, dir.join(&name));
+        let error = persist_verified_download(dir, &name, b"second package").unwrap_err();
+        assert!(error.contains("already in Downloads"));
+        assert_eq!(std::fs::read(path).unwrap(), b"first package");
+        assert_eq!(std::fs::read_dir(dir).unwrap().count(), 1);
+    }
 }
 
 #[test]
