@@ -24,6 +24,8 @@ impl Credentials {
 
 #[derive(Deserialize)]
 struct OmdbMovie {
+    #[serde(rename = "imdbID")]
+    imdb_id: Option<String>,
     #[serde(rename = "imdbRating")]
     imdb_rating: Option<String>,
     #[serde(rename = "Response")]
@@ -32,6 +34,8 @@ struct OmdbMovie {
 
 #[derive(Deserialize)]
 struct Movie {
+    id: Option<i64>,
+    imdb_id: Option<String>,
     title: Option<String>,
     poster_path: Option<String>,
     vote_average: Option<f64>,
@@ -56,6 +60,7 @@ struct Show {
 
 #[derive(Deserialize)]
 struct Season {
+    season_number: Option<i64>,
     poster_path: Option<String>,
     episodes: Vec<Episode>,
 }
@@ -175,6 +180,13 @@ impl Lookup {
         if movie.response != "True" {
             return Err(Failure::Input("OMDb rejected the rating request"));
         }
+        if movie
+            .imdb_id
+            .as_deref()
+            .is_some_and(|returned| returned != id)
+        {
+            return Err(Failure::Response("OMDb"));
+        }
         Ok(movie
             .imdb_rating
             .and_then(|rating| rating.trim().parse().ok())
@@ -192,14 +204,28 @@ impl Lookup {
                         .await?
                 } else if let Some(id) = playback.valid_imdb() {
                     let found: Find = self.tmdb_request(&["find", id], true).await?;
-                    found
-                        .movie_results
-                        .into_iter()
-                        .next()
-                        .ok_or(Failure::Input(NO_ART))?
+                    let Ok([movie]) = <[Movie; 1]>::try_from(found.movie_results) else {
+                        return Err(Failure::Input(NO_ART));
+                    };
+                    if movie.id.is_some_and(|id| id <= 0) {
+                        return Err(Failure::Response("TMDB"));
+                    }
+                    movie
                 } else {
                     return Err(Failure::Input(MISSING_ID));
                 };
+                if movie
+                    .id
+                    .zip(playback.valid_tmdb())
+                    .is_some_and(|(a, b)| a != b)
+                    || movie
+                        .imdb_id
+                        .as_deref()
+                        .zip(playback.valid_imdb())
+                        .is_some_and(|(a, b)| a != b)
+                {
+                    return Err(Failure::Response("TMDB"));
+                }
                 let rating = movie
                     .vote_average
                     .filter(|value| {
@@ -220,15 +246,27 @@ impl Lookup {
                         [show] if show.id > 0 => show.id,
                         _ => return Err(Failure::Input(NO_ART)),
                     }
-                }
-                .to_string();
+                };
+                let show_id = id.to_string();
                 let season_no = season.to_string();
-                let show_path = ["tv", &id];
-                let season_path = ["tv", &id, "season", &season_no];
-                let (show, season) = tokio::join!(
+                let show_path = ["tv", &show_id];
+                let season_path = ["tv", &show_id, "season", &season_no];
+                let (show, season_reply) = tokio::join!(
                     self.tmdb_request::<Show>(&show_path, false),
                     self.tmdb_request::<Season>(&season_path, false)
                 );
+                let show = show.and_then(|show| {
+                    (show.id == id)
+                        .then_some(show)
+                        .ok_or(Failure::Response("TMDB"))
+                });
+                let season = season_reply.and_then(|reply| {
+                    reply
+                        .season_number
+                        .is_none_or(|n| n == season)
+                        .then_some(reply)
+                        .ok_or(Failure::Response("TMDB"))
+                });
                 // Keep either successful reply. A transient failure on the other
                 // endpoint still needs the shorter retry interval.
                 if let Ok(show) = &show {
@@ -734,6 +772,63 @@ mod tests {
                 .iter()
                 .any(|request| request.contains("/tv/42/season/3?"))
         );
+    }
+
+    #[tokio::test]
+    async fn mismatched_catalogue_replies_never_replace_the_active_title_or_rating() {
+        let (omdb, omdb_worker) = serve(&[(
+            "200 OK",
+            r#"{"Response":"True","imdbID":"tt7654321","imdbRating":"9.5"}"#,
+        )]);
+        let wrong_episode = r#"{"id":43,"name":"Wrong show","poster_path":"/wrong.jpg","season_number":4,"episodes":[{"episode_number":7,"name":"Wrong season"}]}"#;
+        let (tmdb, tmdb_worker) = serve(&[
+            (
+                "200 OK",
+                r#"{"id":43,"title":"Wrong movie","poster_path":"/wrong.jpg"}"#,
+            ),
+            ("200 OK", wrong_episode),
+            ("200 OK", wrong_episode),
+        ]);
+        let mut lookup = Lookup::new(
+            http_client(),
+            Credentials {
+                omdb_key: "fixture".into(),
+                tmdb_key: "fixture".into(),
+            },
+            "en".into(),
+            "",
+        );
+        lookup.omdb = omdb;
+        lookup.tmdb = tmdb;
+        let mut item = Playback {
+            source: Source::Plex,
+            title: "Original".into(),
+            year: None,
+            imdb: Some("tt1234567".into()),
+            tmdb: Some(42),
+            content: Content::Movie,
+            link: Url::parse("https://example.test").unwrap(),
+            start: 0,
+            end: 120,
+            paused_at: None,
+            item_id: None,
+        };
+        let movie = lookup.get(&item).await;
+        item.content = Content::Episode {
+            season: 3,
+            number: 7,
+            title: None,
+        };
+        let episode = lookup.get(&item).await;
+        omdb_worker.join().unwrap();
+        tmdb_worker.join().unwrap();
+        for details in [movie, episode] {
+            assert!(details.metadata.rating.is_none());
+            assert!(details.metadata.title.is_none());
+            assert!(details.metadata.poster.is_none());
+            assert!(details.metadata.episode_title.is_none());
+            assert_eq!(details.ttl, Duration::from_secs(60));
+        }
     }
 
     #[tokio::test]
