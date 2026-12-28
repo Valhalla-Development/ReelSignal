@@ -230,12 +230,13 @@ async fn decode_limited<T: DeserializeOwned>(
     provider: &'static str,
     limit: usize,
 ) -> Result<T, Failure> {
-    // Count the actual bytes so chunked replies have the same limit.
+    // Count the actual bytes so chunked replies have the same limit. A broken
+    // stream is retryable during approval, unlike an invalid complete document.
     let mut body = Vec::new();
     while let Some(chunk) = response
         .chunk()
         .await
-        .map_err(|_| Failure::Response(provider))?
+        .map_err(|_| Failure::Network(provider))?
     {
         if body.len().saturating_add(chunk.len()) > limit {
             return Err(Failure::Response(provider));

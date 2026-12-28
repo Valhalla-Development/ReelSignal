@@ -1183,6 +1183,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn quick_connect_distinguishes_interrupted_and_invalid_approval_replies() {
+        use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            for body in [
+                // Missing final chunk, then complete but malformed JSON.
+                "1\r\n{\r\n",
+                "1\r\n{\r\n0\r\n\r\n",
+                "16\r\n{\"Authenticated\":true}\r\n0\r\n\r\n",
+            ] {
+                let (stream, _) = listener.accept().await.unwrap();
+                let mut stream = BufReader::new(stream);
+                let mut line = String::new();
+                while stream.read_line(&mut line).await.unwrap() > 0 && line != "\r\n" {
+                    line.clear();
+                }
+                let reply = format!(
+                    "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{body}"
+                );
+                stream.write_all(reply.as_bytes()).await.unwrap();
+            }
+        });
+        let client = Jellyfin::sign_in(http_client(), &url).unwrap();
+        let challenge = Challenge {
+            code: "123456".into(),
+            secret: "fixture".into(),
+        };
+        assert!(matches!(
+            client.check(&challenge).await,
+            Err(Failure::Network("Jellyfin"))
+        ));
+        assert!(matches!(
+            client.check(&challenge).await,
+            Err(Failure::Response("Jellyfin"))
+        ));
+        assert!(client.check(&challenge).await.unwrap());
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
     async fn jellyfin_quick_connect_waits_then_reports_expired_code() {
         let (base, server) = serve(&[
             ("200 OK", r#"{"Code":"123456","Secret":"fixture-secret"}"#),
