@@ -27,12 +27,13 @@ const NUVIO_HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(90);
 // failure visible between reports, but let an abandoned attempt fade out.
 const NUVIO_REJECTION_LIFETIME: Duration = Duration::from_secs(120);
 
-struct TrackingExpiry {
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ReportExpiry {
     deadline: Instant,
     wall_seconds: i64,
 }
 
-impl TrackingExpiry {
+impl ReportExpiry {
     fn active(&self, instant: Instant, seconds: i64) -> bool {
         // Some monotonic clocks pause during suspend. Wall time catches a
         // missed heartbeat on wake, while Instant preserves subsecond timing
@@ -287,21 +288,70 @@ enum Command {
 type Reply = Result<Option<String>, String>;
 type Requests = mpsc::Sender<(Command, oneshot::Sender<Reply>)>;
 
+// The panel can read the last published snapshot as soon as a computer wakes,
+// before any engine timer fires. Carry only timing and state for other sources.
+#[derive(Default)]
+struct Published {
+    state: Snapshot,
+    reports: Vec<ReportState>,
+    rejection: Option<(NuvioRejection, ReportExpiry)>,
+}
+
+struct ReportState {
+    source: Source,
+    state: PlaybackState,
+    end: i64,
+    expiry: Option<ReportExpiry>,
+}
+
+impl Published {
+    fn read(&self, instant: Instant, seconds: i64) -> Snapshot {
+        let mut snapshot = self.state.clone();
+        if snapshot.demo {
+            return snapshot;
+        }
+        snapshot.nuvio_rejection = self
+            .rejection
+            .filter(|(_, expiry)| expiry.active(instant, seconds))
+            .map(|(reason, _)| reason);
+        for report in &self.reports {
+            if report
+                .expiry
+                .is_some_and(|expiry| !expiry.active(instant, seconds))
+                || matches!(report.state, PlaybackState::Playing) && report.end <= seconds
+            {
+                continue;
+            }
+            snapshot.active_sources.insert(report.source, report.state);
+        }
+        snapshot.nuvio_playback_active = snapshot.active_sources.contains_key(&Source::Nuvio);
+        if let Some(item) = &snapshot.playback
+            && !snapshot.active_sources.contains_key(&item.source)
+        {
+            snapshot.playback = None;
+            snapshot.message = "Nothing playing".into();
+            snapshot.metadata = Metadata::default();
+            snapshot.discord_preview = None;
+        }
+        snapshot
+    }
+}
+
 #[derive(Clone)]
 pub struct Handle {
     tx: Requests,
-    snapshot: watch::Receiver<Snapshot>,
+    snapshot: watch::Receiver<Published>,
     http: Client,
 }
 
 impl Handle {
     pub fn snapshot(&self) -> Snapshot {
-        self.snapshot.borrow().clone()
+        self.snapshot.borrow().read(Instant::now(), now())
     }
 
     pub async fn action(&self, action: Action) -> Reply {
         if let Action::Metadata { omdb, tmdb } = &action
-            && !self.snapshot.borrow().demo
+            && !self.snapshot.borrow().state.demo
         {
             let credentials = metadata::Credentials {
                 omdb_key: omdb.as_deref().unwrap_or_default().trim().to_owned(),
@@ -494,7 +544,7 @@ pub struct Engine {
     credentials: metadata::Credentials,
     state: Snapshot,
     requests: mpsc::Receiver<(Command, oneshot::Sender<Reply>)>,
-    output: watch::Sender<Snapshot>,
+    output: watch::Sender<Published>,
     plex: Option<plex::Plex>,
     plex_sign_in: PendingSignIn<Vec<plex::account::Server>>,
     plex_candidates: Vec<plex::account::Server>,
@@ -511,7 +561,7 @@ pub struct Engine {
     reports: HashMap<Source, Playback>,
     cleared_polls: HashSet<Source>,
     tracking_cleared_at: Option<Instant>,
-    outage_deadlines: HashMap<Source, Instant>,
+    outage_deadlines: HashMap<Source, ReportExpiry>,
     trakt_failures: u32,
     pending_trakt: Option<PendingTraktPoll>,
     cache: HashMap<String, (metadata::Details, Instant)>,
@@ -525,9 +575,9 @@ pub struct Engine {
     event_send: mpsc::Sender<Source>,
     event_receive: mpsc::Receiver<Source>,
     tracking_enabled: HashSet<Source>,
-    tracking_expiry: HashMap<Source, TrackingExpiry>,
+    tracking_expiry: HashMap<Source, ReportExpiry>,
     nuvio_heartbeat_mode: Option<bool>,
-    nuvio_rejection: Option<(NuvioRejection, TrackingExpiry)>,
+    nuvio_rejection: Option<(NuvioRejection, ReportExpiry)>,
     next_trakt: Instant,
     next_discord: Option<Instant>,
     discord_id: String,
@@ -547,7 +597,10 @@ impl Engine {
             system_locale: language.clone(),
             ..state
         };
-        let (output, snapshot) = watch::channel(state.clone());
+        let (output, snapshot) = watch::channel(Published {
+            state: state.clone(),
+            ..Default::default()
+        });
         let http = http_client();
         let time = Instant::now();
         (
@@ -617,7 +670,11 @@ impl Engine {
 
     async fn run_commands(mut self) {
         loop {
-            let outage = self.outage_deadlines.values().copied().min();
+            let outage = self
+                .outage_deadlines
+                .values()
+                .map(|expiry| expiry.deadline)
+                .min();
             let snooze_deadline = match self.state.settings.snooze {
                 Some(Snooze::Timed { until }) if until > now() => {
                     Instant::now() + Duration::from_secs((until - now()).max(0) as u64)
@@ -775,9 +832,6 @@ impl Engine {
                     }
                 }
                 () = sleep_until(deadline), if !self.state.demo => {
-                    if outage.is_some_and(|deadline| deadline <= Instant::now()) {
-                        self.refresh_presence().await;
-                    }
                     self.expire_trakt_sign_in(Instant::now());
                     self.poll().await;
                     self.emit();
@@ -788,39 +842,38 @@ impl Engine {
     }
 
     fn emit(&mut self) {
-        let mut snapshot = self.state.clone();
-        // Other sources contribute only their state, never a second title or
-        // device. Some commands emit before the next expiry timer has run.
         let instant = Instant::now();
         let seconds = now();
         if self
             .nuvio_rejection
-            .as_ref()
             .is_some_and(|(_, expiry)| !expiry.active(instant, seconds))
         {
             self.nuvio_rejection = None;
         }
-        snapshot.nuvio_rejection = self.nuvio_rejection.as_ref().map(|(reason, _)| *reason);
+        let mut reports = Vec::with_capacity(self.reports.len());
         for (&source, item) in &self.reports {
-            if self
-                .outage_deadlines
-                .get(&source)
-                .is_some_and(|end| *end <= instant)
-                || (source == Source::Nuvio
-                    && !self
-                        .tracking_expiry
-                        .get(&source)
-                        .is_some_and(|expiry| expiry.active(instant, seconds)))
-            {
-                continue;
-            }
+            let expiry = if source == Source::Nuvio {
+                let Some(expiry) = self.tracking_expiry.get(&source) else {
+                    continue;
+                };
+                Some(*expiry)
+            } else {
+                self.outage_deadlines.get(&source).copied()
+            };
             if let Some(state) = PlaybackState::current(item, seconds) {
-                snapshot.active_sources.insert(source, state);
+                reports.push(ReportState {
+                    source,
+                    state,
+                    end: item.end,
+                    expiry,
+                });
             }
         }
-        // Pairing is independent of playback and the selected source.
-        snapshot.nuvio_playback_active = snapshot.active_sources.contains_key(&Source::Nuvio);
-        self.output.send_replace(snapshot);
+        self.output.send_replace(Published {
+            state: self.state.clone(),
+            reports,
+            rejection: self.nuvio_rejection,
+        });
     }
 
     fn store(&self) -> Result<&Store, String> {
@@ -1874,7 +1927,7 @@ impl Engine {
         };
         self.nuvio_rejection = Some((
             reason,
-            TrackingExpiry {
+            ReportExpiry {
                 deadline: Instant::now() + NUVIO_REJECTION_LIFETIME,
                 wall_seconds: now() + NUVIO_REJECTION_LIFETIME.as_secs() as i64,
             },
@@ -1932,7 +1985,7 @@ impl Engine {
             } else {
                 legacy
             };
-            TrackingExpiry {
+            ReportExpiry {
                 deadline: received_at + lifetime,
                 wall_seconds: seconds.saturating_add(lifetime.as_millis().div_ceil(1000) as i64),
             }
@@ -1979,9 +2032,10 @@ impl Engine {
     }
 
     async fn refresh_presence(&mut self) {
-        self.expire_outages(Instant::now());
         let current = now();
-        self.expire_tracking(Instant::now(), current);
+        let instant = Instant::now();
+        self.expire_outages(instant, current);
+        self.expire_tracking(instant, current);
         let selected = self.state.settings.source;
         let priority = if selected.is_some() {
             Source::PRIORITY.as_slice()
@@ -2289,9 +2343,9 @@ impl Engine {
         self.state.discord_issue = issue;
     }
 
-    fn expire_outages(&mut self, now: Instant) {
-        self.outage_deadlines.retain(|source, deadline| {
-            if *deadline > now {
+    fn expire_outages(&mut self, instant: Instant, seconds: i64) {
+        self.outage_deadlines.retain(|source, expiry| {
+            if expiry.active(instant, seconds) {
                 return true;
             }
             self.reports.remove(source);
@@ -2322,7 +2376,10 @@ impl Engine {
                 if transient && self.reports.contains_key(&source) {
                     self.outage_deadlines
                         .entry(source)
-                        .or_insert_with(|| Instant::now() + Duration::from_secs(20));
+                        .or_insert_with(|| ReportExpiry {
+                            deadline: Instant::now() + Duration::from_secs(20),
+                            wall_seconds: now() + 20,
+                        });
                 } else {
                     self.outage_deadlines.remove(&source);
                     self.reports.remove(&source);
@@ -2747,7 +2804,7 @@ async fn provider_outage_grace_cannot_extend_and_stop_clears_immediately() {
     assert!(engine.reports.contains_key(&source));
     engine.store_report(source, Err(Failure::Network("provider")));
     assert_eq!(engine.outage_deadlines[&source], expiry);
-    engine.expire_outages(expiry);
+    engine.expire_outages(expiry.deadline, now());
     assert!(!engine.reports.contains_key(&source));
     engine.store_report(source, Ok(Some(item)));
     engine.store_report(source, Err(Failure::Network("provider")));
@@ -3123,7 +3180,7 @@ async fn trakt_recovers_after_outage_without_switching_the_manual_source() {
         }),
     );
     assert_eq!(engine.outage_deadlines[&Source::Trakt], expiry);
-    engine.expire_outages(expiry);
+    engine.expire_outages(expiry.deadline, now());
     engine.refresh_presence().await;
     assert!(engine.state.playback.is_none());
     assert_eq!(engine.state.settings.source, Some(Source::Trakt));
@@ -3865,9 +3922,13 @@ async fn active_sources_only_exposes_live_provider_states_in_manual_mode() {
     }
     engine.refresh_presence().await;
     // An unrelated command can emit a snapshot before the outage timer runs.
-    engine
-        .outage_deadlines
-        .insert(Source::Jellyfin, Instant::now());
+    engine.outage_deadlines.insert(
+        Source::Jellyfin,
+        ReportExpiry {
+            deadline: Instant::now(),
+            wall_seconds: now() + 20,
+        },
+    );
     engine.emit();
     let snapshot = handle.snapshot();
     assert_eq!(snapshot.playback.unwrap().source, Source::Plex);
@@ -3903,6 +3964,79 @@ async fn demo_priority_changes_remain_in_memory_and_keep_the_fixture_report() {
     );
     drop(handle);
     worker.await.unwrap();
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn expired_heartbeat_cannot_leave_a_title_in_an_unrelated_snapshot() {
+    let (mut engine, handle) = Engine::new(false, "en-US".into(), String::new());
+    engine.update_quiescent = true;
+    engine.set_tracking_receiver(Source::Nuvio, true);
+    let mut event = crate::nuvio::Event::parse(
+        "movie",
+        "tt1234567",
+        "action=start&currentTime=1000&duration=3600000.json",
+    )
+    .unwrap();
+    event.heartbeat = true;
+    engine.apply_tracking(Source::Nuvio, event, now(), Instant::now());
+    engine.refresh_presence().await;
+    engine.emit();
+    assert!(handle.snapshot().playback.is_some());
+    let wake = handle.snapshot.borrow().read(Instant::now(), now() + 120);
+    assert!(wake.playback.is_none() && !wake.nuvio_playback_active);
+    // The machine suspended while a command was running. Its reply is sent
+    // before the event loop has a chance to process the overdue timer.
+    engine
+        .tracking_expiry
+        .get_mut(&Source::Nuvio)
+        .unwrap()
+        .wall_seconds = now() - 1;
+    engine.emit();
+    let state = handle.snapshot();
+    assert!(!state.nuvio_playback_active);
+    assert!(state.playback.is_none());
+    assert_eq!(state.message, "Nothing playing");
+}
+
+#[cfg(test)]
+#[tokio::test]
+async fn provider_grace_does_not_restore_stale_paused_activity_after_sleep() {
+    let (mut engine, handle) = Engine::new(false, "en-US".into(), String::new());
+    engine.update_quiescent = true;
+    let mut item = demo_snapshot().playback.unwrap();
+    item.source = Source::Plex;
+    item.paused_at = Some(30);
+    engine.store_report(Source::Plex, Ok(Some(item.clone())));
+    engine.store_report(Source::Plex, Err(Failure::Network("Plex")));
+    item.source = Source::Emby;
+    item.paused_at = None;
+    engine.store_report(Source::Emby, Ok(Some(item)));
+    engine.refresh_presence().await;
+    engine.emit();
+    assert_eq!(handle.snapshot().playback.unwrap().source, Source::Plex);
+    let expiry = engine.outage_deadlines[&Source::Plex];
+    for (instant, wall) in [
+        (expiry.deadline, now()),
+        (Instant::now(), expiry.wall_seconds),
+    ] {
+        let wake = handle.snapshot.borrow().read(instant, wall);
+        assert!(wake.playback.is_none());
+        assert!(!wake.active_sources.contains_key(&Source::Plex));
+        assert!(wake.active_sources.contains_key(&Source::Emby));
+    }
+    engine
+        .outage_deadlines
+        .get_mut(&Source::Plex)
+        .unwrap()
+        .wall_seconds = now();
+    engine.refresh_presence().await;
+    engine.emit();
+    assert_eq!(handle.snapshot().playback.unwrap().source, Source::Emby);
+    engine.state.settings.source = Some(Source::Plex);
+    engine.refresh_presence().await;
+    engine.emit();
+    assert!(handle.snapshot().playback.is_none());
 }
 
 #[cfg(test)]
