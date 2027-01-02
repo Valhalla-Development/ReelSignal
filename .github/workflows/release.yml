@@ -34,10 +34,12 @@ jobs:
       - name: Verify the selected release version and notes
         env:
           MODE: ${{ inputs.mode }}
+          REELSIGNAL_MOVIER_READY: ${{ vars.REELSIGNAL_MOVIER_READY }}
           RELEASE_TAG: ${{ inputs.tag }}
           NOTES_PATH: ${{ inputs.notes_path }}
         run: |
           if [[ "$MODE" == publish ]]; then
+            [[ "$REELSIGNAL_MOVIER_READY" == true ]] || { echo "Hosted metadata acceptance is pending."; exit 1; }
             test -n "$RELEASE_TAG" && test -n "$NOTES_PATH" || exit 1
             python3 scripts/release/assemble.py validate --tag "$RELEASE_TAG" --notes "$NOTES_PATH"
           else
@@ -130,10 +132,19 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ inputs.mode == 'publish' && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
           REELSIGNAL_TAURI_UPDATE_PUBLIC_KEY: ${{ inputs.mode == 'publish' && vars.REELSIGNAL_TAURI_UPDATE_PUBLIC_KEY || '' }}
           REELSIGNAL_TMDB_KEY: ${{ inputs.mode == 'publish' && secrets.REELSIGNAL_TMDB_KEY || '' }}
+          REELSIGNAL_MOVIER_KEY: ${{ inputs.mode == 'publish' && secrets.REELSIGNAL_MOVIER_KEY || '' }}
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && '-' || '' }}
           APPIMAGE_EXTRACT_AND_RUN: "1"
         run: |
           set -euo pipefail
+          # Only the publisher can supply the distributed, metadata-only credential.
+          if [[ "$MODE" == test ]]; then
+            REELSIGNAL_MOVIER_KEY="$(node -p '"rsapp_" + require("node:crypto").randomBytes(32).toString("base64url")')"
+            REELSIGNAL_TMDB_KEY="$(node -p 'require("node:crypto").randomBytes(16).toString("hex")')"
+            export REELSIGNAL_MOVIER_KEY REELSIGNAL_TMDB_KEY
+          fi
+          [[ "$REELSIGNAL_MOVIER_KEY" =~ ^rsapp_[A-Za-z0-9_-]{43}$ ]] || { echo "A scoped Movier application credential is required."; exit 1; }
+          [[ -n "$REELSIGNAL_TMDB_KEY" ]] || { echo "A TMDB credential is required."; exit 1; }
           scratch="$(mktemp -d)"
           config="$scratch/tauri.json"
           if [[ "$MODE" == test ]]; then
@@ -143,13 +154,13 @@ jobs:
             python scripts/release/assemble.py configure "$PLATFORM" "$config" --key "$scratch/updater.key.pub"
           else
             test -n "$TAURI_SIGNING_PRIVATE_KEY" && test -n "$REELSIGNAL_TAURI_UPDATE_PUBLIC_KEY" || exit 1
-            test -n "$REELSIGNAL_TMDB_KEY" || { echo "Release builds require a bundled TMDB credential."; exit 1; }
             python scripts/release/assemble.py configure "$PLATFORM" "$config"
           fi
           (
             cd rust/desktop
-            npx --yes @tauri-apps/cli@2.13.1 build --ci --target "$BUILD_TARGET" --bundles "$BUNDLES" --config "$config" -- --locked
+            npx --yes @tauri-apps/cli@2.13.1 build --ci --target "$BUILD_TARGET" --bundles "$BUNDLES" --config "$config" --features movier -- --locked
           )
+          unset REELSIGNAL_MOVIER_KEY REELSIGNAL_TMDB_KEY
           bundle="target/$BUILD_TARGET/release/bundle"
           python scripts/release/assemble.py stage "$PLATFORM" "$bundle" "$config" "dist/$PLATFORM"
           unset TAURI_SIGNING_PRIVATE_KEY TAURI_SIGNING_PRIVATE_KEY_PASSWORD

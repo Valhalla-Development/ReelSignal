@@ -1,0 +1,21 @@
+name: Live metadata acceptance
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify scoped access and bundled provider credential
+        env:
+          REELSIGNAL_MOVIER_KEY: ${{ secrets.REELSIGNAL_MOVIER_KEY }}
+          REELSIGNAL_TMDB_KEY: ${{ secrets.REELSIGNAL_TMDB_KEY }}
+        run: python3 -B scripts/release/check_live_metadata.py
