@@ -2,12 +2,15 @@
 import json
 import os
 import re
+import tomllib
+from pathlib import Path
 import urllib.error
 import urllib.request
 
 BASE = "https://api.valhalladev.org"
 APP = os.environ.get("REELSIGNAL_MOVIER_KEY", "")
 RAW = os.environ.get("REELSIGNAL_TMDB_KEY", "").strip()
+VERSION = tomllib.loads((Path(__file__).resolve().parents[2] / "Cargo.toml").read_text())["workspace"]["package"]["version"]
 
 
 def provider_header(value):
@@ -29,7 +32,8 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def get(path, bearer=None, provider=None):
-    headers = {}
+    # Match the released client rather than the generic urllib crawler identity.
+    headers = {"User-Agent": f"ReelSignal/{VERSION}"}
     if bearer:
         headers["Authorization"] = "Bearer " + bearer
     if provider:
@@ -41,6 +45,8 @@ def get(path, bearer=None, provider=None):
     except urllib.error.HTTPError as error:
         response = error
     with response:
+        if response.status != 200:
+            return response.status, {}
         data = response.read(65537)
         if len(data) > 65536:
             raise ValueError("Unexpected response size")
@@ -50,7 +56,9 @@ def get(path, bearer=None, provider=None):
 def main():
     if not re.fullmatch(r"rsapp_[A-Za-z0-9_-]{43}", APP):
         raise ValueError("Invalid configured app credential")
+    print("App credential format verified")
     provider = provider_header(RAW)
+    print("Provider credential format verified")
     movie = "/v1/movier/metadata?type=movie&tmdbId=157336&fields=title,year,poster"
     episode = "/v1/movier/metadata?type=episode&tmdbId=1399&season=1&episode=1&fields=title,year,poster,episodeTitle,still"
     for path, bearer, tmdb, expected in [
@@ -60,11 +68,13 @@ def main():
     ]:
         status, _ = get(path, bearer, tmdb)
         if status != expected:
+            print(f"Credential boundary expected HTTP {expected}, received HTTP {status}")
             raise ValueError("Credential scope check failed")
     print("Credential scope verified")
     for label, path, fields in [("Movie", movie, ["title", "year", "poster"]),
                                 ("Episode", episode, ["title", "episodeTitle", "poster", "still"])]:
         status, body = get(path, APP, provider)
+        print(f"{label} metadata HTTP {status}")
         data = body.get("data", {})
         if status != 200 or not all(data.get(field) for field in fields):
             raise ValueError(label + " metadata acceptance failed")
