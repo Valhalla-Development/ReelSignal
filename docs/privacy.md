@@ -15,7 +15,7 @@ ReelSignal runs on your computer. You do not need a ReelSignal account, and the 
 
 Metadata lookups and playback detection can continue when sharing is disabled or snoozed; these controls specifically stop publication to Discord. Sign out of a provider to stop reading that provider. Remote media servers require HTTPS. For local HTTP connections, enter a private IPv4 or IPv6 address instead of a hostname. ReelSignal connects directly to these addresses and bypasses HTTP proxies. Local HTTP connections, including the Nuvio add-on, are not encrypted in transit. Do not expose Nuvio to the internet.
 
-### Movier candidate
+### Movier metadata (official builds from v1.2.0)
 
 The [Movier build](movier.md) sends the application credential, catalogue IDs, media type, language and episode coordinates to Valhalla. The service sees the source IP and time. These can identify what you watch while Discord publication is paused or snoozed. The lookup omits titles, filenames, private links, player account credentials and progress. Artwork can load from TMDB.
 

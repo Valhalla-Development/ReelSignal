@@ -1,8 +1,8 @@
 # Movier artwork and ratings
 
-ReelSignal uses [Movier](https://api.valhalladev.org) for catalogue data in the hosted candidate. A ready build looks up artwork, dates, titles, episode details and ratings automatically. You can start without a personal credential or a new account. Playback works when lookups are unavailable.
+ReelSignal uses [Movier](https://api.valhalladev.org) for catalogue data in official v1.2.0 and later builds. The app looks up artwork, dates, titles, episode details and ratings automatically. You can start without a personal credential or a new account. Playback works when lookups are unavailable.
 
-The previously published app is unchanged. The default Cargo build uses direct TMDB lookups until hosted acceptance. The hosted endpoint and the bundled TMDB credential still need live verification.
+The default Cargo development build uses direct TMDB lookups; official packages enable Movier. The hosted endpoint and bundled TMDB credential passed live movie and episode acceptance checks. This check does not establish provider redistribution rights or replace isolated native runtime tests on each operating system.
 
 ## Optional TMDB override
 
@@ -15,13 +15,13 @@ The API supplies no default key. The app uses the existing owner-only local cred
 
 ## Privacy and migration
 
-Native code sends only `GET https://api.valhalladev.org/v1/movier/metadata` with an application Bearer header and a required `X-TMDB-Credential` header. The latter contains a v3 or v4 prefix and the selected bundled or personal value. Valhalla receives it transiently over HTTPS and forwards it to TMDB. The API contract bypasses shared caches on overrides. The client disables redirects and system proxy discovery on this route. Networks requiring proxies can block lookup.
+Native code sends only `GET https://api.valhalladev.org/v1/movier/metadata` with an application Bearer header and a required `X-TMDB-Credential` header. The latter contains a v3 or v4 prefix and the selected bundled or personal value. Valhalla receives it transiently over HTTPS and forwards it to TMDB. The API does not use a shared metadata response cache. The client disables redirects and system proxy discovery on this route. Networks requiring proxies can block lookup.
 
 IDs, language, media type, season and episode numbers, address and timing can reveal viewing activity, including while sharing is off or snoozed. Lookups omit filenames, raw titles, playback links, progress, local server addresses, usernames and player secrets. Artwork may load separately from TMDB. Diagnostics suppress titles and catalogue identifiers in this build. Review old files before sharing.
 
 An upgrade keeps prior server connections, sharing choices, player preferences and Discord settings. Existing provider credentials stay in their original locations. Earlier TMDB keys are never silently sent to a new intermediary. Enter one explicitly if desired. Clearing an override affects only the new credential record. Unknown vault formats fail closed.
 
-For rollback, clear the personal override in the candidate if desired and restore the previous signed version. Earlier versions can use their own existing provider settings. A downgrade alone cannot revoke distributed app access.
+For rollback, clear the personal override in the app if desired and restore the previous signed version. Earlier versions can use their own existing provider settings. A downgrade alone cannot revoke distributed app access.
 
 ## Isolated API checks
 
