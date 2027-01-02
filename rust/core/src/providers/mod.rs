@@ -225,7 +225,7 @@ pub(crate) async fn decode<T: DeserializeOwned>(
     decode_limited(response, provider, 8 * 1024 * 1024).await
 }
 
-async fn decode_limited<T: DeserializeOwned>(
+pub(crate) async fn decode_limited<T: DeserializeOwned>(
     mut response: Response,
     provider: &'static str,
     limit: usize,
@@ -279,7 +279,10 @@ pub(crate) fn status_error(response: &Response, provider: &'static str) -> Failu
     }
 }
 
-fn parse_retry_after(value: &str, now: chrono::DateTime<chrono::Utc>) -> Option<Duration> {
+pub(crate) fn parse_retry_after(
+    value: &str,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Option<Duration> {
     let value = value.trim();
     if let Ok(seconds) = value.parse() {
         return Some(Duration::from_secs(seconds));

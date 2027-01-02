@@ -267,6 +267,8 @@ pub struct Metadata {
 pub struct Rating {
     pub value: f64,
     pub tmdb: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub votes: Option<u64>,
 }
 
 pub fn preferred_playback(
@@ -506,6 +508,7 @@ mod tests {
             rating: Some(Rating {
                 value: 8.26,
                 tmdb: false,
+                votes: None,
             }),
             ..Default::default()
         };

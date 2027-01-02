@@ -333,7 +333,6 @@ h2 { font-size: .85rem; font-weight: 650; margin: 0 2px; color: var(--secondary)
 .presence-preview img { width: 42px; height: 42px; object-fit: cover; border-radius: 4px; }
 .presence-preview .stack { margin: 0; gap: 3px; min-width: 0; overflow-wrap: anywhere; }
 
-#omdb-hint { margin-top: -3px; }
 
 .presence-preview { padding: 9px; border-radius: 8px; background: var(--panel); }
 .presence-preview .stack { flex: 1; }

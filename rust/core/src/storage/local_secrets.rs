@@ -1,6 +1,6 @@
 //! macOS owner-only credentials, deliberately independent of app signing identity.
 //! As with the original Swift store, another process running as the same user
-//! can read this file. Do not silently read or migrate existing Keychain entries.
+//! can read this file. Keep application overrides separate from account records.
 use super::{Error, MAX_BYTES};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Map, Value};

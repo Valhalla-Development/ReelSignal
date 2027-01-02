@@ -113,8 +113,12 @@ pub struct Snapshot {
     pub message: String,
     pub settings: storage::Settings,
     pub system_locale: String,
-    pub keys: (bool, bool),
+    pub tmdb_saved: bool,
     pub tmdb_configured: bool,
+    pub managed_metadata: bool,
+    pub isolated_metadata: bool,
+    #[cfg(feature = "movier")]
+    pub metadata_access: crate::gateway::View,
     pub quick_code: Option<String>,
     pub signing_in: bool,
     pub trakt_device: Option<trakt::DevicePrompt>,
@@ -148,8 +152,12 @@ impl Default for Snapshot {
             message: "No playback service connected".into(),
             settings: storage::Settings::default(),
             system_locale: String::new(),
-            keys: (false, false),
+            tmdb_saved: false,
             tmdb_configured: false,
+            managed_metadata: cfg!(feature = "movier"),
+            isolated_metadata: cfg!(feature = "movier-local"),
+            #[cfg(feature = "movier")]
+            metadata_access: Default::default(),
             quick_code: None,
             signing_in: false,
             trakt_device: None,
@@ -247,8 +255,9 @@ pub enum Action {
         movie: String,
         series: String,
     },
+    #[cfg(feature = "movier")]
+    InvalidateArtwork,
     Metadata {
-        omdb: Option<String>,
         tmdb: Option<String>,
     },
     ExportDiagnostics {
@@ -341,24 +350,57 @@ impl Published {
 pub struct Handle {
     tx: Requests,
     snapshot: watch::Receiver<Published>,
+    #[cfg(feature = "movier")]
+    lookup: Lookup,
+    #[cfg(not(feature = "movier"))]
     http: Client,
 }
 
 impl Handle {
     pub fn snapshot(&self) -> Snapshot {
-        self.snapshot.borrow().read(Instant::now(), now())
+        let state = self.snapshot.borrow().read(Instant::now(), now());
+        #[cfg(feature = "movier")]
+        let state = {
+            let mut state = state;
+            if let Some(access) = self.lookup.access() {
+                state.metadata_access = access.view();
+                state.tmdb_configured = state.metadata_access.phase == "active";
+                state.tmdb_saved = state.metadata_access.personal;
+            }
+            state
+        };
+        state
     }
 
     pub async fn action(&self, action: Action) -> Reply {
-        if let Action::Metadata { omdb, tmdb } = &action
+        #[cfg(feature = "movier")]
+        if let Action::Metadata { tmdb } = &action {
+            use crate::gateway::Change;
+            if self.snapshot.borrow().state.demo && !cfg!(feature = "movier-local") {
+                return Err("Connections are unavailable in the preview.".into());
+            }
+            let change = tmdb
+                .as_ref()
+                .map_or(Change::Restore, |input| Change::Override(input.clone()));
+            let access = self
+                .lookup
+                .access()
+                .ok_or("Metadata configuration is unavailable.")?;
+            let result = access.change(change).await;
+            self.request(Command::Action(Action::InvalidateArtwork))
+                .await?;
+            result.map_err(str::to_owned)?;
+            return Ok(None);
+        }
+        #[cfg(not(feature = "movier"))]
+        if let Action::Metadata { tmdb } = &action
             && !self.snapshot.borrow().state.demo
         {
             let credentials = metadata::Credentials {
-                omdb_key: omdb.as_deref().unwrap_or_default().trim().to_owned(),
                 tmdb_key: tmdb.as_deref().unwrap_or_default().trim().to_owned(),
             };
             Lookup::new(self.http.clone(), credentials, String::new(), "")
-                .validate_keys()
+                .validate_key()
                 .await?;
         }
         self.request(Command::Action(action)).await
@@ -539,9 +581,14 @@ fn transient_local_outages_retry_once_early_and_hints_cannot_flood_a_failed_serv
 pub struct Engine {
     store: Option<Store>,
     http: Client,
+    #[cfg(not(feature = "movier"))]
     language: String,
+    #[cfg(not(feature = "movier"))]
     bundled_tmdb: String,
+    #[cfg(not(feature = "movier"))]
     credentials: metadata::Credentials,
+    #[cfg(feature = "movier")]
+    lookup: Lookup,
     state: Snapshot,
     requests: mpsc::Receiver<(Command, oneshot::Sender<Reply>)>,
     output: watch::Sender<Published>,
@@ -592,7 +639,26 @@ impl Engine {
         } else {
             Snapshot::default()
         };
+        #[cfg(feature = "movier")]
+        let lookup = {
+            #[cfg(feature = "movier-local")]
+            {
+                Lookup::isolated(
+                    &std::env::var("REELSIGNAL_MOVIER_ORIGIN").unwrap_or_default(),
+                    &language,
+                )
+            }
+            #[cfg(not(feature = "movier-local"))]
+            {
+                Lookup::hosted(&language)
+            }
+        };
+        #[cfg(feature = "movier")]
+        let _ = bundled_tmdb;
         let state = Snapshot {
+            #[cfg(feature = "movier")]
+            tmdb_configured: lookup.configured(),
+            #[cfg(not(feature = "movier"))]
             tmdb_configured: !bundled_tmdb.trim().is_empty(),
             system_locale: language.clone(),
             ..state
@@ -607,8 +673,13 @@ impl Engine {
             Self {
                 store: None,
                 http: http.clone(),
+                #[cfg(feature = "movier")]
+                lookup: lookup.clone(),
+                #[cfg(not(feature = "movier"))]
                 language,
+                #[cfg(not(feature = "movier"))]
                 bundled_tmdb,
+                #[cfg(not(feature = "movier"))]
                 credentials: metadata::Credentials::default(),
                 state,
                 requests,
@@ -653,7 +724,14 @@ impl Engine {
                 next_discord: Some(time),
                 discord_id: String::new(),
             },
-            Handle { tx, snapshot, http },
+            Handle {
+                #[cfg(feature = "movier")]
+                lookup,
+                tx,
+                snapshot,
+                #[cfg(not(feature = "movier"))]
+                http,
+            },
         )
     }
 
@@ -662,10 +740,56 @@ impl Engine {
             self.load_settings(Store::standard());
             // A locked keyring can delay the remaining startup work.
             self.emit();
+            #[cfg(feature = "movier")]
+            if let Some(access) = self.lookup.access() {
+                let _ = access.change(crate::gateway::Change::Restore).await;
+            }
             self.load_accounts();
             self.emit();
         }
+        #[cfg(feature = "movier-local")]
+        if self.state.demo
+            && let Some(access) = self.lookup.access()
+        {
+            let _ = access.change(crate::gateway::Change::Restore).await;
+            self.refresh_sample().await;
+        }
         self.run_commands().await;
+    }
+
+    #[cfg(feature = "movier-local")]
+    async fn refresh_sample(&mut self) {
+        if self.state.demo && self.lookup.configured() {
+            // The local preview enriches a public fixture without starting
+            // account restoration, polling or a Discord IPC session.
+            let Some(mut item) = demo_snapshot().playback else {
+                return;
+            };
+            item.title = "Interstellar".into();
+            item.year = Some(2014);
+            item.imdb = Some("tt0816692".into());
+            item.content = Content::Movie;
+            item.link = url::Url::parse("https://trakt.tv/movies/interstellar-2014").unwrap();
+            item.start = now() - 300;
+            item.end = item.start + 169 * 60;
+            let details = self.lookup.get(&item).await;
+            self.state.metadata = details.metadata;
+            // Preview assets stay local. Integration tests inspect the URLs
+            // in the activity payload before this presentation-only substitution.
+            self.state.metadata.poster = None;
+            let item = item.localized(&self.state.metadata);
+            self.state.message.clone_from(&item.title);
+            self.state.discord = Status::Unavailable;
+            self.state.discord_preview = Some(DiscordPreview {
+                application: "a Movie".into(),
+                activity: item.activity(
+                    &self.state.metadata,
+                    self.state.settings.presence_visibility,
+                ),
+            });
+            self.state.playback = Some(item);
+            self.emit();
+        }
     }
 
     async fn run_commands(mut self) {
@@ -916,6 +1040,7 @@ impl Engine {
         let emby = store.secret::<jellyfin::Credentials>(storage::EMBY);
         let kodi = store.secret::<kodi::Credentials>(storage::KODI);
         let trakt = store.secret::<trakt::Token>(&trakt_account);
+        #[cfg(not(feature = "movier"))]
         let keys = store.secret::<metadata::Credentials>(storage::METADATA);
         self.plex = self
             .load_result(Source::Plex, plex)
@@ -930,12 +1055,16 @@ impl Engine {
             .load_result(Source::Kodi, kodi)
             .map(|value| kodi::Kodi::new(self.http.clone(), value));
         self.trakt = self.load_result(Source::Trakt, trakt);
-        match keys {
-            Ok(keys) => self.credentials = keys.unwrap_or_default(),
-            Err(error) => self.state.startup_issue = Some(error.to_string()),
+        #[cfg(not(feature = "movier"))]
+        {
+            match keys {
+                Ok(keys) => self.credentials = keys.unwrap_or_default(),
+                Err(error) => self.state.startup_issue = Some(error.to_string()),
+            }
+            self.state.tmdb_saved = self.credentials.saved();
+            self.state.tmdb_configured =
+                self.state.tmdb_saved || !self.bundled_tmdb.trim().is_empty();
         }
-        self.state.keys = self.credentials.saved();
-        self.state.tmdb_configured = self.state.keys.1 || !self.bundled_tmdb.trim().is_empty();
     }
 
     fn load_result<T>(
@@ -962,6 +1091,20 @@ impl Engine {
                 || !Source::PRIORITY.iter().all(|source| order.contains(source)))
         {
             return Err("Include every playback service exactly once.".into());
+        }
+        #[cfg(feature = "movier")]
+        if let Action::InvalidateArtwork = &action {
+            self.pending_metadata = None;
+            self.cache.clear();
+            self.state.metadata = Metadata::default();
+            if !self.state.demo {
+                self.refresh_presence().await;
+            }
+            #[cfg(feature = "movier-local")]
+            if self.state.demo {
+                self.refresh_sample().await;
+            }
+            return Ok(None);
         }
         if self.state.demo {
             match action {
@@ -1235,6 +1378,12 @@ impl Engine {
             }
             Action::UiLanguage { language } => {
                 self.preferences(|settings| settings.ui_language = language)?;
+                #[cfg(feature = "movier")]
+                {
+                    self.pending_metadata = None;
+                    self.cache.clear();
+                    self.refresh_presence().await;
+                }
             }
             Action::Appearance { appearance } => {
                 self.preferences(|settings| settings.appearance = appearance)?;
@@ -1285,15 +1434,13 @@ impl Engine {
                 })?;
                 self.refresh_presence().await;
             }
-            Action::Metadata { omdb, tmdb } => {
+            #[cfg(not(feature = "movier"))]
+            Action::Metadata { tmdb } => {
                 let mut keys = self.credentials.clone();
-                if let Some(value) = omdb {
-                    keys.omdb_key = value.trim().into();
-                }
                 if let Some(value) = tmdb {
                     keys.tmdb_key = value.trim().into();
                 }
-                if keys.saved() == (false, false) {
+                if !keys.saved() {
                     self.store()?
                         .delete_secret(storage::METADATA)
                         .map_err(display)?;
@@ -1303,12 +1450,16 @@ impl Engine {
                         .map_err(display)?;
                 }
                 self.credentials = keys;
-                self.state.keys = self.credentials.saved();
+                self.state.tmdb_saved = self.credentials.saved();
                 self.state.tmdb_configured =
-                    self.state.keys.1 || !self.bundled_tmdb.trim().is_empty();
+                    self.state.tmdb_saved || !self.bundled_tmdb.trim().is_empty();
                 self.pending_metadata = None;
                 self.cache.clear();
                 self.refresh_presence().await;
+            }
+            #[cfg(feature = "movier")]
+            Action::Metadata { .. } | Action::InvalidateArtwork => {
+                return Err("Metadata is managed by the server.".into());
             }
             Action::ExportDiagnostics { include_media } => {
                 use std::fmt::Write;
@@ -2203,6 +2354,15 @@ impl Engine {
             return;
         }
         self.pending_metadata = None;
+        #[cfg(feature = "movier")]
+        if self
+            .lookup
+            .access()
+            .is_some_and(|d| matches!(d.view().phase, "off" | "locked"))
+        {
+            self.cache.clear();
+            return;
+        }
         if self
             .cache
             .get(key)
@@ -2210,12 +2370,15 @@ impl Engine {
         {
             return;
         }
+        #[cfg(not(feature = "movier"))]
         let lookup = Lookup::new(
             self.http.clone(),
             self.credentials.clone(),
             self.language.clone(),
             &self.bundled_tmdb,
         );
+        #[cfg(feature = "movier")]
+        let lookup = self.lookup.localized(self.state.settings.ui_language);
         let item = item.clone();
         self.pending_metadata = Some(PendingMetadata {
             key: key.to_owned(),
@@ -2224,8 +2387,23 @@ impl Engine {
     }
 
     fn cache_metadata(&mut self, key: String, details: metadata::Details) {
+        #[cfg(feature = "movier")]
+        if self
+            .lookup
+            .access()
+            .is_some_and(|d| d.view().issue == Some(crate::gateway::REJECTED))
+        {
+            self.cache.clear();
+        }
         if let Some(issue) = &details.metadata.artwork_issue {
-            self.record("TMDB", issue);
+            self.record(
+                if self.state.managed_metadata {
+                    "Movier"
+                } else {
+                    "TMDB"
+                },
+                issue,
+            );
         }
         let deadline = Instant::now() + details.ttl;
         crate::providers::cache_put(&mut self.cache, 32, key, (details, deadline));
@@ -3914,8 +4092,11 @@ async fn diagnostics_keep_rejected_episode_details_local_until_explicit_export()
     assert!(generic.contains("missing season or episode number (HTTP 404)"));
     assert!(generic.contains("invalid player event (HTTP 404)"));
     assert!(!generic.contains("tt1234567"));
-    assert!(local.contains("IMDb tt1234567"));
-    assert!(detailed.contains("IMDb tt1234567"));
+    assert_eq!(local.contains("IMDb tt1234567"), !cfg!(feature = "movier"));
+    assert_eq!(
+        detailed.contains("IMDb tt1234567"),
+        !cfg!(feature = "movier")
+    );
     assert!(engine.reports.is_empty());
     drop(handle);
 }
@@ -4336,4 +4517,63 @@ async fn clear_playback_discards_stale_reports_without_disconnecting() {
         engine.state.playback.as_ref().unwrap().source,
         Source::Nuvio
     );
+}
+
+#[cfg(all(test, feature = "movier", unix))]
+#[tokio::test]
+async fn movier_reuses_cached_activity_and_drops_stale_locale_before_publication() {
+    let reply = r#"{"status":"ok","data":{"title":"Localisée","episodeTitle":"Épisode","year":2011,"poster":"https://image.tmdb.org/t/p/w500/s.jpg","still":"https://image.tmdb.org/t/p/w500/e.jpg"},"issues":[]}"#;
+    let (url, worker) = crate::providers::fixture::serve(&[("200 OK", reply)]);
+    let dir = tempfile::tempdir().unwrap();
+    let (mut engine, _) = Engine::new(false, "en-US".into(), String::new());
+    engine.store = Some(Store::for_test(dir.path()));
+    engine.lookup = Lookup::connect(
+        &url.origin().ascii_serialization(),
+        &format!("rsapp_{}", "a".repeat(43)),
+        "en-US",
+    );
+    let (discord, frames) = discord::recording_session(discord::SERIES_ID);
+    engine.discord = discord;
+    let mut item = demo_snapshot().playback.unwrap();
+    item.tmdb = Some(1399);
+    let key = item.metadata_key();
+    let stale = tokio::spawn(std::future::pending::<metadata::Details>());
+    let abort = stale.abort_handle();
+    engine.pending_metadata = Some(PendingMetadata {
+        key: key.clone(),
+        task: stale,
+    });
+    engine.store_report(item.source, Ok(Some(item.clone())));
+    engine
+        .apply(Action::UiLanguage {
+            language: storage::UiLanguage::Fr,
+        })
+        .await
+        .unwrap();
+    let mut pending = engine.pending_metadata.take().unwrap();
+    let details = tokio::time::timeout(Duration::from_secs(3), &mut pending.task)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(abort.is_finished());
+    assert!(worker.join().unwrap()[0].contains("language=fr-FR"));
+    engine.cache_metadata(key, details);
+    for i in 0..25 {
+        item.start -= i;
+        engine.store_report(item.source, Ok(Some(item.clone())));
+        engine.refresh_presence().await;
+        assert!(engine.pending_metadata.is_none());
+    }
+    let activity = &engine.state.discord_preview.as_ref().unwrap().activity;
+    assert_eq!(activity["details"], "Localisée (2011)");
+    assert_eq!(activity["state"], "S4 E7 · Épisode");
+    assert_eq!(
+        activity["assets"]["large_image"],
+        "https://image.tmdb.org/t/p/w500/s.jpg"
+    );
+    engine.store_report(item.source, Ok(None));
+    engine.refresh_presence().await;
+    assert!(engine.state.discord_preview.is_none());
+    drop(engine);
+    assert_eq!(frames.await.unwrap().last(), Some(&1));
 }

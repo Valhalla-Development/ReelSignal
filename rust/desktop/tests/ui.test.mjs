@@ -145,34 +145,39 @@ test("sharing guidance prioritizes privacy and does not treat a Discord socket a
   assert.match(read().discord, /Demo/);
 });
 
-test("metadata settings use two password fields and one save button", () => {
+test("artwork settings have one masked TMDB field and one save action", () => {
   const form = html.match(/<form id="metadata-form">([\s\S]*?)<\/form>/)[1];
-  assert.deepEqual([...form.matchAll(/<input name="([^"]+)" type="password"/g)].map((match) => match[1]), ["omdb", "tmdb"]);
-  assert.equal([...form.matchAll(/<button\b/g)].length, 1);
+  assert.deepEqual([...form.matchAll(/<input name="([^"]+)" type="password"/g)].map((match) => match[1]), ["tmdb"]);
+  assert.equal([...form.matchAll(/<button type="submit"/g)].length, 1);
   assert.doesNotMatch(form, /type="checkbox"|Remove saved/);
 });
 
-test("metadata edits preserve untouched keys and allow clearing an edited field", async () => {
+test("the TMDB override stays masked until edited and clears without exposing a saved value", async () => {
   function element(properties = {}) {
     return {
       handlers: {},
+      parentElement: {},
       value: "",
       addEventListener(name, listener) { this.handlers[name] = listener; },
       select() { this.selected = true; },
       ...properties,
     };
   }
-  const omdb = element();
   const tmdb = element();
   const save = element({ disabled: true });
-  const form = element({ elements: { omdb, tmdb }, querySelector: () => save });
+  const form = element({ elements: { tmdb }, querySelector: () => save });
   const submitted = [];
-  const keys = [true, true];
+
+  const controls = new Map();
   const context = createContext({
     document: {
       body: { dataset: {} },
       documentElement: { dataset: {} },
-      getElementById: (id) => id === "metadata-form" ? form : element(),
+      getElementById(id) {
+        if (id === "metadata-form") return form;
+        if (!controls.has(id)) controls.set(id, element());
+        return controls.get(id);
+      },
       querySelectorAll: () => [],
       addEventListener() {},
     },
@@ -185,14 +190,12 @@ test("metadata edits preserve untouched keys and allow clearing an edited field"
       if (action === "snapshot") return new Promise(() => {});
       const values = { ...parameters.action };
       submitted.push(values);
-      for (const [index, name] of ["omdb", "tmdb"].entries()) {
-        if (values[name] !== null) keys[index] = Boolean(values[name]);
-      }
+      if (values.tmdb !== null) context.saved = Boolean(values.tmdb);
     } } } },
-    keys,
+    saved: true,
   });
   runInContext(script, context);
-  runInContext("snapshot = { keys }; refreshMetadataFields(keys); act = async (work) => { await work(); return true; };", context);
+  runInContext("snapshot = {get tmdb_saved() { return saved; }}; refreshTmdbField(saved); act = async (work) => { await work(); return true; };", context);
 
   await form.handlers.submit({ preventDefault() {} });
   assert.equal(submitted.length, 0);
@@ -201,18 +204,37 @@ test("metadata edits preserve untouched keys and allow clearing an edited field"
   assert.equal(tmdb.selected, true);
   tmdb.value = tmdb.value.slice(1) + "fixture-tmdb";
   tmdb.handlers.input();
-  runInContext("refreshMetadataFields(keys)", context);
+  runInContext("refreshTmdbField(saved)", context);
   assert.equal(tmdb.value, "fixture-tmdb");
   await form.handlers.submit({ preventDefault() {} });
-  assert.deepEqual(submitted[0], { action: "metadata", omdb: null, tmdb: "fixture-tmdb" });
+  assert.deepEqual(submitted[0], { action: "metadata", tmdb: "fixture-tmdb" });
   assert.match(tmdb.value, /^•+$/);
 
-  omdb.value = "";
-  omdb.handlers.input();
+  tmdb.value = "";
+  tmdb.handlers.input();
   await form.handlers.submit({ preventDefault() {} });
-  assert.deepEqual(submitted[1], { action: "metadata", omdb: "", tmdb: null });
-  assert.equal(omdb.value, "");
+  assert.deepEqual(submitted[1], { action: "metadata", tmdb: "" });
+  assert.equal(tmdb.value, "");
+  runInContext("saved = true; refreshTmdbField(saved)", context);
   assert.match(tmdb.value, /^•+$/);
+  runInContext("snapshot.managed_metadata = true; applyCatalogueSettings(snapshot)", context);
+  assert.equal(controls.get("tmdb-policy").hidden, false);
+  assert.equal(controls.get("tmdb-default").hidden, false);
+  await runInContext("saveMetadata()", context);
+  assert.equal(submitted.length, 2);
+  tmdb.value = "personal-fixture";
+  tmdb.handlers.input();
+  await form.handlers.submit({preventDefault() {} });
+  assert.deepEqual(submitted[2], { action: "metadata", tmdb: "personal-fixture" });
+  assert.match(tmdb.value, /^•+$/);
+  await controls.get("tmdb-default").handlers.click();
+  assert.deepEqual(submitted[3], { action: "metadata", tmdb: "" });
+  assert.equal(tmdb.value, "");
+  assert.equal(controls.get("tmdb-default").hidden, true);
+  runInContext('snapshot.metadata_access = { phase: "locked" }; applyCatalogueSettings(snapshot)', context);
+  assert.equal(controls.get("metadata-unlock").hidden, false);
+  await controls.get("metadata-unlock").handlers.click();
+  assert.deepEqual(submitted.pop(), { action: "metadata", tmdb: null });
 });
 
 test("a new native presentation resets navigation before reporting the Home size", async () => {
@@ -238,7 +260,7 @@ test("a new native presentation resets navigation before reporting the Home size
     }
     return elements.get(id);
   };
-  element("metadata-form").elements = { omdb: element("omdb"), tmdb: element("tmdb") };
+  element("metadata-form").elements = { tmdb: element("tmdb") };
   element("diagnostics-result").dataset = {button:"copy-diagnostics", defaultLabel:"Copy Diagnostics"};
   const tabs = ["general", "connections", "advanced"].map((id) => {
     const tab = element("tab-" + id);
@@ -456,7 +478,7 @@ test("rapid privacy edits survive stale refreshes and reconcile after a failed s
   assert.equal(rating.checked, true);
 });
 
-test("movie subtitle displays the rating the same way for OMDb and TMDB", () => {
+test("movie subtitle formats both supported rating sources consistently", () => {
   const text = {};
   const fixture = createContext({
     snapshot: {

@@ -55,4 +55,6 @@ minisign = "0.9"
 tauri = { version = "2", features = ["test"] }
 
 [features]
+movier = ["reelsignal-core/movier"]
+movier-local = ["movier", "reelsignal-core/movier-local"]
 custom-protocol = ["tauri/custom-protocol"]

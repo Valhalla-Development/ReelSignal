@@ -127,10 +127,11 @@
         <details id="artwork" class="setting-card">
           <summary><svg aria-hidden="true"><use href="#photo"/></svg>Artwork and Ratings</summary>
           <form id="metadata-form">
-            <label>OMDb API key <input name="omdb" type="password" id="omdb-key" autocomplete="off" aria-describedby="omdb-hint"></label>
-            <small id="omdb-hint">Optional. Use OMDb to prefer IMDb ratings over TMDB ratings.</small>
-            <label>TMDB API key <input name="tmdb" type="password" autocomplete="off"></label>
-            <button type="submit" disabled>Save Metadata Keys</button>
+            <label>TMDB API key <input name="tmdb" type="password" autocomplete="off" spellcheck="false" autocapitalize="none"></label>
+            <small id="tmdb-policy" hidden>Optional. Enter a TMDB v3 API key or v4 read token from themoviedb.org/settings/api. Valhalla forwards it to TMDB for each lookup. Clear and save to use the bundled TMDB key.</small>
+            <button type="submit" disabled>Save TMDB Key</button>
+            <button type="button" id="tmdb-default" hidden>Use Bundled Key</button>
+            <button type="button" id="metadata-unlock" hidden>Retry</button>
             <small id="artwork-issue" role="status" hidden></small>
           </form>
         </details>

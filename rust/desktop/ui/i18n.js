@@ -87,8 +87,19 @@ const ReelI18n = (() => {
     "Looking for servers on your local network…": ["Buscando servidores en la red local…", "Recherche de serveurs sur le réseau local…", "Đang tìm máy chủ trong mạng cục bộ…"],
     "No servers found. Enter the server URL manually.": ["No se encontraron servidores. Introduce la URL manualmente.", "Aucun serveur trouvé. Entrez l’URL manuellement.", "Không tìm thấy máy chủ. Nhập URL máy chủ thủ công."],
 
+    "Use Bundled Key": ["Usar la clave incluida", "Utiliser la clé intégrée", "Dùng khóa tích hợp"],
+    "Check access to the local credentials file, then retry.": ["Comprueba el acceso al archivo local de credenciales y vuelve a intentarlo.", "Vérifiez les droits du fichier local des identifiants, puis réessayez.", "Kiểm tra quyền truy cập tệp thông tin xác thực cục bộ rồi thử lại."],
+    "Unlock the system credential store and retry metadata access.": ["Desbloquea el almacén de credenciales y vuelve a intentarlo.", "Déverrouillez le trousseau et réessayez.", "Mở khóa kho thông tin xác thực và thử lại."],
+    "The metadata service is busy. Wait before trying again.": ["El servicio de metadatos está ocupado. Espera antes de volver a intentarlo.", "Le service de métadonnées est occupé. Patientez avant de réessayer.", "Dịch vụ siêu dữ liệu đang bận. Vui lòng thử lại sau."],
+    "Metadata service unavailable. Try again later.": ["Servicio de metadatos no disponible. Inténtalo más tarde.", "Service de métadonnées indisponible. Réessayez plus tard.", "Dịch vụ siêu dữ liệu tạm ngừng. Vui lòng thử lại sau."],
+    "Use a TMDB v3 API key or v4 read access token.": ["Usa una clave TMDB v3 o un token de lectura v4.", "Utilisez une clé TMDB v3 ou un jeton de lecture v4.", "Dùng khóa TMDB v3 hoặc mã đọc v4."],
+    "TMDB rejected your credential. Replace it or clear it in Settings.": ["TMDB rechazó tu clave. Cámbiala o bórrala en Ajustes.", "TMDB a refusé votre clé. Remplacez-la ou effacez-la dans les réglages.", "TMDB từ chối khóa. Hãy thay hoặc xóa trong Cài đặt."],
+    "Bundled TMDB access is unavailable. Add your own credential in Settings.": ["El servidor no puede cargar imágenes. La reproducción continúa.", "Les images sont indisponibles. La lecture peut continuer.", "Máy chủ không thể tải ảnh. Bạn vẫn có thể xem."],
+    "TMDB access is unavailable. You can add your own credential in Settings.": ["El servidor no tiene clave TMDB. Puedes añadir la tuya en Ajustes.", "Aucune clé TMDB sur le serveur. Ajoutez la vôtre dans les réglages.", "Máy chủ chưa có khóa TMDB. Bạn có thể thêm khóa cá nhân trong Cài đặt."],
+    "Artwork and ratings are unavailable in this build.": ["Las imágenes y las puntuaciones no están disponibles en esta versión.", "Images et notes indisponibles dans cette version.", "Phiên bản này không hỗ trợ ảnh và điểm."],
+    "Metadata access is unavailable. Check for an app update.": ["Metadatos no disponibles. Busca una actualización.", "Métadonnées indisponibles. Vérifiez les mises à jour.", "Không truy cập được dữ liệu. Hãy kiểm tra bản cập nhật."],
+    "Optional. Enter a TMDB v3 API key or v4 read token from themoviedb.org/settings/api. Valhalla forwards it to TMDB for each lookup. Clear and save to use the bundled TMDB key.": ["Opcional. Consigue una clave v3 o un token v4 en themoviedb.org/settings/api. Valhalla lo envía a TMDB con cada consulta. Borra y guarda para usar la clave del servidor si existe.", "Facultatif. Obtenez une clé v3 ou un jeton de lecture v4 sur themoviedb.org/settings/api. Valhalla le transmet à TMDB à chaque demande. Effacez puis enregistrez pour utiliser la clé du serveur si disponible.", "Tùy chọn. Lấy khóa v3 hoặc mã đọc v4 tại themoviedb.org/settings/api. Valhalla chuyển khóa đến TMDB mỗi lần tra cứu. Xóa rồi lưu để dùng khóa máy chủ nếu có."],
     "TMDB API key": ["Clave API de TMDB", "Clé API TMDB", "Khóa API TMDB"],
-    "OMDb API key": ["Clave API de OMDb", "Clé API OMDb", "Khóa API OMDb"],
     "Download Verified Package": ["Descargar paquete verificado", "Télécharger le paquet vérifié", "Tải gói đã xác minh"],
     "Install and Relaunch": ["Instalar y reiniciar", "Installer et relancer", "Cài đặt và mở lại"],
     "Trakt sign-in expired. Start again in Settings.": ["Inicio de sesión de Trakt caducado. Vuelve a intentarlo en Configuración.", "Connexion Trakt expirée. Réessayez dans les paramètres.", "Phiên đăng nhập Trakt đã hết hạn. Hãy thử lại trong Cài đặt."],
@@ -287,7 +298,6 @@ const ReelI18n = (() => {
     "No entries": ["Sin entradas", "Aucune entrée", "Không có mục nào"],
     "Now watching": ["Viendo ahora", "En cours de visionnage", "Đang xem"],
     "Open Log Folder": ["Abrir carpeta de registros", "Ouvrir le dossier des journaux", "Mở thư mục nhật ký"],
-    "Optional. Use OMDb to prefer IMDb ratings over TMDB ratings.": ["Opcional. Usa OMDb para priorizar valoraciones IMDb sobre TMDB.", "Facultatif. Utilisez OMDb pour privilégier les notes IMDb à celles de TMDB.", "Không bắt buộc. Dùng OMDb để ưu tiên điểm IMDb thay vì TMDB."],
     "Password": ["Contraseña", "Mot de passe", "Mật khẩu"],
     "Playback": ["Reproducción", "Lecture", "Phát nội dung"],
     "Playback device": ["Dispositivo de reproducción", "Appareil de lecture", "Thiết bị phát"],
@@ -312,7 +322,7 @@ const ReelI18n = (() => {
     "Retrying…": ["Reintentando…", "Nouvelle tentative…", "Đang thử lại…"],
     "Retry in": ["Reintento en", "Réessai dans", "Thử lại sau"],
     "Save Application IDs": ["Guardar IDs de aplicaciones", "Enregistrer les ID d’applications", "Lưu ID ứng dụng"],
-    "Save Metadata Keys": ["Guardar claves de metadatos", "Enregistrer les clés de métadonnées", "Lưu khóa dữ liệu phim"],
+    "Save TMDB Key": ["Guardar clave TMDB", "Enregistrer la clé TMDB", "Lưu khóa TMDB"],
     "Save Plex Connection": ["Guardar conexión Plex", "Enregistrer la connexion Plex", "Lưu kết nối Plex"],
     "Server URL": ["URL del servidor", "URL du serveur", "URL máy chủ"],
     "Set Up ReelSignal": ["Configurar ReelSignal", "Configurer ReelSignal", "Thiết lập ReelSignal"],
@@ -394,7 +404,7 @@ const ReelI18n = (() => {
   }
   // Only known, fully anchored message formats are expanded. Match the
   // original provider/status/version/command as data, never as a translation key.
-  const provider = "(Plex sign-in|Plex token refresh|Trakt|Plex|Jellyfin|Emby|Kodi|Nuvio|TMDB|OMDb|Discord)";
+  const provider = "(Plex sign-in|Plex token refresh|Trakt|Plex|Jellyfin|Emby|Kodi|Nuvio|TMDB|Discord)";
   const patterns = [
     [/^Version ([0-9][0-9a-zA-Z.+-]*) is available\.$/, "Version {version} is available.", ["version"]],
     [/^Verified package saved in Downloads\. Quit ReelSignal, run (sudo (?:apt|dnf) install) \.\/([A-Za-z0-9._+-]+) from Downloads, then reopen ReelSignal\.$/, "Verified package saved in Downloads. Quit ReelSignal, run {command} ./{filename} from Downloads, then reopen ReelSignal.", ["command", "filename"]],

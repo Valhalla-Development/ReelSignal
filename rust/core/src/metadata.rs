@@ -12,26 +12,15 @@ const CACHE_LIFETIME: Duration = Duration::from_secs(6 * 60 * 60);
 #[derive(Clone, Default, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Credentials {
-    pub omdb_key: String,
+    #[serde(default)]
     pub tmdb_key: String,
 }
 
 impl Credentials {
-    pub fn saved(&self) -> (bool, bool) {
-        (!self.omdb_key.is_empty(), !self.tmdb_key.is_empty())
+    pub fn saved(&self) -> bool {
+        !self.tmdb_key.trim().is_empty()
     }
 }
-
-#[derive(Deserialize)]
-struct OmdbMovie {
-    #[serde(rename = "imdbID")]
-    imdb_id: Option<String>,
-    #[serde(rename = "imdbRating")]
-    imdb_rating: Option<String>,
-    #[serde(rename = "Response")]
-    response: String,
-}
-
 #[derive(Deserialize)]
 struct Movie {
     id: Option<i64>,
@@ -82,7 +71,6 @@ pub struct Lookup {
     http: Client,
     credentials: Credentials,
     language: String,
-    omdb: Url,
     tmdb: Url,
 }
 
@@ -100,97 +88,37 @@ impl Lookup {
             http,
             credentials,
             language,
-            omdb: Url::parse("https://www.omdbapi.com/").unwrap(),
             tmdb: Url::parse("https://api.themoviedb.org/3/").unwrap(),
         }
     }
 
     pub async fn get(&self, playback: &Playback) -> Details {
         let mut metadata = Metadata::default();
-        let (imdb, tmdb) = tokio::join!(self.imdb(playback), self.tmdb(playback, &mut metadata));
-        // The engine retries both lookups together. Respect either service's
-        // backoff, bounded by the usual lifetime of one cached title.
-        let ttl = if imdb.is_err() || tmdb.as_ref().is_err_and(retry_tmdb) {
-            [imdb.as_ref().err(), tmdb.as_ref().err()]
-                .into_iter()
-                .flatten()
-                .map(retry_after)
-                .fold(Duration::from_secs(60), Duration::max)
-                .min(CACHE_LIFETIME)
-        } else {
-            CACHE_LIFETIME
-        };
-        if let Err(error) = tmdb
-            && metadata.poster.is_none()
-            && metadata.still.is_none()
-        {
-            metadata.artwork_issue = Some(artwork_error(&error));
-        }
-        let rating_log = if matches!(playback.content, Content::Movie) {
-            let message = match imdb {
-                Ok(Some(value)) => {
-                    metadata.rating = Some(Rating { value, tmdb: false });
-                    "Using IMDb rating".into()
+        let response = self.tmdb(playback, &mut metadata).await;
+        let ttl = match response {
+            Err(failure) => {
+                let retry = retry_tmdb(&failure);
+                let wait = retry_after(&failure);
+                if metadata.poster.is_none() && metadata.still.is_none() {
+                    metadata.artwork_issue = Some(artwork_error(&failure));
                 }
-                otherwise => {
-                    let reason = match otherwise {
-                        Err(error) => error.to_string(),
-                        _ if self.credentials.omdb_key.is_empty() => {
-                            "No OMDb key configured".into()
-                        }
-                        _ if playback.valid_imdb().is_none() => "No IMDb ID for this movie".into(),
-                        _ => "OMDb returned no usable IMDb rating".into(),
-                    };
-                    let fallback = if metadata.rating.is_some() {
-                        "Using TMDB rating."
-                    } else {
-                        "TMDB rating unavailable."
-                    };
-                    format!("{reason}. {fallback}")
+                if retry {
+                    wait.max(Duration::from_secs(60)).min(CACHE_LIFETIME)
+                } else {
+                    CACHE_LIFETIME
                 }
-            };
-            Some(message)
-        } else {
-            None
+            }
+            Ok(()) => CACHE_LIFETIME,
         };
+        let rating_log = metadata
+            .rating
+            .as_ref()
+            .map(|_| "Using TMDB rating".to_owned());
         Details {
             metadata,
             ttl,
             rating_log,
         }
-    }
-
-    async fn imdb(&self, playback: &Playback) -> Result<Option<f64>, Failure> {
-        let Some(id) = playback.valid_imdb().filter(|_| {
-            matches!(playback.content, Content::Movie) && !self.credentials.omdb_key.is_empty()
-        }) else {
-            return Ok(None);
-        };
-        let response = self
-            .http
-            .get(self.omdb.clone())
-            .query(&[("apikey", self.credentials.omdb_key.as_str()), ("i", id)])
-            .send()
-            .await
-            .map_err(|_| Failure::Network("OMDb"))?;
-        if response.status() != StatusCode::OK {
-            return Err(status_error(&response, "OMDb"));
-        }
-        let movie: OmdbMovie = decode(response, "OMDb").await?;
-        if movie.response != "True" {
-            return Err(Failure::Input("OMDb rejected the rating request"));
-        }
-        if movie
-            .imdb_id
-            .as_deref()
-            .is_some_and(|returned| returned != id)
-        {
-            return Err(Failure::Response("OMDb"));
-        }
-        Ok(movie
-            .imdb_rating
-            .and_then(|rating| rating.trim().parse().ok())
-            .filter(|r| (1.0..=10.0).contains(r)))
     }
 
     async fn tmdb(&self, playback: &Playback, metadata: &mut Metadata) -> Result<(), Failure> {
@@ -231,7 +159,11 @@ impl Lookup {
                     .filter(|value| {
                         movie.vote_count.unwrap_or_default() > 0 && *value > 0.0 && *value <= 10.0
                     })
-                    .map(|value| Rating { value, tmdb: true });
+                    .map(|value| Rating {
+                        value,
+                        tmdb: true,
+                        votes: movie.vote_count,
+                    });
                 metadata.title = movie.title;
                 metadata.poster = image(movie.poster_path.as_deref());
                 metadata.rating = rating;
@@ -349,64 +281,40 @@ struct TmdbAuthentication {
     success: bool,
 }
 
-async fn checked_response(
-    request: RequestBuilder,
-    provider: &str,
-) -> Result<reqwest::Response, String> {
+async fn checked_response(request: RequestBuilder) -> Result<reqwest::Response, String> {
     let response = request.send().await.map_err(|error| {
         if error.is_timeout() {
-            format!("{provider} did not respond in time. Try again.")
+            "TMDB did not respond in time. Try again.".to_owned()
         } else {
-            format!("Could not reach {provider}. Check your connection and try again.")
+            "Could not reach TMDB. Check your connection and try again.".to_owned()
         }
     })?;
     match response.status() {
         StatusCode::OK => Ok(response),
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(rejected(provider)),
-        StatusCode::TOO_MANY_REQUESTS => Err(format!(
-            "{provider} is rate limiting requests. Try again later."
-        )),
-        _ => Err(format!("{provider} is unavailable. Try again later.")),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(rejected()),
+        StatusCode::TOO_MANY_REQUESTS => {
+            Err("TMDB is rate limiting requests. Try again later.".to_owned())
+        }
+        _ => Err("TMDB is unavailable. Try again later.".to_owned()),
     }
 }
 
-fn rejected(provider: &str) -> String {
-    format!("{provider} rejected this credential. Your settings were kept.")
+fn rejected() -> String {
+    "TMDB rejected this credential. Your settings were kept.".to_owned()
 }
 
 impl Lookup {
-    pub async fn validate_keys(&self) -> Result<(), String> {
-        let check_tmdb = async {
-            let key = self.credentials.tmdb_key.trim();
-            if key.is_empty() {
-                return Ok(());
-            }
-            let request = tmdb_auth(self.http.get(append(&self.tmdb, &["authentication"])), key);
-            let response = checked_response(request, "TMDB").await?;
-            let result: TmdbAuthentication = decode(response, "TMDB")
-                .await
-                .map_err(|error| error.to_string())?;
-            result.success.then_some(()).ok_or_else(|| rejected("TMDB"))
-        };
-        let check_omdb = async {
-            let key = self.credentials.omdb_key.trim();
-            if key.is_empty() {
-                return Ok(());
-            }
-            // Public reference title used only for credential verification.
-            let request = self
-                .http
-                .get(self.omdb.clone())
-                .query(&[("apikey", key), ("i", "tt0111161")]);
-            let response = checked_response(request, "OMDb").await?;
-            let result: OmdbMovie = decode(response, "OMDb")
-                .await
-                .map_err(|error| error.to_string())?;
-            (result.response == "True")
-                .then_some(())
-                .ok_or_else(|| rejected("OMDb"))
-        };
-        tokio::try_join!(check_tmdb, check_omdb).map(|_| ())
+    pub async fn validate_key(&self) -> Result<(), String> {
+        let key = self.credentials.tmdb_key.trim();
+        if key.is_empty() {
+            return Ok(());
+        }
+        let request = tmdb_auth(self.http.get(append(&self.tmdb, &["authentication"])), key);
+        let response = checked_response(request).await?;
+        let result: TmdbAuthentication = decode(response, "TMDB")
+            .await
+            .map_err(|error| error.to_string())?;
+        result.success.then_some(()).ok_or_else(rejected)
     }
 }
 
@@ -483,13 +391,12 @@ mod tests {
                 http_client(),
                 Credentials {
                     tmdb_key: credential.into(),
-                    ..Default::default()
                 },
                 "en-US".into(),
                 "",
             );
             lookup.tmdb = base;
-            lookup.validate_keys().await.unwrap();
+            lookup.validate_key().await.unwrap();
             let requests = task.join().unwrap();
             assert!(requests[0].starts_with("GET /proxy/authentication"));
             assert!(requests[0].contains(expected));
@@ -497,7 +404,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejected_rate_limited_and_offline_metadata_keys_are_distinct() {
+    async fn distinguishes_rejected_rate_limited_and_offline_tmdb_responses() {
         for (status, expected) in [
             ("401 Unauthorized", "rejected"),
             ("429 Too Many Requests", "rate limiting"),
@@ -507,57 +414,37 @@ mod tests {
                 http_client(),
                 Credentials {
                     tmdb_key: "test-key".into(),
-                    ..Default::default()
                 },
                 "en-US".into(),
                 "",
             );
             lookup.tmdb = base;
-            assert!(lookup.validate_keys().await.unwrap_err().contains(expected));
+            assert!(lookup.validate_key().await.unwrap_err().contains(expected));
             task.join().unwrap();
             assert!(
                 lookup
-                    .validate_keys()
+                    .validate_key()
                     .await
                     .unwrap_err()
                     .contains("Could not reach")
             );
             lookup.credentials.tmdb_key.clear();
-            lookup.validate_keys().await.unwrap();
+            lookup.validate_key().await.unwrap();
         }
-
-        let (base, task) = serve(&[(
-            "200 OK",
-            r#"{"Response":"False","Error":"Invalid API key!"}"#,
-        )]);
-        let mut lookup = Lookup::new(
-            http_client(),
-            Credentials {
-                omdb_key: "test-key".into(),
-                ..Default::default()
-            },
-            "en-US".into(),
-            "",
-        );
-        lookup.omdb = base;
-        assert_eq!(lookup.validate_keys().await.unwrap_err(), rejected("OMDb"));
-        task.join().unwrap();
     }
 
     #[tokio::test]
-    async fn invalid_media_ids_stay_local_and_nonpositive_tmdb_falls_back_to_imdb() {
+    async fn invalid_ids_stay_local_and_imdb_ids_can_locate_tmdb_records() {
         let (endpoint, worker) = serve(&[("200 OK", r#"{"movie_results":[{"title":"Fixture"}]}"#)]);
         let mut lookup = Lookup::new(
             http_client(),
             Credentials {
-                omdb_key: "fixture".into(),
                 tmdb_key: "fixture".into(),
             },
             "en".into(),
             "",
         );
-        lookup.tmdb = endpoint.clone();
-        lookup.omdb = endpoint;
+        lookup.tmdb = endpoint;
         let mut item = Playback {
             source: Source::Plex,
             title: "Fixture".into(),
@@ -573,7 +460,6 @@ mod tests {
         };
         let missing = lookup.get(&item).await;
         assert_eq!(missing.metadata.artwork_issue.as_deref(), Some(MISSING_ID));
-        assert!(missing.rating_log.unwrap().starts_with("No IMDb ID"));
         item.tmdb = Some(0);
         item.imdb = Some("tt1234567".into());
         let mut movie = Metadata::default();
@@ -584,7 +470,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn shared_metadata_retries_wait_for_the_longest_provider_delay() {
+    async fn episode_retries_respect_the_longer_request_delay() {
         let mut item = Playback {
             source: Source::Plex,
             title: "Fixture".into(),
@@ -601,25 +487,11 @@ mod tests {
         let mut lookup = Lookup::new(
             http_client(),
             Credentials {
-                omdb_key: "fixture".into(),
                 tmdb_key: "fixture".into(),
             },
             "en".into(),
             "",
         );
-        let (omdb, ratings) = serve(&[("429 Too Many Requests\r\nRetry-After: 180", "{}")]);
-        let (tmdb, art) = serve(&[(
-            "200 OK",
-            r#"{"title":"Film","vote_average":8.5,"vote_count":10}"#,
-        )]);
-        lookup.omdb = omdb;
-        lookup.tmdb = tmdb;
-        let details = lookup.get(&item).await;
-        assert_eq!(details.ttl, Duration::from_secs(180));
-        assert_eq!(details.metadata.rating.unwrap().value, 8.5);
-        ratings.join().unwrap();
-        art.join().unwrap();
-
         item.content = Content::Episode {
             season: 1,
             number: 2,
@@ -776,10 +648,6 @@ mod tests {
 
     #[tokio::test]
     async fn mismatched_catalogue_replies_never_replace_the_active_title_or_rating() {
-        let (omdb, omdb_worker) = serve(&[(
-            "200 OK",
-            r#"{"Response":"True","imdbID":"tt7654321","imdbRating":"9.5"}"#,
-        )]);
         let wrong_episode = r#"{"id":43,"name":"Wrong show","poster_path":"/wrong.jpg","season_number":4,"episodes":[{"episode_number":7,"name":"Wrong season"}]}"#;
         let (tmdb, tmdb_worker) = serve(&[
             (
@@ -792,13 +660,11 @@ mod tests {
         let mut lookup = Lookup::new(
             http_client(),
             Credentials {
-                omdb_key: "fixture".into(),
                 tmdb_key: "fixture".into(),
             },
             "en".into(),
             "",
         );
-        lookup.omdb = omdb;
         lookup.tmdb = tmdb;
         let mut item = Playback {
             source: Source::Plex,
@@ -820,7 +686,6 @@ mod tests {
             title: None,
         };
         let episode = lookup.get(&item).await;
-        omdb_worker.join().unwrap();
         tmdb_worker.join().unwrap();
         for details in [movie, episode] {
             assert!(details.metadata.rating.is_none());
@@ -831,53 +696,61 @@ mod tests {
         }
     }
 
+    #[test]
+    fn older_credential_records_ignore_unknown_fields_and_keep_saved_tmdb_values() {
+        // Old installations can have provider fields that no longer belong to this client.
+        let data = br#"{"retiredProvider":"ignored-private-fixture","tmdbKey":"current-fixture"}"#;
+        let saved: Credentials = serde_json::from_slice(data).unwrap();
+        assert_eq!(saved.tmdb_key, "current-fixture");
+        assert!(saved.saved());
+        assert!(
+            !serde_json::to_string(&saved)
+                .unwrap()
+                .contains("ignored-private-fixture")
+        );
+        let blank: Credentials =
+            serde_json::from_str(r#"{"retiredProvider":"private-fixture"}"#).unwrap();
+        assert!(!blank.saved());
+    }
     #[tokio::test]
-    async fn imdb_wins_then_tmdb_score_is_attributed_as_fallback() {
-        for (response, expected, tmdb) in [
-            (r#"{"Response":"True","imdbRating":"8.3"}"#, 8.3, false),
-            (r#"{"Response":"False"}"#, 7.7, true),
-        ] {
-            let (omdb, omdb_server) = serve(&[("200 OK", response)]);
-            let (tmdb_url, tmdb_server) = serve(&[(
-                "200 OK",
-                r#"{"movie_results":[{"title":"Film","poster_path":"/movie.jpg","vote_count":100,"vote_average":7.7}]}"#,
-            )]);
-            let mut lookup = Lookup::new(
-                http_client(),
-                Credentials {
-                    omdb_key: "omdb-fixture".into(),
-                    tmdb_key: "bearer tmdb-fixture".into(),
-                },
-                "en-US".into(),
-                "",
-            );
-            lookup.omdb = omdb;
-            lookup.tmdb = tmdb_url;
-            let details = lookup
-                .get(&Playback {
-                    source: Source::Trakt,
-                    title: "Fixture".into(),
-                    year: None,
-                    imdb: Some("tt1234567".into()),
-                    tmdb: None,
-                    content: Content::Movie,
-                    link: Url::parse("https://example.com").unwrap(),
-                    start: 0,
-                    end: 60,
-                    paused_at: None,
-                    item_id: None,
-                })
-                .await;
-            let rating = details.metadata.rating.unwrap();
-            assert_eq!((rating.value, rating.tmdb), (expected, tmdb));
-            assert_eq!(
-                details.metadata.poster.as_deref(),
-                Some("https://image.tmdb.org/t/p/w500/movie.jpg")
-            );
-            assert!(omdb_server.join().unwrap()[0].contains("apikey=omdb-fixture"));
-            let request = &tmdb_server.join().unwrap()[0];
-            assert!(request.contains("authorization: Bearer tmdb-fixture"));
-            assert!(request.contains("/find/tt1234567?language=en-US&external_source=imdb_id"));
-        }
+    async fn movie_lookup_uses_the_verified_tmdb_rating() {
+        let (tmdb_url, tmdb_server) = serve(&[(
+            "200 OK",
+            r#"{"movie_results":[{"title":"Film","poster_path":"/movie.jpg","vote_count":100,"vote_average":7.7}]}"#,
+        )]);
+        let mut lookup = Lookup::new(
+            http_client(),
+            Credentials {
+                tmdb_key: "bearer tmdb-fixture".into(),
+            },
+            "en-US".into(),
+            "",
+        );
+        lookup.tmdb = tmdb_url;
+        let details = lookup
+            .get(&Playback {
+                source: Source::Trakt,
+                title: "Fixture".into(),
+                year: None,
+                imdb: Some("tt1234567".into()),
+                tmdb: None,
+                content: Content::Movie,
+                link: Url::parse("https://example.com").unwrap(),
+                start: 0,
+                end: 60,
+                paused_at: None,
+                item_id: None,
+            })
+            .await;
+        let rating = details.metadata.rating.unwrap();
+        assert_eq!(rating.value, 7.7);
+        assert!(rating.tmdb);
+        assert_eq!(
+            details.metadata.poster.as_deref(),
+            Some("https://image.tmdb.org/t/p/w500/movie.jpg")
+        );
+        let request = &tmdb_server.join().unwrap()[0];
+        assert!(request.contains("authorization: Bearer tmdb-fixture"));
+        assert!(request.contains("/find/tt1234567?language=en-US&external_source=imdb_id"));
     }
 }

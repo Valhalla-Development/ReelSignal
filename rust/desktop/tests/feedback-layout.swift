@@ -142,7 +142,7 @@ import WebKit
                 const state = {
                   settings_ready: true, settings: {sharing:true, ui_language:"en", movie_id:"", series_id:"", trakt_client:""},
                   services: Object.fromEntries(["Trakt","Jellyfin","Plex","Emby","Kodi","Nuvio"].map(name => [name, service])),
-                  discord:"Connected", metadata:{}, keys:[false,false], message:"Nothing playing", demo:false
+                  discord:"Connected", metadata:{}, tmdb_saved:false, message:"Nothing playing", demo:false
                 };
                 window.fixtureInvoke = async name => {
                   calls.push(name);

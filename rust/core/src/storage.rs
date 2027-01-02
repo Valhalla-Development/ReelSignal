@@ -468,7 +468,10 @@ impl Store {
     }
 
     pub(crate) fn record_media(&self, category: &str, message: &str, detail: MediaDetail) {
-        let _ = self.write_log(category, message, Some(detail));
+        // Managed sessions never write catalogue coordinates or title history,
+        // including when existing settings request a detailed export.
+        let detail = (!cfg!(feature = "movier")).then_some(detail);
+        let _ = self.write_log(category, message, detail);
     }
 
     fn write_log(
@@ -558,7 +561,10 @@ impl Store {
                 file.take(MAX_BYTES)
                     .read_to_string(&mut result)
                     .map_err(|_| Error::Settings)?;
-                Ok(compact_log(&result, include_media))
+                Ok(compact_log(
+                    &result,
+                    include_media && !cfg!(feature = "movier"),
+                ))
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
             Err(_) => Err(Error::Settings),
@@ -582,7 +588,7 @@ impl Store {
 fn log_category(category: &str) -> &str {
     match category {
         "Playback" | "Discord" | "Plex" | "Jellyfin" | "Emby" | "Kodi" | "Trakt" | "Nuvio"
-        | "TMDB" | "Ratings" => category,
+        | "TMDB" | "Movier" | "Ratings" => category,
         _ => "ReelSignal",
     }
 }
@@ -600,7 +606,6 @@ fn safe_provider_error(message: &str) -> bool {
         "Trakt",
         "Nuvio",
         "TMDB",
-        "OMDb",
     ];
     if matches!(
         message,
@@ -612,10 +617,6 @@ fn safe_provider_error(message: &str) -> bool {
             | "TMDB is temporarily rate limiting artwork requests."
             | "TMDB has no artwork for this title."
             | "The playback service did not provide an ID TMDB can use."
-            | "OMDb rejected the rating request"
-            | "No OMDb key configured"
-            | "No IMDb ID for this movie"
-            | "OMDb returned no usable IMDb rating"
     ) {
         return true;
     }
@@ -662,18 +663,10 @@ fn log_event(message: &str) -> &str {
         | "Could not save a refreshed connection"
         | "Service unreachable"
         | "Using TMDB rating"
+        | "Using IMDb rating"
         | "Rating unavailable"
         | "Details omitted" => message,
         text if safe_provider_error(text) => text,
-        text if [". Using TMDB rating.", ". TMDB rating unavailable."]
-            .iter()
-            .any(|suffix| text.strip_suffix(suffix).is_some_and(safe_provider_error)) =>
-        {
-            text
-        }
-        text if text.starts_with("Using IMDb rating") => "Using IMDb rating",
-        text if text.ends_with("Using TMDB rating.") => "Using TMDB rating",
-        text if text.ends_with("TMDB rating unavailable.") => "Rating unavailable",
         text if text.starts_with("Could not reach ") => "Service unreachable",
         _ => "Details omitted",
     }
@@ -816,7 +809,7 @@ mod tests {
                     "01-02 03:04:05 [Playback] Details omitted\n",
                     "01-02 03:04:06 [Nuvio] Details omitted\n",
                     "01-02 03:04:07 [Trakt] Details omitted\n",
-                    "01-02 03:04:08 [Ratings] Using TMDB rating\n",
+                    "01-02 03:04:08 [Ratings] Details omitted\n",
                     "01-02 03:04:09 [ReelSignal] Connected\n",
                 )
             );
@@ -825,9 +818,10 @@ mod tests {
         fs::write(store.log_path(false), "").unwrap();
         store.record("Nuvio", "Private fixture URL http://192.168.1.8/secret");
         store.record("Ratings", "Private fixture. Using TMDB rating.");
+        store.record("Ratings", "Using IMDb rating private-token");
         let report = store.read_log(false).unwrap();
         assert!(!report.contains("Private"));
-        assert!(report.ends_with("[Ratings] Using TMDB rating\n"));
+        assert!(report.ends_with("[Ratings] Details omitted\n"));
         assert!(
             fs::read_to_string(store.log_path(false))
                 .unwrap()
@@ -845,8 +839,6 @@ mod tests {
             "Plex did not return a valid response.",
             "The playback service did not provide an ID TMDB can use.",
             "TMDB is temporarily rate limiting artwork requests.",
-            "No IMDb ID for this movie. Using TMDB rating.",
-            "OMDb returned HTTP 503 Service Unavailable.. TMDB rating unavailable.",
         ];
         for message in permitted {
             store.record("Ratings", message);
@@ -855,10 +847,7 @@ mod tests {
             "Trakt",
             "Trakt returned HTTP 429 Too Many Requests. private-token",
         );
-        store.record(
-            "Ratings",
-            "OMDb returned HTTP 503 private-token. Using TMDB rating.",
-        );
+        store.record("Ratings", "TMDB returned HTTP 503 private-token.");
         let report = store.read_log(false).unwrap();
         for message in permitted {
             assert!(report.contains(message), "{message}");
@@ -868,6 +857,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(feature = "movier"))]
     fn media_details_are_separate_and_never_exported_by_default() {
         let temporary = tempfile::tempdir().unwrap();
         let store = Store::for_test(temporary.path());

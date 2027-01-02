@@ -17,9 +17,9 @@ const pending = new Set();
 const errors = { Trakt: "trakt-error", Plex: "plex-error", Jellyfin: "jellyfin-error", Emby: "emby-error", Kodi: "kodi-error" };
 const localErrors = {};
 const metadataForm = $("metadata-form");
-const metadataFields = [metadataForm.elements.omdb, metadataForm.elements.tmdb];
+const tmdbField = metadataForm.elements.tmdb;
 const metadataSave = metadataForm.querySelector("button");
-const metadataEdits = new Set();
+let tmdbEdited = false;
 const savedKeyMask = "••••••••";
 const rows = new Map([...document.querySelectorAll("[data-service]")].map((row) => [row.dataset.service, row]));
 
@@ -354,7 +354,7 @@ function playback() {
   renderDiscord();
 
   if (item) {
-    notice("home-artwork-issue", !demo && snapshot.tmdb_configured === false
+    notice("home-artwork-issue", !snapshot.managed_metadata && !demo && snapshot.tmdb_configured === false
       ? "Add a TMDB credential in Settings for title, artwork and ratings."
       : "");
     const { content } = item;
@@ -438,7 +438,7 @@ function renderPlexServers(discovered) {
 }
 
 function preferences() {
-  const { services, settings, keys, quick_code: quick, startup_issue: issue, demo } = snapshot;
+  const { services, settings, tmdb_saved: saved, quick_code: quick, startup_issue: issue, demo } = snapshot;
   $("source-picker").hidden = false;
   if (!pendingChoices.has("select-source")) $("select-source").value = settings.source || "";
   renderPriority();
@@ -470,7 +470,8 @@ function preferences() {
   appearance();
   if (!pendingChoices.has("sharing")) $("sharing").checked = settings.sharing;
   if (!pendingChoices.has("show-paused")) $("show-paused").checked = settings.show_paused;
-  refreshMetadataFields(keys);
+  applyCatalogueSettings(snapshot);
+  refreshTmdbField(saved);
   renderNuvio();
   if (disconnectSource && (demo || (disconnectSource !== "Nuvio" && !services[disconnectSource].connected))) closeDisconnect();
   if (services.Trakt.connected) $("trakt-form").hidden = true;
@@ -489,7 +490,9 @@ function preferences() {
   if (quick && !quickWasVisible) $("jellyfin-form").hidden = true;
   quickWasVisible = Boolean(quick);
   notice("app-issue", issue);
-  notice("artwork-issue", snapshot.tmdb_configured === false && !demo
+  notice("artwork-issue", snapshot.managed_metadata
+    ? snapshot.metadata_access?.issue || snapshot.metadata.artwork_issue
+    : snapshot.tmdb_configured === false && !demo
     ? "Add a TMDB credential for artwork and ratings. Playback works without it."
     : snapshot.metadata.artwork_issue);
   for (const [name, row] of rows) {
@@ -1195,44 +1198,62 @@ $("disconnect-accept").addEventListener("click", () => {
   });
 });
 
-function refreshMetadataFields(keys) {
-  for (const [index, field] of metadataFields.entries()) {
-    const value = keys[index] ? savedKeyMask : "";
-    if (!metadataEdits.has(field) && field.value !== value) field.value = value;
-  }
+function applyCatalogueSettings(state) {
+  const managed = !!state.managed_metadata;
+  $("tmdb-policy").hidden = !managed;
+  $("metadata-unlock").hidden = !managed || state.metadata_access?.phase !== "locked";
+  $("tmdb-default").hidden = !managed || !state.tmdb_saved;
+  $("tmdb-default").disabled = tmdbField.disabled;
+  $("diagnostics-include-media").parentElement.hidden = managed;
 }
 
-for (const field of metadataFields) {
-  field.addEventListener("focus", () => {
-    if (field.value === savedKeyMask && !metadataEdits.has(field)) field.select();
-  });
-  field.addEventListener("input", () => {
-    // The saved value stays in the credential store. Discard any mask left after the first edit.
-    if (!metadataEdits.has(field)) field.value = field.value.replaceAll("•", "");
-    metadataEdits.add(field);
-    metadataSave.disabled = false;
-  });
+$("metadata-unlock").addEventListener("click", () => {
+  if (!snapshot?.managed_metadata || snapshot.metadata_access?.phase !== "locked") return;
+  void act(() => send("metadata", { tmdb: null }));
+});
+
+$("tmdb-default").addEventListener("click", () => {
+  if (!snapshot?.managed_metadata || tmdbField.disabled) return;
+  tmdbField.value = "";
+  tmdbEdited = true;
+  metadataSave.disabled = false;
+  return saveMetadata();
+});
+
+function refreshTmdbField(saved) {
+  const value = saved ? savedKeyMask : "";
+  if (!tmdbEdited && tmdbField.value !== value) tmdbField.value = value;
 }
+
+tmdbField.addEventListener("focus", () => {
+  if (tmdbField.value === savedKeyMask && !tmdbEdited) tmdbField.select();
+});
+tmdbField.addEventListener("input", () => {
+  // The field receives only a status mask. Typing replaces the entire stored value.
+  if (!tmdbEdited) tmdbField.value = tmdbField.value.replaceAll("•", "");
+  tmdbEdited = true;
+  metadataSave.disabled = false;
+});
 
 metadataForm.addEventListener("submit", async (event) => {
   event.preventDefault();
-  if (metadataSave.disabled) return;
-
-  const [omdb, tmdb] = metadataFields.map((field) =>
-    metadataEdits.has(field) ? field.value.trim() : null
-  );
-  metadataSave.disabled = true;
-  for (const field of metadataFields) field.disabled = true;
-  try {
-    if (await act(() => send("metadata", { omdb, tmdb }))) {
-      metadataEdits.clear();
-      if (snapshot) refreshMetadataFields(snapshot.keys);
-    }
-  } finally {
-    for (const field of metadataFields) field.disabled = false;
-    metadataSave.disabled = metadataEdits.size === 0;
-  }
+  await saveMetadata();
 });
+async function saveMetadata() {
+  if (!tmdbEdited || metadataSave.disabled || tmdbField.disabled) return;
+  const tmdb = tmdbField.value.trim();
+  metadataSave.disabled = true;
+  tmdbField.disabled = true;
+  $("tmdb-default").disabled = true;
+  try {
+    await act(() => send("metadata", { tmdb }));
+  } finally {
+    tmdbEdited = false;
+    tmdbField.disabled = false;
+    refreshTmdbField(snapshot?.tmdb_saved);
+    if (snapshot?.managed_metadata) applyCatalogueSettings(snapshot);
+  }
+}
 
 $("ids-form").addEventListener("submit", (event) => {
   event.preventDefault();
@@ -1312,7 +1333,7 @@ $("copy-diagnostics").addEventListener("click", async () => {
   const revision = ++copyRevision;
   $("copy-diagnostics").disabled = true;
   try {
-    const includeMedia = $("diagnostics-include-media").checked;
+    const includeMedia = !snapshot?.managed_metadata && $("diagnostics-include-media").checked;
     const report = await send("export_diagnostics", { include_media: includeMedia });
     if (!report || revision !== copyRevision) return;
     try {

@@ -610,10 +610,18 @@ fn demo_is_separate_from_the_normal_instance_and_cannot_manage_connections() {
 
 fn main() {
     let mut context = tauri::generate_context!();
+    #[cfg(feature = "movier-local")]
+    {
+        // Keep the local gateway candidate out of the installed application's
+        // single-instance channel, data directories and deep link handling.
+        let config = context.config_mut();
+        config.identifier.push_str(".MovierPreview");
+        config.plugins.0.remove("deep-link");
+    }
     let idle = std::env::args().any(|value| value == "--demo-idle");
     let demo = configure_demo(
         context.config_mut(),
-        idle || std::env::args().any(|value| value == "--demo"),
+        cfg!(feature = "movier-local") || idle || std::env::args().any(|value| value == "--demo"),
     );
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, argv, _| {
@@ -677,6 +685,9 @@ fn main() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             let language = sys_locale::get_locale().unwrap_or_else(|| "en-US".into());
+            #[cfg(feature = "movier")]
+            let key = String::new();
+            #[cfg(not(feature = "movier"))]
             let key = option_env!("REELSIGNAL_TMDB_KEY")
                 .unwrap_or_default()
                 .trim()
